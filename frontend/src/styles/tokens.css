@@ -1,0 +1,102 @@
+/* SSCC design tokens - light, dense enterprise workbench.
+   Severity colours are reserved for meaning; every state also carries a glyph + text label. */
+
+:root {
+  color-scheme: light;
+
+  /* Type */
+  --font-sans: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", "Cascadia Code", Consolas, "SFMono-Regular", ui-monospace, monospace;
+  --fs-2xs: 10.5px;
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 19px;
+  --fs-2xl: 26px;
+  --fs-hero: 30px;
+  --lh-tight: 1.2;
+  --lh: 1.45;
+
+  /* Surfaces & ink */
+  --page: #f4f4f1;
+  --surface: #ffffff;
+  --surface-sunk: #f8f8f6;
+  --surface-hover: #f3f5f9;
+  --surface-selected: #eaf1fb;
+  --ink: #14181f;
+  --ink-2: #3a404b;
+  --ink-muted: #5c6370;
+  --ink-faint: #7a808a;
+  --hairline: #e3e3de;
+  --hairline-strong: #cfd0c9;
+  --grid: #ebebe6;
+  --axis: #c9cac2;
+
+  /* Chrome */
+  --chrome: #0f1b2d;
+  --chrome-2: #18283f;
+  --chrome-ink: #e8ecf4;
+  --chrome-ink-2: #a9b5c9;
+  --accent: #1f5fbf;
+  --accent-strong: #174a96;
+  --accent-soft: #e6eefb;
+  --accent-chrome: #5aa0ef;
+  --focus: #2563eb;
+
+  /* Severity (glyph >= 3:1 on white; ink >= 7:1 on tint) */
+  --sev-critical: #c4302b;
+  --sev-critical-bg: #fdeceb;
+  --sev-critical-ink: #8f1d18;
+  --sev-high: #d4541c;
+  --sev-high-bg: #fdeee6;
+  --sev-high-ink: #8a3410;
+  --sev-medium: #b07a00;
+  --sev-medium-bg: #fdf4dc;
+  --sev-medium-ink: #6e4b00;
+  --sev-low: #3f6fb0;
+  --sev-low-bg: #e9f0f9;
+  --sev-low-ink: #26497a;
+  --sev-info: #767c87;
+  --sev-info-bg: #f0f1f3;
+  --sev-info-ink: #4a505b;
+
+  /* Status tones */
+  --good: #1d8a3a;
+  --good-bg: #e8f5ec;
+  --good-ink: #145c28;
+  --warn: #b07a00;
+  --warn-bg: #fdf4dc;
+  --warn-ink: #6e4b00;
+  --bad: #c4302b;
+  --bad-bg: #fdeceb;
+  --bad-ink: #8f1d18;
+  --muted-bg: #f0f1f3;
+  --muted-ink: #4a505b;
+
+  /* Chart series (dataviz reference palette, validated on #ffffff) */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --seq-100: #cde2fb;
+  --seq-200: #9ec5f4;
+  --seq-300: #6da7ec;
+  --seq-400: #3987e5;
+  --seq-500: #256abf;
+  --seq-600: #184f95;
+  --seq-700: #0d366b;
+
+  /* Geometry */
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius: 7px;
+  --radius-lg: 10px;
+  --row-h: 32px;
+  --topbar-h: 48px;
+  --gap: 12px;
+  --gap-lg: 20px;
+  --shadow-1: 0 1px 0 rgba(20, 24, 31, 0.04), 0 1px 2px rgba(20, 24, 31, 0.05);
+  --shadow-pop: 0 10px 28px rgba(15, 27, 45, 0.16), 0 2px 6px rgba(15, 27, 45, 0.1);
+  --ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+}
