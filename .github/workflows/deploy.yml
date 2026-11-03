@@ -1,0 +1,114 @@
+name: Deploy
+
+# Skeleton deployment pipeline. Azure access uses OIDC federated credentials (no stored secrets):
+# configure per GitHub environment (dev / uat / prod) the variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
+# AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP, ACR_NAME, NAME_PREFIX (default "sscc").
+# Protect "uat" and "prod" environments with required reviewers; "prod" additionally requires the
+# change record ID input (plan 26: scope/permission changes need a decision record).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, uat, prod]
+        required: true
+      image_tag:
+        description: Image tag (git SHA) to promote; defaults to this commit
+        required: false
+      change_record:
+        description: Change / release approval record (required for prod)
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build & push images
+    if: github.event_name == 'push' || inputs.image_tag == ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build and push to ACR
+        run: |
+          az acr login --name "${{ vars.ACR_NAME }}"
+          registry="$(az acr show --name "${{ vars.ACR_NAME }}" --query loginServer -o tsv)"
+          docker build -f backend/Dockerfile -t "$registry/sscc-api:${{ steps.meta.outputs.tag }}" .
+          docker build -f frontend/Dockerfile -t "$registry/sscc-web:${{ steps.meta.outputs.tag }}" .
+          docker push "$registry/sscc-api:${{ steps.meta.outputs.tag }}"
+          docker push "$registry/sscc-web:${{ steps.meta.outputs.tag }}"
+
+  deploy:
+    name: Deploy to ${{ inputs.environment || 'dev' }}
+    needs: [build]
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    env:
+      TARGET_ENV: ${{ inputs.environment || 'dev' }}
+      IMAGE_TAG: ${{ inputs.image_tag || needs.build.outputs.tag }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      PREFIX: ${{ vars.NAME_PREFIX || 'sscc' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Production guard
+        if: env.TARGET_ENV == 'prod' && inputs.change_record == ''
+        run: |
+          echo "::error::A change_record is required for production deployments."
+          exit 1
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Migrations first (expand-only schema changes; app N-1 must keep working)
+        run: |
+          job="caj-${PREFIX}-${TARGET_ENV}-migrate"
+          if az containerapp job show -g "$RG" -n "$job" >/dev/null 2>&1; then
+            registry="$(az acr show --name "${{ vars.ACR_NAME }}" --query loginServer -o tsv)"
+            az containerapp job update -g "$RG" -n "$job" --image "$registry/sscc-api:${IMAGE_TAG}" >/dev/null
+            .github/scripts/run-migration-job.sh "$RG" "$job"
+          else
+            echo "Migration job not deployed yet (first deployment) - schema is created after the infra step."
+          fi
+      - name: Infrastructure + application rollout (what-if, then apply)
+        env:
+          SSCC_IMAGE_TAG: ${{ env.IMAGE_TAG }}
+        run: |
+          az deployment group what-if -g "$RG" -f infra/main.bicep -p "infra/parameters/${TARGET_ENV}.bicepparam"
+          az deployment group create -g "$RG" -n "sscc-${TARGET_ENV}-${GITHUB_RUN_ID}" \
+            -f infra/main.bicep -p "infra/parameters/${TARGET_ENV}.bicepparam"
+      - name: Migrations (idempotent re-run; creates the schema on first deployment)
+        run: .github/scripts/run-migration-job.sh "$RG" "caj-${PREFIX}-${TARGET_ENV}-migrate"
+      - name: Smoke test
+        run: |
+          host="$(az containerapp show -g "$RG" -n "ca-${PREFIX}-${TARGET_ENV}-web" --query properties.configuration.ingress.fqdn -o tsv)"
+          curl -fsS "https://$host/healthz"
+          curl -fsS "https://$host/health/ready"
+      - name: Record release
+        run: |
+          {
+            echo "### SSCC ${TARGET_ENV} deployment"
+            echo "- image tag: \`${IMAGE_TAG}\`"
+            echo "- change record: ${{ inputs.change_record || 'n/a' }}"
+            echo "- actor: ${GITHUB_ACTOR}"
+          } >> "$GITHUB_STEP_SUMMARY"
