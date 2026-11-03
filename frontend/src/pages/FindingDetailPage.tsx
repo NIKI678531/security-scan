@@ -561,6 +561,11 @@ function ObservationsTab({
                         {loc}
                       </span>
                       {o.corrections.length > 0 && <span className="sub">Corrections: {o.corrections.join(", ")}</span>}
+                      {o.evidence.suppressed_in_source === true && (
+                        <span className="tag" title="Suppressed in source (e.g. nosemgrep) - still tracked until Security/IT approves a False Positive">
+                          Suppressed in source
+                        </span>
+                      )}
                     </td>
                     <td>
                       <button

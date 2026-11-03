@@ -103,13 +103,15 @@ class Engine:
         preliminary = not run.is_default_branch
         scanners: set[str] = set()
 
+        superseded_scopes: set[tuple[int, str, str]] = set()
         for f in files:
             if f.outcome is None:
                 continue
             scanners |= f.outcome.scanners_covered
-            stats.superseded += self._supersede_older_versions(
-                f.artifact_key, f.outcome.parser_name, f.outcome.parser_version
-            )
+            scope_key = (f.artifact_key, f.outcome.parser_name, f.outcome.parser_version)
+            if scope_key not in superseded_scopes:  # one artifact may hold several files of one parser
+                superseded_scopes.add(scope_key)
+                stats.superseded += self._supersede_older_versions(*scope_key)
             parse_row = parse_rows[(f.artifact_key, f.file_path)]
             for obs in f.outcome.observations:
                 self._apply_one(
@@ -145,6 +147,7 @@ class Engine:
                 finding = self.session.get(Finding, old.finding_id)
                 if finding is not None:
                     finding.observation_count = max(0, finding.observation_count - 1)
+        self.session.flush()
         return len(stale)
 
     def _apply_one(

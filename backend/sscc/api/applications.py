@@ -51,7 +51,8 @@ ADMIN_ONLY_FIELDS = {"status", "tracking_mode", "sla_tier", "owner_group_id", "m
 
 
 def _last_deploy(session: Session, app: Application) -> datetime | None:
-    """Latest successful default-branch run of a release (CD) workflow."""
+    """Latest successful default-branch release run (CD); runs titled ``target=UAT`` are not deployments
+    to production, so a ``target=PRD`` title wins when the workflow publishes one."""
     return session.scalar(
         select(ScanRun.gh_completed_at)
         .join(Workflow, Workflow.id == ScanRun.workflow_id)
@@ -61,6 +62,7 @@ def _last_deploy(session: Session, app: Application) -> datetime | None:
             ScanRun.is_default_branch.is_(True),
             ScanRun.conclusion == "success",
             or_(Workflow.name.ilike("%release%"), Workflow.name.ilike("CD %")),
+            or_(ScanRun.display_title.is_(None), ~ScanRun.display_title.ilike("%target=UAT%")),
         )
         .order_by(ScanRun.gh_completed_at.desc())
         .limit(1)

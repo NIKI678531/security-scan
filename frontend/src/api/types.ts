@@ -122,6 +122,7 @@ export interface ScanRunOut {
   run_number: number | null;
   run_attempt: number;
   html_url: string | null;
+  display_title: string | null;
   event: string | null;
   head_branch: string | null;
   head_sha: string | null;

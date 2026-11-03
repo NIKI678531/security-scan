@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sscc.config import get_settings
-from sscc.domain import DQ_OK, DQ_PROBLEM, OPEN_STATUSES, ExceptionStatus, FindingStatus
+from sscc.domain import DQ_OK, DQ_PROBLEM, OPEN_STATUSES, DQStatus, ExceptionStatus, FindingStatus
 from sscc.findings.sla import effective_priority, sla_state
 from sscc.models import (
     Application,
@@ -55,6 +55,7 @@ def scan_run_out(run: ScanRun, artifact_count: int | None = None) -> ScanRunOut:
         run_number=run.run_number,
         run_attempt=run.run_attempt,
         html_url=run.html_url,
+        display_title=run.display_title,
         event=run.event,
         head_branch=run.head_branch,
         head_sha=run.head_sha,
@@ -116,7 +117,8 @@ def workflow_coverage(
         last_import = session.scalar(
             select(func.max(ScanRun.gh_completed_at)).where(
                 ScanRun.workflow_id == wf.id,
-                ScanRun.dq_status.in_(DQ_OK),
+                # A gated run that legitimately had nothing to scan still proves the schedule fired.
+                ScanRun.dq_status.in_(DQ_OK | {DQStatus.NOT_APPLICABLE}),
                 ScanRun.is_default_branch.is_(True),
             )
         )

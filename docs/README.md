@@ -6,7 +6,7 @@ Any change to scope, permissions, closure criteria, retention or GitHub write ac
 
 | Area | Document |
 |---|---|
-| Architecture decisions | [`adr/`](adr/) — 0001 stack · 0002 job queue · 0003 Finding vs Observation · 0004 fingerprint versioning · 0005 audit hash chain · 0006 HTML not a data source · 0007 AI Review input |
+| Architecture decisions | [`adr/`](adr/) — 0001 stack · 0002 job queue · 0003 Finding vs Observation · 0004 fingerprint versioning · 0005 audit hash chain · 0006 HTML not a data source · 0007 AI Review input (Codex Security) · 0008 job-aware artifact contract · 0009 AI Review = Claude Code (datafabric2) |
 | Threat model | [`threat-model.md`](threat-model.md) |
 | GitHub input contract (Phase 0) | [`input-contract.md`](input-contract.md) |
 | Data model | [`field-dictionary.md`](field-dictionary.md) |

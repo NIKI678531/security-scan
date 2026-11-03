@@ -20,6 +20,9 @@ Findings or KPIs. It is displayed as a data problem, never as zero risk.
    | mapping failed | repository/workflow/Application not registered or inactive | registry drift |
    | replay count drift | same artifact + parser version produced different counts | non-deterministic parsing (bug) |
    | AI coverage incomplete / scan not sealed | Codex Security scan partial or not finalised (ADR 0007) | AI review stage failed or timed out |
+   | `ai.not_completed` (warning) | Claude Code review `status` skipped/error (ADR 0009) | missing Anthropic credential, CLI failure |
+   | `summary.mismatch` | ZAP gate marker or Claude `counts` differ from the raw records | edited/partial report |
+   | `artifact.missing` naming a job | that job ran but its artifact was not uploaded (ADR 0008) | upload step failed or renamed |
 
    Exact code strings are shown on the run; the table describes their families.
 2. Reproduce in **dev** with the stored artifact:

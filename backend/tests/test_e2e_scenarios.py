@@ -189,17 +189,32 @@ def test_5_risk_accepted_expires_back_to_triage(importer: Importer) -> None:
 
 
 def test_6_missing_artifact_is_not_zero_findings(importer: Importer) -> None:
-    run = importer.run(WF_UAT, {}, utc(2026, 10, 5), event="schedule")
+    # The Claude review job ran but nothing was uploaded.
+    run = importer.daily(utc(2026, 10, 5), {})
     assert run.dq_status == DQStatus.MISSING_ARTIFACT
     assert run.imported_observation_count is None and run.raw_record_count is None
-    run2 = importer.run(
-        WF_UAT,
-        {"zap-report": samples.zip_files({"zap.json": samples.zap_json()})},
-        utc(2026, 10, 6),
-        event="schedule",
-    )
-    assert run2.dq_status == DQStatus.MISSING_ARTIFACT  # 'ai-review' expected but absent
+    # Only the copies of the CD reports arrived; the penetration report is required because its job ran.
+    copies = {
+        "daily-uat-static-security-report": importer.ci_package(),
+        "daily-uat-dynamic-security-report": samples.zip_files(samples.dynamic_security_report()),
+    }
+    run2 = importer.daily(utc(2026, 10, 6), copies)
+    assert run2.dq_status == DQStatus.MISSING_ARTIFACT
+    assert "daily-uat-penetration-test-report" in run2.dq_messages[0]["message"]
     assert count(importer.session, Observation) == 0
+
+
+def test_6b_gated_daily_run_is_not_applicable(importer: Importer) -> None:
+    """No PRD release in the last 24h: Daily skips its jobs - nothing missing, nothing counted."""
+    run = importer.daily(utc(2026, 10, 5), {}, ran=False)
+    assert run.dq_status == DQStatus.NOT_APPLICABLE
+    assert run.ingest_status == "skipped"
+    assert run.imported_observation_count is None
+
+
+def test_6c_unknown_job_outcomes_never_mean_nothing_expected(importer: Importer) -> None:
+    run = importer.run(WF_UAT, {}, utc(2026, 10, 5), event="schedule")  # jobs unknown
+    assert run.dq_status == DQStatus.MISSING_ARTIFACT
 
 
 def test_7_unsupported_schema_quarantined_and_replay_is_idempotent(importer: Importer) -> None:
@@ -207,14 +222,13 @@ def test_7_unsupported_schema_quarantined_and_replay_is_idempotent(importer: Imp
     run = importer.run(
         WF_CI,
         {
-            "semgrep-sarif": samples.zip_files({"semgrep.sarif": samples.semgrep_sarif([SQL])}),
-            "trivy-sarif": samples.zip_files({"t.sarif": samples.trivy_sarif([])}),
-            "gitleaks-sarif": samples.zip_files({"g.sarif": samples.gitleaks_sarif([])}),
+            "ci-security-reports-package": importer.ci_package([SQL]),
             "mystery": samples.zip_files({"mystery.json": {"tool": "unknown", "rows": [1]}}),
         },
         utc(2026, 10, 5),
     )
     assert run.dq_status == DQStatus.UNSUPPORTED_SCHEMA
+    assert any(m["code"] == "artifact.unregistered" for m in run.dq_messages)
     assert count(s, Observation) == 0 and count(s, Finding) == 0
 
     good = importer.ci(utc(2026, 10, 6), [SQL])
@@ -253,14 +267,14 @@ def test_pr_branch_is_preliminary_then_linked_on_default_branch(importer: Import
 
 def test_dast_findings_bind_environment(importer: Importer) -> None:
     s = importer.session
-    importer.uat(utc(2026, 10, 5))
+    importer.cd(utc(2026, 10, 5))
     dast = s.scalars(select(Finding).where(Finding.finding_type == "dast")).all()
     assert dast and all(f.environment_id is not None for f in dast)
 
 
 def test_ai_review_findings_wait_for_confirmation_before_fix_clock(importer: Importer) -> None:
     s = importer.session
-    importer.uat(utc(2026, 10, 5))
+    importer.cd(utc(2026, 10, 5))
     ai = s.scalars(select(Finding).where(Finding.finding_type == "ai_review")).all()
     assert len(ai) == 3
     assert all(f.fix_due_at is None and f.ack_due_at is not None for f in ai)
@@ -307,3 +321,59 @@ def test_sla_sweep_notifies_overdue_once(importer: Importer) -> None:
         first = count(s, Notification)
         run_sweep(s)
     assert count(s, Notification) == first  # dedupe: unchanged state never re-sends
+
+
+# --------------------------------------------------------------------------- datafabric2 input contract
+
+
+def test_ci_nested_package_is_expanded_and_html_never_counted(importer: Importer) -> None:
+    run = importer.ci(utc(2026, 10, 5), samples.SEMGREP_RESULTS)
+    assert run.dq_status == DQStatus.PASSED
+    assert run.imported_observation_count == 13 + len(samples.TRIVY_VULNS)
+    parses = {p.file_path: p for a in run.artifacts for p in a.parses}
+    assert parses["ci-security-reports.zip/ci-security-reports/semgrep-results.sarif"].parsed_count == 13
+    assert (
+        parses["ci-security-reports.zip/ci-security-reports/static-security-summary.html"].status == "ignored"
+    )
+
+
+def test_cd_static_copy_is_archived_not_double_counted(importer: Importer) -> None:
+    s = importer.session
+    importer.ci(utc(2026, 10, 5), [SQL])
+    before = count(s, Observation)
+    cd = importer.cd(utc(2026, 10, 5, 8), ai=[])
+    copy = next(a for a in cd.artifacts if a.name == "ci-static-security-reports")
+    assert copy.parses and copy.parses[0].status == "ignored"
+    assert "copy of CI Security Build Pipeline" in copy.parses[0].messages[0]["message"]
+    sast_obs = s.scalar(
+        select(func.count(Observation.id)).where(
+            Observation.scan_run_id == cd.id, Observation.finding_type == "sast"
+        )
+    )
+    assert sast_obs == 0
+    assert count(s, Observation) == before + 6  # ZAP instances only (no AI findings in this review)
+
+
+def test_zap_marker_disagreement_is_data_quality_failed(importer: Importer) -> None:
+    run = importer.cd(utc(2026, 10, 5), tamper_marker=True)
+    assert run.dq_status == DQStatus.FAILED
+    assert any(m["code"] == "summary.mismatch" for m in run.dq_messages)
+    assert count(importer.session, Observation) == 0
+
+
+def test_claude_review_not_completed_is_a_warning_not_zero(importer: Importer) -> None:
+    run = importer.cd(utc(2026, 10, 5), review_status="skipped")
+    assert run.dq_status == DQStatus.PASSED_WITH_WARNINGS
+    assert any(m["code"] == "ai.not_completed" for m in run.dq_messages)
+
+
+def test_suppressed_semgrep_results_are_tracked_and_flagged(importer: Importer) -> None:
+    s = importer.session
+    run = importer.run(
+        WF_CI, {"ci-security-reports-package": importer.ci_package([SQL], suppressed=True)}, utc(2026, 10, 5)
+    )
+    assert run.dq_status == DQStatus.PASSED_WITH_WARNINGS
+    assert any(m["code"] == "results.suppressed_in_source" for m in run.dq_messages)
+    obs = s.scalars(select(Observation).where(Observation.finding_type == "sast")).one()
+    assert obs.evidence["suppressed_in_source"] is True
+    assert s.scalars(select(Finding).where(Finding.finding_type == "sast")).one().status == FindingStatus.NEW

@@ -50,6 +50,12 @@ export default function ScanRunDetailPage() {
           <>
             <Link to={`/applications/${encodeURIComponent(r.application_id)}`}>{r.application_name}</Link> · {r.repository} ·{" "}
             <ExternalLink href={r.html_url}>Open run in GitHub</ExternalLink>
+            {r.display_title && (
+              <>
+                {" "}
+                · <span className="muted">{r.display_title}</span>
+              </>
+            )}
           </>
         }
         actions={

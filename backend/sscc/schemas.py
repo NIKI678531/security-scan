@@ -109,6 +109,7 @@ class ScanRunOut(ApiModel):
     run_number: int | None
     run_attempt: int
     html_url: str | None
+    display_title: str | None = None
     event: str | None
     head_branch: str | None
     head_sha: str | None

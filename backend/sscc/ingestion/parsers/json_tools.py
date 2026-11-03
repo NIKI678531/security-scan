@@ -294,12 +294,33 @@ class ZapJsonParser:
                         outcome.observations.append(self._obs(key, alert, inst, outcome))
                     except (ValueError, TypeError, KeyError, AttributeError) as exc:
                         outcome.error("zap.record", f"{key}: {exc}")
+        self._check_marker(ctx, outcome)
         if outcome.parsed_count != outcome.raw_count:
             outcome.status = "partial"
             outcome.error(
                 "count.mismatch", f"{ctx.file_path}: {outcome.raw_count} raw vs {outcome.parsed_count} parsed"
             )
         return outcome
+
+    @staticmethod
+    def _check_marker(ctx: ParseContext, outcome: ParseOutcome) -> None:
+        """datafabric2's DAST gate writes ``<report>.marker.json`` with per-severity instance counts.
+        Recomputing them from the raw alerts must give the same numbers (plan 6.2 summary check)."""
+        if not ctx.file_path.lower().endswith(".json"):
+            return
+        marker = ctx.siblings.get(ctx.file_path[:-5] + ".marker.json")
+        if not isinstance(marker, dict):
+            return
+        actual = {s: 0 for s in ("high", "medium", "low", "info")}
+        for obs in outcome.observations:
+            actual[str(obs.normalized_severity)] = actual.get(str(obs.normalized_severity), 0) + 1
+        declared = {s: marker.get(s) for s in actual if isinstance(marker.get(s), int)}
+        diff = {s: (declared[s], actual[s]) for s in declared if declared[s] != actual[s]}
+        if diff:
+            outcome.error(
+                "summary.mismatch",
+                f"{ctx.file_path}: gate marker counts differ from raw alerts (marker, recomputed): {diff}",
+            )
 
     def _obs(
         self, key: str, alert: dict[str, Any], inst: dict[str, Any], outcome: ParseOutcome

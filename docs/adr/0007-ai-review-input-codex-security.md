@@ -1,6 +1,6 @@
 # ADR 0007 — AI Review input = Codex Security canonical scan artifacts
 
-* Status: Accepted (field names to be confirmed in Phase 0)
+* Status: Accepted for applications using the `security-scan` skill. **Amended by [ADR 0009](0009-ai-review-claude-code.md): `datafabric2` uses a Claude Code review.**
 * Related: plan §5.1, §6.1 (AI Review JSON), §7.2, §10.2 (AI clocks); producer: [`security-scan/SKILL.md`](../../security-scan/SKILL.md);
   code `backend/sscc/ingestion/parsers/codex_security.py`
 

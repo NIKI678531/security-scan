@@ -12,7 +12,7 @@ import json
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 SEMGREP_RULES: dict[str, dict[str, Any]] = {
@@ -269,6 +269,8 @@ def semgrep_sarif(
     *,
     with_result_level: bool = False,
     strip_rule_defaults: bool = False,
+    suppressed: bool = False,
+    notifications: int = 0,
 ) -> dict[str, Any]:
     results = SEMGREP_RESULTS if results is None else results
     used = sorted({r[0] for r in results})
@@ -307,15 +309,29 @@ def semgrep_sarif(
         }
         if with_result_level:
             result["level"] = SEMGREP_RULES[rule_id]["level"]
+        if suppressed:
+            result["suppressions"] = [{"kind": "inSource"}]  # nosemgrep comment in the source
         sarif_results.append(result)
     return {
         "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json",
         "version": "2.1.0",
         "runs": [
             {
-                "tool": {"driver": {"name": "Semgrep OSS", "semanticVersion": "1.85.0", "rules": rules}},
+                "tool": {"driver": {"name": "Semgrep OSS", "semanticVersion": "1.183.0", "rules": rules}},
                 "results": sarif_results,
-                "invocations": [{"executionSuccessful": True}],
+                "invocations": [
+                    {
+                        "executionSuccessful": True,
+                        "toolExecutionNotifications": [
+                            {
+                                "level": "warning",
+                                "descriptor": {"id": "Syntax error"},
+                                "message": {"text": "Syntax error in a scanned file"},
+                            }
+                            for _ in range(notifications)
+                        ],
+                    }
+                ],
             }
         ],
     }
@@ -508,10 +524,12 @@ class RunSpec:
     event: str = "schedule"
     conclusion: str = "success"
     sha: str | None = None
+    display_title: str | None = None
+    jobs: list[dict[str, Any]] | None = None
 
     def to_github(self, repo_full_name: str) -> dict[str, Any]:
         sha = self.sha or _hash("sha", self.run_id)[:40].ljust(40, "0")
-        ts = self.completed_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts = self.completed_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         return {
             "id": self.run_id,
             "workflow_id": self.workflow_id,
@@ -530,4 +548,234 @@ class RunSpec:
             "created_at": ts,
             "run_started_at": ts,
             "updated_at": ts,
+            "display_title": self.display_title or "",
+            **({"jobs": self.jobs} if self.jobs is not None else {}),
         }
+
+
+# --------------------------------------------------------------------------- datafabric2 artifact shapes
+# Verified in Phase 0 against csop-ai/datafabric2 (see docs/input-contract.md).
+
+
+def ci_security_package(
+    semgrep: dict[str, Any], trivy: dict[str, Any], gitleaks: dict[str, Any], commit: str = "0" * 40
+) -> bytes:
+    """``ci-security-reports-package``: a zip whose only member is ``ci-security-reports.zip``."""
+    inner = zip_files(
+        {
+            "ci-security-reports/gitleaks-results.sarif": gitleaks,
+            "ci-security-reports/semgrep-results.sarif": semgrep,
+            "ci-security-reports/trivy-results.sarif": trivy,
+            "ci-security-reports/static-security-summary.html": "<html><body>HIGH 0 MEDIUM 0</body></html>",
+            "ci-security-reports/manifest.txt": f"CI Static Security Reports\nCommit: {commit}\n",
+        }
+    )
+    return zip_files({"ci-security-reports.zip": inner})
+
+
+def zap_marker(report: dict[str, Any]) -> dict[str, Any]:
+    """Mirror of datafabric2's DAST gate marker: per-severity instance counts."""
+    mapping = {"3": "high", "2": "medium", "1": "low", "0": "info"}
+    counts = {"high": 0, "medium": 0, "low": 0, "info": 0}
+    for site in report.get("site", []):
+        for alert in site.get("alerts", []):
+            counts[mapping.get(str(alert.get("riskcode")), "info")] += max(
+                1, len(alert.get("instances") or [])
+            )
+    return {**counts, "has_high": counts["high"] > 0, "has_medium": counts["medium"] > 0, "gate_passed": True}
+
+
+def dynamic_security_report(
+    alerts: list[dict[str, Any]] | None = None, index: int = 1, tamper_marker: bool = False
+) -> dict[str, bytes | str | dict[str, Any] | list[Any]]:
+    report = zap_json(alerts)
+    marker = zap_marker(report)
+    if tamper_marker:
+        marker["high"] += 1
+    base = f"datafabric2-uat-dast-report-{index}"
+    return {
+        f"{base}.json": report,
+        f"{base}.marker.json": marker,
+        f"{base}.html": "<html>ZAP Scanning Report</html>",
+        f"{base}.md": "# ZAP baseline",
+    }
+
+
+CLAUDE_FINDINGS: list[dict[str, Any]] = [
+    {
+        "id": "CC-001",
+        "severity": "high",
+        "confidence": "high",
+        "title": "Dataset export endpoint lacks tenant ownership check",
+        "category": "Broken access control",
+        "affected_components": ["src/datafabric/api/datasets.py:148-171"],
+        "evidence": ["src/datafabric/api/datasets.py:152 loads the dataset by ID without a tenant filter"],
+        "impact": "Any authenticated user can export another tenant's dataset by changing the dataset ID.",
+        "recommendation": "Enforce tenant ownership in the repository layer and add a negative authorization test.",
+        "validation_status": "code-confirmed",
+        "related_scanner_findings": [],
+    },
+    {
+        "id": "CC-002",
+        "severity": "critical",
+        "confidence": "medium",
+        "title": "Connector URL allows server-side request forgery",
+        "category": "SSRF",
+        "affected_components": ["src/datafabric/connectors/base.py:64-80"],
+        "evidence": ["src/datafabric/connectors/base.py:71 passes the request URL straight to requests.get"],
+        "impact": "Connector owners can reach internal metadata services from the application network.",
+        "recommendation": "Restrict connector hosts to an allow-list and block link-local/private ranges.",
+        "validation_status": "needs-manual-validation",
+        "related_scanner_findings": [],
+    },
+    {
+        "id": "CC-003",
+        "severity": "low",
+        "confidence": "high",
+        "title": "Unhandled exceptions return stack traces to clients",
+        "category": "Information exposure",
+        "affected_components": ["src/datafabric/api/app.py:188-199"],
+        "evidence": ["src/datafabric/api/app.py:192 renders traceback.format_exc() into the JSON body"],
+        "impact": "Internal paths and library versions are disclosed to any client.",
+        "recommendation": "Return a generic error body and log details server-side.",
+        "validation_status": "scanner-correlated",
+        "related_scanner_findings": ["ZAP 10023"],
+    },
+]
+
+
+def claude_review(
+    findings: list[dict[str, Any]] | None = None, status: str = "completed", bad_counts: bool = False
+) -> dict[str, Any]:
+    """``claude-pentest-review.json`` as written by datafabric2's run_claude_pentest_review.py."""
+    findings = CLAUDE_FINDINGS if findings is None else findings
+    listed = findings if status == "completed" else []
+    counts = {s: 0 for s in ("critical", "high", "medium", "low", "info")}
+    for f in listed:
+        counts[f["severity"]] += 1
+    if bad_counts:
+        counts["high"] += 1
+    return {
+        "status": status,
+        "provider": "Claude Code",
+        "claude_code_version": "2.1.280",
+        "model": "sonnet",
+        "generated_at_utc": "2026-11-03T01:00:00+00:00",
+        "advisory_only": True,
+        "scanner_artifacts": ["review-input"],
+        "summary": "Advisory review completed."
+        if status == "completed"
+        else "Claude Code review was not run because no supported Anthropic credential was configured.",
+        "risk_assessment": "moderate" if status == "completed" else "not-assessed",
+        "counts": counts,
+        "findings": listed,
+        "limitations": ["Claude Code is an advisory reviewer."],
+    }
+
+
+def penetration_report(review: dict[str, Any]) -> dict[str, bytes | str | dict[str, Any] | list[Any]]:
+    return {
+        "claude-pentest-review.json": review,
+        "claude-pentest-review.md": "# Claude Code Assisted Pentest Review",
+        "penetration-test-summary.html": "<html>Penetration test summary</html>",
+    }
+
+
+def _jobs(ran: list[str], skipped: list[str]) -> list[dict[str, Any]]:
+    return [{"name": n, "conclusion": "success"} for n in ran] + [
+        {"name": n, "conclusion": "skipped"} for n in skipped
+    ]
+
+
+CD_JOBS_PRD = _jobs(
+    [
+        "Run CI Security Build Pipeline",
+        "Prepare service matrix",
+        "Build and Push UAT",
+        "Deploy UAT (GitOps, all services)",
+        "Verify UAT rollout with kubectl",
+        "UAT Dynamic Security Baseline (ZAP)",
+        "UAT Penetration Review (Claude Code)",
+        "Review DAST High Medium Findings",
+        "Review Claude Code Findings",
+    ],
+    [
+        "Review SAST Critical High Medium Findings",
+        "Pre-UAT DAST Baseline (GitHub-only fallback)",
+        "Claude Code Review (fallback, ${{ matrix.service }})",
+        "Pre-UAT DAST Baseline Summary (fallback)",
+        "Claude Code Penetration Review Summary",
+    ],
+)
+CD_JOBS_UAT = _jobs(
+    [
+        "Run CI Security Build Pipeline",
+        "Prepare service matrix",
+        "Build and Push UAT",
+        "Deploy UAT (GitOps, all services)",
+        "Verify UAT rollout with kubectl",
+        "UAT Dynamic Security Baseline (ZAP)",
+    ],
+    [
+        "Review SAST Critical High Medium Findings",
+        "UAT Penetration Review (Claude Code)",
+        "Pre-UAT DAST Baseline (GitHub-only fallback)",
+        "Claude Code Penetration Review Summary",
+    ],
+)
+DAILY_JOBS_RAN = _jobs(
+    [
+        "Check for successful UAT-to-PRD release in previous 24 hours",
+        "Run UAT static and dynamic security pipeline",
+        "Publish static and dynamic scan reports",
+        "Run Claude Code penetration review",
+    ],
+    [],
+)
+DAILY_JOBS_SKIPPED = _jobs(
+    ["Check for successful UAT-to-PRD release in previous 24 hours"],
+    [
+        "Run UAT static and dynamic security pipeline",
+        "Publish static and dynamic scan reports",
+        "Run Claude Code penetration review",
+    ],
+)
+
+# Artifact contracts (Workflow.expected_artifacts) for the three datafabric2 workflows.
+CONTRACT_CI: list[Any] = ["ci-security-reports-package"]
+CONTRACT_CD: list[Any] = [
+    {"pattern": "ci-static-security-reports", "role": "copy", "source": "CI Security Build Pipeline"},
+    {
+        "pattern": "dynamic-security-report",
+        "required_when_jobs": ["UAT Dynamic Security Baseline*", "Pre-UAT DAST Baseline Summary*"],
+    },
+    {
+        "pattern": "penetration-test-report",
+        "required_when_jobs": [
+            "UAT Penetration Review (Claude Code)*",
+            "Claude Code Penetration Review Summary*",
+        ],
+    },
+    {"pattern": "*-fallback-dast-report", "role": "copy", "source": "dynamic-security-report (consolidated)"},
+    {
+        "pattern": "*-fallback-claude-reviewed",
+        "role": "copy",
+        "source": "penetration-test-report (consolidated)",
+    },
+]
+CONTRACT_DAILY: list[Any] = [
+    {
+        "pattern": "daily-uat-static-security-report",
+        "role": "copy",
+        "source": "CD Security Scan Release Pipeline",
+    },
+    {
+        "pattern": "daily-uat-dynamic-security-report",
+        "role": "copy",
+        "source": "CD Security Scan Release Pipeline",
+    },
+    {
+        "pattern": "daily-uat-penetration-test-report",
+        "required_when_jobs": ["Run Claude Code penetration review"],
+    },
+]

@@ -66,7 +66,7 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 | expected_cadence_hours | int | Max hours between default-branch runs before **Stale** (null = event-driven, no staleness) |
 | required | bool | Counts toward scan coverage on Overview / Applications |
 | environment_id | FK environments | Default environment for runs (DAST binding) |
-| expected_artifacts | json[] | Glob patterns of artifact names the run must publish; missing → **Missing Artifact** |
+| expected_artifacts | json[] | Artifact contract (ADR 0008): globs (always required), `{pattern, required_when_jobs}` (required when a matching job ran) or `{pattern, role: "copy", source}` (archived, not parsed) |
 | active | bool | |
 
 ## Ingestion
@@ -86,6 +86,8 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 | environment_id | FK | Environment (DAST) |
 | is_default_branch | bool | Official (true) vs preliminary (false) observations |
 | html_url | varchar(500) | Link to the run on GitHub |
+| display_title | varchar(500) | GitHub run name, e.g. `CD … \| target=PRD \| …` (deployment target) |
+| jobs | json[] | `[{name, conclusion}]` of the latest attempt; drives conditional artifact rules (ADR 0008) |
 | gh_created_at / gh_started_at / gh_updated_at / gh_completed_at | datetime | GitHub timestamps |
 | ingest_status | varchar(30) | `queued` · `waiting_artifacts` · `imported` · `quarantined` · `skipped` · `error` |
 | artifact_status | varchar(30) | `pending` · `present` · `missing` · `expired` · `not_expected` |

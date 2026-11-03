@@ -21,7 +21,7 @@ Operational documentation is in [docs/](docs/README.md).
 | `infra/` | Azure Bicep: Container Apps, Azure SQL, Blob/Queue, Key Vault, monitoring and alerts |
 | `docs/` | ADRs, threat model, input contract, field dictionary, RBAC, SLA policy, runbooks, UAT script |
 | `.github/workflows/` | CI (lint, type check, tests, build, SAST, dependency and secret scans) and deploy |
-| `security-scan/` | The Codex Security `security-scan` skill that produces the **AI Review** input (see ADR-0007) |
+| `security-scan/` | The Codex Security `security-scan` skill (AI Review input for applications that use it, ADR-0007). `datafabric2` uses a Claude Code review instead (ADR-0009) |
 
 ## Run it locally
 
@@ -70,7 +70,8 @@ The backend suite covers plan §19:
 - parser contracts and the Semgrep regression;
 - severity fallback order, and fail-closed handling when severity can't be resolved;
 - secret masking and keyed hashing, and ZAP endpoint normalisation;
-- Codex Security coverage warnings, and zip-bomb, path-traversal and symlink rejection;
+- Claude Code and Codex Security AI Review inputs, nested artifact packages, and zip-bomb, path-traversal and symlink rejection;
+- the job-aware artifact contract (copies, gated runs that are Not Applicable, missing artifacts naming the job);
 - fingerprint stability;
 - the Hong Kong business-day calendar and SLA rules;
 - the ten end-to-end scenarios of §19.3;
@@ -82,11 +83,11 @@ The backend suite covers plan §19:
 
 | Phase | State in this repository |
 |---|---|
-| 0 Input contract | Contract and checklist in `docs/input-contract.md`, with golden samples in `backend/tests/fixtures`. **Open:** confirm workflow IDs, artifact names and schemas against the private `datafabric2` repository using the GitHub App, then fill in `backend/registry/datafabric2.json`. |
+| 0 Input contract | **Verified against `csop-ai/datafabric2` on 2026-11-03** (`docs/input-contract.md`, ADR-0008/0009): real workflow IDs and artifact contracts are in `backend/registry/datafabric2.json`, and real CI packages import 20 raw = 20 imported. **Open:** install the GitHub App (installation ID), fill in owners and Entra groups, decide the policy for in-source suppressions, and capture ZAP/Claude samples from the next PRD release. |
 | 1 Foundations / infra | Project structure, CI, Bicep (compiles and lints), Dockerfiles, Alembic, and append-only triggers on Azure SQL. **Not yet deployed.** |
 | 2 Identity / RBAC / Registry | Entra JWT validation, group and app-role mapping, Application scopes, the registry loader, and an audit hash chain |
 | 3 GitHub ingestion | Read-only App client, webhook (HMAC check and delivery dedupe), 15-minute reconciliation, daily consistency check, retries, dead-letter queue and replay |
-| 4 Parsers / DQ / Findings | SARIF (Semgrep, Trivy, Gitleaks), Trivy JSON, Gitleaks JSON, ZAP JSON, and Codex Security AI Review; data-quality gate; versioned fingerprints; branch and environment rules |
+| 4 Parsers / DQ / Findings | SARIF (Semgrep, Trivy, Gitleaks), Trivy JSON, Gitleaks JSON, ZAP JSON with marker cross-check, Claude Code review and Codex Security AI Review; data-quality gate; versioned fingerprints; branch and environment rules |
 | 5 Workflow / SLA | State machine with guards, evidence, retest, close, reopen, False Positive / Risk Accepted (dual approval) / Duplicate / Invalidated, merge and split, HK calendar |
 | 6 UI | Overview, Scan Runs, Findings, Applications and Reports & Audit pages, plus Finding, Run and Application detail |
 | 7 Notifications / reports | Teams and Graph e-mail delivery with dedupe, digest and escalation; seven CSV/PDF reports with watermark, RBAC filtering and audit |

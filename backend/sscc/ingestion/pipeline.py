@@ -27,10 +27,12 @@ from sscc.github.client import ArtifactGone, GitHubClient
 from sscc.identity.principal import SYSTEM, Principal
 from sscc.ingestion import archive
 from sscc.ingestion.blobstore import BlobStore, artifact_key, key_from_uri
+from sscc.ingestion.contract import evaluate as evaluate_contract
+from sscc.ingestion.contract import parse_rules
 from sscc.ingestion.engine import ApplyStats, Engine, active_observation_filter
 from sscc.ingestion.parsers import classify, select_parser
 from sscc.ingestion.parsers.base import ParseContext
-from sscc.ingestion.quality import DQResult, FileResult, check_expected_artifacts, evaluate
+from sscc.ingestion.quality import DQResult, FileResult, evaluate
 from sscc.models import Application, Artifact, ArtifactParse, Observation, Repository, ScanRun, Workflow
 from sscc.notifications import service as notify
 from sscc.timeutil import parse_github_time, utcnow
@@ -69,6 +71,9 @@ def upsert_run(session: Session, repo: Repository, workflow: Workflow, data: dic
     ]
     run.actor = ((data.get("actor") or {}).get("login") or "")[:100] or None
     run.html_url = data.get("html_url")
+    run.display_title = (data.get("display_title") or data.get("name") or "")[:500] or None
+    if isinstance(data.get("jobs"), list):  # offline imports may carry job outcomes
+        run.jobs = [{"name": j.get("name"), "conclusion": j.get("conclusion")} for j in data["jobs"]]
     run.environment_id = workflow.environment_id
     run.is_default_branch = run.head_branch == repo.default_branch and run.event not in PR_EVENTS
     run.gh_created_at = parse_github_time(data.get("created_at"))
@@ -126,9 +131,12 @@ class Pipeline:
         run = upsert_run(self.session, repo, workflow, data)
         run.ingest_attempts += 1
         if run.status != "completed":
+            # Release runs can wait days for a PRD approval; poll gently.
             run.ingest_status = IngestStatus.QUEUED
             self.session.commit()
-            return IngestResult("retry", timedelta(minutes=5), "run not completed yet")
+            return IngestResult("retry", timedelta(minutes=15), f"run {run.status}; not completed yet")
+
+        run.jobs = self.github.list_run_jobs(repo.installation_id, repo.org, repo.name, github_run_id)
 
         listed = self.github.list_run_artifacts(repo.installation_id, repo.org, repo.name, github_run_id)
         for item in listed:
@@ -165,11 +173,9 @@ class Pipeline:
 
     def _no_artifacts(self, run: ScanRun) -> IngestResult:
         assert run.gh_completed_at is not None
-        if run.conclusion in SKIPPED_CONCLUSIONS:
-            run.artifact_status = ArtifactStatus.NOT_EXPECTED
-            run.dq_status = DQStatus.NOT_APPLICABLE
-            run.ingest_status = IngestStatus.SKIPPED
-            self.session.commit()
+        contract = evaluate_contract(parse_rules(run.workflow.expected_artifacts), [], run.jobs)
+        if run.conclusion in SKIPPED_CONCLUSIONS or (run.jobs is not None and contract.nothing_expected):
+            self.mark_not_applicable(run, "no scan output expected: producing jobs skipped by the workflow")
             return IngestResult("done")
         if utcnow() - run.gh_completed_at < timedelta(minutes=self.settings.artifact_wait_minutes):
             run.ingest_status = IngestStatus.WAITING_ARTIFACTS
@@ -177,6 +183,34 @@ class Pipeline:
             return IngestResult("retry", timedelta(minutes=5), "waiting for artifacts")
         self.mark_missing(run, "workflow run completed without uploading any artifact")
         return IngestResult("done")
+
+    def mark_not_applicable(self, run: ScanRun, reason: str) -> None:
+        run.artifact_status = ArtifactStatus.NOT_EXPECTED
+        run.dq_status = DQStatus.NOT_APPLICABLE
+        run.ingest_status = IngestStatus.SKIPPED
+        run.dq_messages = [{"code": "results.not_expected", "level": "info", "message": reason, "file": None}]
+        run.raw_record_count = None
+        run.imported_observation_count = None
+        run.last_ingested_at = utcnow()
+        audit.record(
+            self.session,
+            SYSTEM,
+            "scan_run.not_applicable",
+            "scan_run",
+            run.id,
+            application_id=run.repository.application_id,
+            details={"github_run_id": run.github_run_id, "reason": reason},
+        )
+        telemetry.emit(
+            "ingest.completed",
+            scan_run_id=run.id,
+            dq_status=DQStatus.NOT_APPLICABLE,
+            raw=None,
+            imported=None,
+            download_s=None,
+            end_to_end_s=None,
+        )
+        self.session.commit()
 
     def mark_missing(self, run: ScanRun, reason: str) -> None:
         run.artifact_status = ArtifactStatus.MISSING
@@ -221,10 +255,19 @@ class Pipeline:
         app: Application = run.repository.application
         workflow = run.workflow
         artifacts = list(run.artifacts)
-        artifact_errors: list[dict[str, Any]] = check_expected_artifacts(
-            workflow.expected_artifacts or [], [a.name for a in artifacts]
+        contract = evaluate_contract(
+            parse_rules(workflow.expected_artifacts), [a.name for a in artifacts], run.jobs
         )
+        artifact_errors: list[dict[str, Any]] = list(contract.errors)
+        if not artifacts and run.conclusion in SKIPPED_CONCLUSIONS:
+            self.mark_not_applicable(run, f"run {run.conclusion}; no scan output expected")
+            return DQResult(DQStatus.NOT_APPLICABLE, run.dq_messages)
         if not artifacts and not artifact_errors:
+            if contract.nothing_expected and run.jobs is not None:
+                self.mark_not_applicable(
+                    run, "no scan output expected: producing jobs skipped by the workflow"
+                )
+                return DQResult(DQStatus.NOT_APPLICABLE, run.dq_messages)
             artifact_errors.append(
                 {
                     "code": "artifact.missing",
@@ -235,6 +278,19 @@ class Pipeline:
             )
         files: list[FileResult] = []
         for artifact in artifacts:
+            if artifact.name in contract.copies:
+                # Re-upload of another registered workflow's results: keep as evidence, never count twice.
+                files.append(
+                    FileResult(
+                        artifact.id,
+                        artifact.name,
+                        "(artifact)",
+                        artifact.sha256 or "",
+                        "copy",
+                        copy_of=contract.copies[artifact.name],
+                    )
+                )
+                continue
             if artifact.download_status != "stored" or not artifact.blob_uri:
                 artifact_errors.append(
                     {
@@ -277,8 +333,15 @@ class Pipeline:
             artifact_errors=artifact_errors,
             environment_name=run.environment.name if run.environment else None,
             prior_counts=prior,
+            contract_warnings=contract.warnings,
+            nothing_expected=contract.nothing_expected,
         )
         parse_rows = self._record_parses(files)
+        if dq.status == DQStatus.NOT_APPLICABLE:
+            self.mark_not_applicable(run, dq.messages[0]["message"])
+            run.dq_messages = dq.messages[:200]
+            self.session.commit()
+            return dq
 
         stats: ApplyStats | None = None
         if dq.importable:
@@ -310,7 +373,9 @@ class Pipeline:
             else:
                 run.imported_observation_count = recount
 
-        run.raw_record_count = sum((f.outcome.raw_count or 0) for f in files if f.outcome is not None)
+        outcomes = [f.outcome for f in files if f.outcome is not None]
+        # No parsed file means "unknown", never 0 raw records.
+        run.raw_record_count = sum((o.raw_count or 0) for o in outcomes) if outcomes else None
         run.dq_status = dq.status
         run.dq_messages = dq.messages[:200]
         run.artifact_status = (
@@ -461,17 +526,23 @@ class Pipeline:
                 ]
             else:
                 row.status = "ignored"
-                row.messages = [
-                    {
-                        "code": "file.ignored",
-                        "level": "info",
-                        "message": "consumed by AI Review parser"
-                        if f.category == "auxiliary"
-                        else "human-readable report - stored as evidence, not a data source",
-                    }
-                ]
+                if f.category == "copy":
+                    message = (
+                        f"copy of {f.copy_of} results - stored as evidence, not parsed (no double counting)"
+                    )
+                elif f.category == "auxiliary":
+                    message = "derived/companion file - consumed for cross-checks, not parsed as findings"
+                else:
+                    message = "human-readable report - stored as evidence, not a data source"
+                row.messages = [{"code": "file.ignored", "level": "info", "message": message}]
             rows[(f.artifact_key, f.file_path)] = row
         self.session.flush()
+        for artifact_id in {
+            f.artifact_key for f in files
+        }:  # parse rows were added by id: refresh collections
+            artifact = self.session.get(Artifact, artifact_id)
+            if artifact is not None:
+                self.session.expire(artifact, ["parses"])
         return rows
 
     def _notify_dq(self, run: ScanRun, app: Application, event: NotificationEvent, reason: str) -> None:
@@ -515,9 +586,7 @@ def import_local_run(
         if artifact.download_status != "stored":
             pipeline.store_artifact(run, artifact, blob, sha)
     pipeline.session.flush()
-    if not artifacts:
-        pipeline.mark_missing(run, "workflow run completed without uploading any artifact")
-        return run
+    # Same contract-driven path as live ingestion: gated runs without artifacts become Not Applicable.
     pipeline.process_run(run)
     return run
 

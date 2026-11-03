@@ -7,7 +7,6 @@ written, and the UI shows the failure state - never "0 findings".
 
 from __future__ import annotations
 
-import fnmatch
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,9 +20,10 @@ class FileResult:
     artifact_name: str
     file_path: str  # path inside the artifact
     sha256: str
-    category: str  # data | auxiliary | human
+    category: str  # data | auxiliary | human | copy
     outcome: ParseOutcome | None = None
     decode_error: str | None = None
+    copy_of: str | None = None
 
 
 @dataclass
@@ -35,6 +35,8 @@ class DQResult:
     def importable(self) -> bool:
         return self.status in (DQStatus.PASSED, DQStatus.PASSED_WITH_WARNINGS)
 
+
+FAILED_CODES = {"summary.mismatch", "tool.execution_failed"}
 
 _PRECEDENCE = [
     DQStatus.MISSING_ARTIFACT,
@@ -48,32 +50,39 @@ def _msg(code: str, level: str, message: str, file: str | None = None) -> dict[s
     return {"code": code, "level": level, "message": message, "file": file}
 
 
-def check_expected_artifacts(expected: list[str], present: list[str]) -> list[dict[str, Any]]:
-    messages = []
-    for pattern in expected:
-        if not any(fnmatch.fnmatch(name, pattern) for name in present):
-            messages.append(
-                _msg("artifact.missing", "error", f"expected artifact matching {pattern!r} not found")
-            )
-    return messages
-
-
 def evaluate(
     *,
     files: list[FileResult],
     artifact_errors: list[dict[str, Any]],
     environment_name: str | None,
     prior_counts: dict[tuple[int, str, str], tuple[int | None, int | None]],
+    contract_warnings: list[dict[str, Any]] | None = None,
+    nothing_expected: bool = False,
 ) -> DQResult:
+    """``nothing_expected``: the artifact contract requires nothing for this run (e.g. the producing jobs
+    were skipped by a workflow gate). Without data files such a run is Not Applicable, not a failure."""
     buckets: dict[DQStatus, list[dict[str, Any]]] = {s: [] for s in _PRECEDENCE}
-    warnings: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = list(contract_warnings or [])
 
     for err in artifact_errors:
         bucket = DQStatus.MISSING_ARTIFACT if err["code"].startswith("artifact.") else DQStatus.FAILED
         buckets[bucket].append(err)
 
     data_files = [f for f in files if f.category == "data"]
-    if not data_files and not buckets[DQStatus.MISSING_ARTIFACT] and not buckets[DQStatus.FAILED]:
+    no_errors = not buckets[DQStatus.MISSING_ARTIFACT] and not buckets[DQStatus.FAILED]
+    if not data_files and no_errors and nothing_expected:
+        return DQResult(
+            DQStatus.NOT_APPLICABLE,
+            [
+                _msg(
+                    "results.not_expected",
+                    "info",
+                    "no scan output was expected: the producing jobs did not run (workflow condition)",
+                )
+            ]
+            + warnings,
+        )
+    if not data_files and no_errors:
         buckets[DQStatus.FAILED].append(
             _msg(
                 "results.none",
@@ -104,10 +113,14 @@ def evaluate(
                 {**m, "file": label} for m in out.messages if m["level"] == "error"
             )
             continue
-        if out.status in ("partial", "failed") or any(m["level"] == "error" for m in out.messages):
-            buckets[DQStatus.PARTIAL_IMPORT].extend(
-                {**m, "file": label} for m in out.messages if m["level"] == "error"
-            )
+        errors = [{**m, "file": label} for m in out.messages if m["level"] == "error"]
+        # Summary/recount disagreements and failed scanner executions are Data Quality Failed;
+        # record-level parse errors are a Partial Import.
+        failed = [m for m in errors if m["code"] in FAILED_CODES]
+        buckets[DQStatus.FAILED].extend(failed)
+        partial = [m for m in errors if m["code"] not in FAILED_CODES]
+        if partial or (out.status in ("partial", "failed") and not failed):
+            buckets[DQStatus.PARTIAL_IMPORT].extend(partial)
 
         unresolved = [
             o for o in out.observations if o.severity_source == UNRESOLVED or not o.normalized_severity

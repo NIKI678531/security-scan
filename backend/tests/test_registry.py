@@ -17,7 +17,7 @@ def test_unfilled_template_is_refused(session) -> None:  # type: ignore[no-untyp
     with pytest.raises(ValueError) as err:
         load_registry_file(session, TEMPLATE)
     message = str(err.value)
-    assert "github_workflow_id must be the real numeric GitHub ID" in message
+    assert "installation_id must be the real numeric GitHub ID" in message
     assert "placeholder" in message
 
 

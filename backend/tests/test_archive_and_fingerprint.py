@@ -104,3 +104,15 @@ def test_dast_fingerprint_ignores_volatile_ids_in_path() -> None:
     b = ZapJsonParser().parse(samples.zap_json(alerts2), ParseContext("z", b"k", {})).observations[0]
     scope = FingerprintScope("datafabric2", 1, "UAT")
     assert compute(a, scope) == compute(b, scope)
+
+
+def test_placeholder_fingerprints_do_not_merge_distinct_results() -> None:
+    """Semgrep OSS without login writes matchBasedId/v1 = "requires login" for every result (datafabric2)."""
+    rule, path, line, snippet = samples.SEMGREP_RESULTS[0]
+    doc = samples.semgrep_sarif(
+        [(rule, path, line, snippet), (rule, path, line + 120, snippet + " # other call")]
+    )
+    for result in doc["runs"][0]["results"]:
+        result["fingerprints"] = {"matchBasedId/v1": "requires login"}
+    first, second = SarifParser().parse(doc, ParseContext("s.sarif", b"k", {})).observations
+    assert compute(first, SCOPE) != compute(second, SCOPE)

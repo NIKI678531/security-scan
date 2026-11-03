@@ -59,6 +59,8 @@ class GitHubClient:
                 "User-Agent": "sscc-reader",
             },
         )
+        # Separate client for signed artifact URLs: no base URL, no default headers, never the GitHub token.
+        self._download = httpx.Client(transport=transport, timeout=httpx.Timeout(30.0, read=300.0))
         self.rate_remaining: int | None = None
 
     # ------------------------------------------------------------------ auth
@@ -160,6 +162,13 @@ class GitHubClient:
             )
         )
 
+    def list_run_jobs(self, installation_id: int, owner: str, repo: str, run_id: int) -> list[dict[str, Any]]:
+        """Job names and conclusions of the latest attempt (decides which artifacts are expected)."""
+        jobs = self._paginate(
+            installation_id, f"/repos/{owner}/{repo}/actions/runs/{run_id}/jobs", "jobs", {"filter": "latest"}
+        )
+        return [{"name": j.get("name"), "conclusion": j.get("conclusion")} for j in jobs]
+
     def download_artifact(
         self, installation_id: int, owner: str, repo: str, artifact_id: int, max_bytes: int
     ) -> tuple[bytes, str]:
@@ -178,7 +187,7 @@ class GitHubClient:
         chunks: list[bytes] = []
         size = 0
         # The redirect target is a short-lived signed URL; the GitHub token must not be forwarded to it.
-        with httpx.stream("GET", location, timeout=httpx.Timeout(30.0, read=300.0)) as download:
+        with self._download.stream("GET", location) as download:
             if download.status_code >= 400:
                 raise GitHubError(f"artifact download failed with {download.status_code}")
             for chunk in download.iter_bytes():

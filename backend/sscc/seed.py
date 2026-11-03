@@ -90,26 +90,27 @@ DEMO_REGISTRY: dict[str, Any] = {
                             "github_workflow_id": WF_CI,
                             "name": "CI Security Build Pipeline",
                             "path": ".github/workflows/ci-security-build.yml",
-                            "expected_cadence_hours": 72,
+                            "expected_cadence_hours": 168,
                             "required": True,
-                            "expected_artifacts": ["semgrep-sarif", "trivy-sarif", "gitleaks-sarif"],
+                            "expected_artifacts": samples.CONTRACT_CI,
                         },
                         {
                             "github_workflow_id": WF_CD,
                             "name": "CD Security Scan Release Pipeline",
-                            "path": ".github/workflows/cd-security-release.yml",
-                            "expected_cadence_hours": 168,
+                            "path": ".github/workflows/cd-security-scan-release.yml",
+                            "expected_cadence_hours": 336,
                             "required": True,
-                            "expected_artifacts": ["cd-semgrep", "cd-trivy"],
+                            "environment": "UAT",
+                            "expected_artifacts": samples.CONTRACT_CD,
                         },
                         {
                             "github_workflow_id": WF_UAT,
                             "name": "Daily UAT Security Scan and pentest pipeline",
-                            "path": ".github/workflows/daily-uat-security.yml",
+                            "path": ".github/workflows/daily-uat-security-scan.yml",
                             "expected_cadence_hours": 24,
                             "required": True,
                             "environment": "UAT",
-                            "expected_artifacts": ["zap-report", "ai-review"],
+                            "expected_artifacts": samples.CONTRACT_DAILY,
                         },
                     ],
                 }
@@ -185,6 +186,8 @@ class Demo:
         branch: str = "main",
         event: str = "schedule",
         conclusion: str = "success",
+        title: str | None = None,
+        jobs: list[dict[str, Any]] | None = None,
     ) -> None:
         repo = self.session.scalars(select(Repository).where(Repository.github_repo_id == repo_gh_id)).one()
         workflow = self.session.scalars(
@@ -197,10 +200,12 @@ class Demo:
             run_id=17_000_000_000 + self.run_counter,
             workflow_id=workflow_gh_id,
             run_number=self.run_numbers[workflow_gh_id],
-            completed_at=moment.astimezone(),
+            completed_at=moment,
             branch=branch,
             event=event,
             conclusion=conclusion,
+            display_title=title,
+            jobs=jobs,
         )
         with frozen_time(moment + timedelta(minutes=4)):
             import_local_run(self.pipeline, repo, workflow, spec.to_github(repo.full_name), artifacts)
@@ -256,51 +261,93 @@ class Demo:
     def ai_findings(d: int) -> list[dict[str, Any]]:
         if d < -50:
             return []
-        return [f for f in samples.AI_FINDINGS if f["id"] != "csf-002" or d >= -12]
+        return [f for f in samples.CLAUDE_FINDINGS if f["id"] != "CC-002" or d >= -30]
 
     def ci_artifacts(
-        self, d: int, *, strip_defaults: bool = False, extra: dict[str, bytes] | None = None
+        self,
+        d: int,
+        *,
+        strip_defaults: bool = False,
+        semgrep_extra: list[Any] | None = None,
+        extra: dict[str, bytes] | None = None,
     ) -> dict[str, bytes]:
-        semgrep = self.semgrep_results(d)
-        artifacts = {
-            "semgrep-sarif": samples.zip_files(
-                {"semgrep.sarif": samples.semgrep_sarif(semgrep, strip_rule_defaults=strip_defaults)}
-            ),
-            "trivy-sarif": samples.zip_files({"trivy-fs.sarif": samples.trivy_sarif(self.trivy_vulns(d))}),
-            "gitleaks-sarif": samples.zip_files({"gitleaks.sarif": samples.gitleaks_sarif(self.secrets(d))}),
-            # Human-readable summary that (wrongly) shows zero - stored, never counted.
-            "security-summary-html": samples.zip_files(
-                {"report.html": "<html><body>Semgrep: 0 findings</body></html>"}
-            ),
+        """``ci-security-reports-package``: nested zip with Semgrep/Trivy/Gitleaks SARIF + an HTML summary."""
+        semgrep = samples.semgrep_sarif(
+            [*self.semgrep_results(d), *(semgrep_extra or [])],
+            strip_rule_defaults=strip_defaults,
+            suppressed=d >= -30
+            and d % 4 == 0,  # some builds carry nosemgrep suppressions, as in the real repo
+            notifications=3 if d >= -20 else 0,
+        )
+        package = samples.ci_security_package(
+            semgrep, samples.trivy_sarif(self.trivy_vulns(d)), samples.gitleaks_sarif(self.secrets(d))
+        )
+        return {"ci-security-reports-package": package, **(extra or {})}
+
+    def cd_artifacts(
+        self, d: int, *, with_review: bool, review_status: str = "completed"
+    ) -> dict[str, bytes]:
+        out = {
+            # Re-upload of the dispatched CI run's package: archived only (contract role "copy").
+            "ci-static-security-reports": self.ci_artifacts(d)["ci-security-reports-package"],
+            "dynamic-security-report": samples.zip_files(samples.dynamic_security_report(self.zap_alerts(d))),
         }
-        return {**artifacts, **(extra or {})}
+        if with_review:
+            out["penetration-test-report"] = samples.zip_files(
+                samples.penetration_report(samples.claude_review(self.ai_findings(d), status=review_status))
+            )
+        return out
 
     # ------------------------------------------------------------------ timeline
 
     def build(self) -> None:
+        """Mirrors datafabric2: CI on every push; a CD release (target=PRD) most Mondays; the Daily pipeline
+        runs every night but only does work (CD target=UAT + Claude review) after a PRD release."""
+        releases = [d for d in range(-63, 0) if (self.today + timedelta(days=d)).weekday() == 0 and d <= -8]
+        missing_daily = min(releases, key=lambda r: abs(r + 1 + 35)) + 1  # Claude ran, artifact not uploaded
+        skipped_review = min(releases, key=lambda r: abs(r + 1 + 21)) + 1  # Claude review had no credential
         for d in range(-63, 1):
-            day = self.today + timedelta(days=d)
-            if d != -35:
+            if d - 1 in releases:
+                # 00:00 HKT: Daily finds yesterday's PRD release, dispatches CD target=UAT, then reviews.
                 self.run(
                     d,
-                    2,
+                    0,
+                    WF_CD,
+                    self.cd_artifacts(d, with_review=False),
+                    event="workflow_dispatch",
+                    title="CD Security Scan Release Pipeline | target=UAT | actor=github-actions[bot]",
+                    jobs=samples.CD_JOBS_UAT,
+                )
+                daily = {
+                    "daily-uat-static-security-report": self.ci_artifacts(d)["ci-security-reports-package"],
+                    "daily-uat-dynamic-security-report": samples.zip_files(
+                        samples.dynamic_security_report(self.zap_alerts(d))
+                    ),
+                }
+                if d != missing_daily:
+                    status = "skipped" if d == skipped_review else "completed"
+                    daily["daily-uat-penetration-test-report"] = samples.zip_files(
+                        samples.penetration_report(samples.claude_review(self.ai_findings(d), status=status))
+                    )
+                self.run(
+                    d,
+                    1,
                     WF_UAT,
-                    {
-                        "zap-report": samples.zip_files(
-                            {
-                                "zap.json": samples.zap_json(self.zap_alerts(d)),
-                                "zap.html": "<html>ZAP report</html>",
-                            }
-                        ),
-                        "ai-review": samples.zip_files(
-                            samples.codex_bundle(self.ai_findings(d), deferred=2 if d == -7 else 0)
-                        ),
-                    },
+                    daily,
+                    title="Daily UAT Security Scan and pentest | HK 00:00",
+                    jobs=samples.DAILY_JOBS_RAN,
                 )
             else:
-                self.run(d, 2, WF_UAT, {}, conclusion="failure")  # Missing Artifact
+                self.run(
+                    d,
+                    0,
+                    WF_UAT,
+                    {},
+                    title="Daily UAT Security Scan and pentest | HK 00:00",
+                    jobs=samples.DAILY_JOBS_SKIPPED,
+                )  # no release in the last 24h: Not Applicable
             if d % 2 == 0:
-                if d == -18:
+                if d == -18:  # an unregistered artifact with an unknown format: Unsupported Schema
                     self.run(
                         d,
                         10,
@@ -314,9 +361,8 @@ class Demo:
                             },
                         ),
                         event="push",
-                        conclusion="failure",
-                    )  # Unsupported Schema
-                elif d == -4:
+                    )
+                elif d == -4:  # Semgrep without any severity: Data Quality Failed, never "0 findings"
                     self.run(
                         d,
                         10,
@@ -324,57 +370,37 @@ class Demo:
                         self.ci_artifacts(d, strip_defaults=True),
                         event="push",
                         conclusion="failure",
-                    )  # Data Quality Failed: unresolved severity
-                else:
-                    self.run(
-                        d,
-                        10,
-                        WF_CI,
-                        self.ci_artifacts(d),
-                        event="push",
-                        conclusion="failure" if d > -40 else "success",
                     )
-            if day.weekday() == 0 and d <= -9:
+                else:
+                    self.run(d, 10, WF_CI, self.ci_artifacts(d), event="push")
+            if d in releases:
                 self.run(
                     d,
                     15,
                     WF_CD,
-                    {
-                        "cd-semgrep": samples.zip_files(
-                            {"semgrep.sarif": samples.semgrep_sarif(self.semgrep_results(d))}
-                        ),
-                        "cd-trivy": samples.zip_files(
-                            {"trivy-image.sarif": samples.trivy_sarif(self.trivy_vulns(d))}
-                        ),
-                    },
+                    self.cd_artifacts(d, with_review=True),
                     event="workflow_dispatch",
+                    title="CD Security Scan Release Pipeline | target=PRD | actor=release-manager",
+                    jobs=samples.CD_JOBS_PRD,
                 )
-            if d == -3:
-                extra = [
-                    *self.semgrep_results(d),
-                    (
-                        "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
-                        "src/datafabric/connectors/v2/runner.py",
-                        51,
-                        "subprocess.run(command, shell=True)",
-                    ),
-                ]
+            if d == -3:  # pull request from a feature branch: preliminary observations only
                 self.run(
                     d,
                     13,
                     WF_CI,
-                    {
-                        "semgrep-sarif": samples.zip_files({"semgrep.sarif": samples.semgrep_sarif(extra)}),
-                        "trivy-sarif": samples.zip_files(
-                            {"trivy-fs.sarif": samples.trivy_sarif(self.trivy_vulns(d))}
-                        ),
-                        "gitleaks-sarif": samples.zip_files(
-                            {"gitleaks.sarif": samples.gitleaks_sarif(self.secrets(d))}
-                        ),
-                    },
-                    branch="feature/connector-v2",
+                    self.ci_artifacts(
+                        d,
+                        semgrep_extra=[
+                            (
+                                "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
+                                "src/datafabric/connectors/v2/runner.py",
+                                51,
+                                "subprocess.run(command, shell=True)",
+                            )
+                        ],
+                    ),
+                    branch="codex/connector-v2",
                     event="pull_request",
-                    conclusion="failure",
                 )
             if d in (-5, -1):
                 self.run(

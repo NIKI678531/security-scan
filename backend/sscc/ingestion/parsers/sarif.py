@@ -14,6 +14,7 @@ Severity resolution order (plan 6.2 - the Semgrep "13 results / HTML shows 0" de
 
 from __future__ import annotations
 
+import collections
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -41,6 +42,13 @@ from sscc.ingestion.parsers.base import (
 
 # Line-based partial fingerprints change whenever code moves; never use them for identity.
 _UNSTABLE_PARTIAL_FINGERPRINTS = {"primaryLocationLineHash", "primaryLocationStartColumnFingerprint"}
+# Real fingerprints are digests. Semgrep OSS without a login emits the constant "requires login" for every
+# result (seen in datafabric2), which would merge unrelated findings - such values are ignored.
+_DIGEST = re.compile(r"^[0-9a-fA-F]{16,}(?:_\d+)?$")
+
+
+def usable_fingerprint(value: object) -> bool:
+    return isinstance(value, str) and bool(_DIGEST.match(value.strip()))
 
 
 @dataclass(frozen=True)
@@ -254,6 +262,7 @@ class SarifParser:
             outcome.tool_name = outcome.tool_name or tool_name
             outcome.tool_version = outcome.tool_version or (str(tool_version) if tool_version else None)
             driver_rules, by_id = _rule_index(run)
+            self._check_invocations(run, tool_name, outcome)
             for res_idx, result in enumerate(run.get("results") or []):
                 key = f"{ctx.file_path}#runs[{run_idx}].results[{res_idx}]"
                 try:
@@ -267,6 +276,13 @@ class SarifParser:
 
         if len(tools) > 1:
             outcome.tool_name = ", ".join(sorted(set(tools)))
+        suppressed = sum(1 for o in outcome.observations if o.evidence.get("suppressed_in_source"))
+        if suppressed:
+            outcome.warn(
+                "results.suppressed_in_source",
+                f"{suppressed} of {outcome.raw_count} results are suppressed in source (e.g. nosemgrep). "
+                "SSCC tracks them as findings; closing one as False Positive needs Security/IT approval.",
+            )
         if outcome.parsed_count != outcome.raw_count:
             outcome.status = "partial"
             outcome.error(
@@ -274,6 +290,30 @@ class SarifParser:
                 f"{ctx.file_path}: {outcome.raw_count} raw results but {outcome.parsed_count} parsed",
             )
         return outcome
+
+    @staticmethod
+    def _check_invocations(run: dict[str, Any], tool_name: str, outcome: ParseOutcome) -> None:
+        """Surface scanner execution problems: files that failed to analyse are a coverage gap."""
+        for invocation in run.get("invocations") or []:
+            if not isinstance(invocation, dict):
+                continue
+            if invocation.get("executionSuccessful") is False:
+                outcome.error("tool.execution_failed", f"{tool_name} reported executionSuccessful=false")
+            notes = [
+                n
+                for n in invocation.get("toolExecutionNotifications") or []
+                if isinstance(n, dict) and n.get("level") in ("error", "warning")
+            ]
+            if notes:
+                kinds = collections.Counter(
+                    str((n.get("descriptor") or {}).get("id") or n.get("level")) for n in notes
+                )
+                summary = ", ".join(f"{count} {kind!r}" for kind, count in kinds.most_common(5))
+                outcome.warn(
+                    "tool.execution_notifications",
+                    f"{tool_name} reported {len(notes)} execution problem(s) ({summary}); "
+                    "affected files may not have been analysed",
+                )
 
     def _observation(
         self,
@@ -300,7 +340,9 @@ class SarifParser:
 
         fingerprints = {**(result.get("partialFingerprints") or {}), **(result.get("fingerprints") or {})}
         stable = [
-            f"{k}={v}" for k, v in sorted(fingerprints.items()) if k not in _UNSTABLE_PARTIAL_FINGERPRINTS
+            f"{k}={v}"
+            for k, v in sorted(fingerprints.items())
+            if k not in _UNSTABLE_PARTIAL_FINGERPRINTS and usable_fingerprint(v)
         ]
 
         rule_props = _props(rule)
@@ -312,8 +354,14 @@ class SarifParser:
             # Semgrep's shortDescription is just "Semgrep Finding: <rule id>"; the rule message reads better.
             short = first_sentence(full or message) or short
 
+        suppressions = [
+            s
+            for s in result.get("suppressions") or []
+            if isinstance(s, dict) and str(s.get("status", "accepted")).lower() != "rejected"
+        ]
         snapshot = truncate(
             {
+                "suppressions": suppressions or None,
                 "ruleId": rule_id,
                 "level": result.get("level"),
                 "message": message,
@@ -373,4 +421,13 @@ class SarifParser:
             obs.semantic_signature = "|".join(stable) if stable else text_hash(snippet)
             if snippet:
                 obs.evidence = {"code_snippet": truncate(snippet, 4000), "kind": "code"}
+        if suppressions:
+            obs.evidence["suppressed_in_source"] = True
+            obs.evidence["suppression"] = truncate(
+                {
+                    k: suppressions[0].get(k)
+                    for k in ("kind", "status", "justification")
+                    if suppressions[0].get(k)
+                }
+            )
         return obs

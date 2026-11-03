@@ -152,6 +152,9 @@ class ScanRun(Base):
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id"))
     is_default_branch: Mapped[bool] = mapped_column(Boolean, default=False)
     html_url: Mapped[str | None] = mapped_column(String(500))
+    display_title: Mapped[str | None] = mapped_column(String(500))  # e.g. "... | target=PRD | ..."
+    # [{name, conclusion}] from the Jobs API - decides which artifacts the contract requires.
+    jobs: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     gh_created_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     gh_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     gh_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

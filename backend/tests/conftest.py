@@ -38,7 +38,7 @@ from sscc.ingestion.blobstore import get_blob_store  # noqa: E402
 from sscc.ingestion.pipeline import Pipeline, import_local_run  # noqa: E402
 from sscc.models import Person, Repository, ScanRun, Workflow  # noqa: E402
 from sscc.registry import load_registry  # noqa: E402
-from sscc.seed import DEMO_REGISTRY, DF2_REPO_ID, WF_CI, WF_UAT  # noqa: E402
+from sscc.seed import DEMO_REGISTRY, DF2_REPO_ID, WF_CD, WF_CI, WF_UAT  # noqa: E402
 from sscc.timeutil import frozen_time  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -92,6 +92,8 @@ class Importer:
         branch: str = "main",
         event: str = "push",
         run_id: int | None = None,
+        jobs: list[dict[str, Any]] | None = None,
+        title: str | None = None,
     ) -> ScanRun:
         self.counter += 1
         repo = self.session.scalars(select(Repository).where(Repository.github_repo_id == DF2_REPO_ID)).one()
@@ -103,31 +105,57 @@ class Importer:
             completed_at=when,
             branch=branch,
             event=event,
+            jobs=jobs,
+            display_title=title,
         )
         with frozen_time(when):
             return import_local_run(self.pipeline, repo, wf, spec.to_github(repo.full_name), artifacts)
 
-    def ci(self, when: datetime, semgrep: list[Any] | None = None, **kw: Any) -> ScanRun:
-        return self.run(
-            WF_CI,
-            {
-                "semgrep-sarif": samples.zip_files({"semgrep.sarif": samples.semgrep_sarif(semgrep)}),
-                "trivy-sarif": samples.zip_files({"trivy.sarif": samples.trivy_sarif()}),
-                "gitleaks-sarif": samples.zip_files({"gitleaks.sarif": samples.gitleaks_sarif([])}),
-            },
-            when,
-            **kw,
+    @staticmethod
+    def ci_package(semgrep: list[Any] | None = None, **semgrep_kw: Any) -> bytes:
+        return samples.ci_security_package(
+            samples.semgrep_sarif(semgrep, **semgrep_kw), samples.trivy_sarif(), samples.gitleaks_sarif([])
         )
 
-    def uat(self, when: datetime, alerts: list[Any] | None = None, ai: list[Any] | None = None) -> ScanRun:
+    def ci(self, when: datetime, semgrep: list[Any] | None = None, **kw: Any) -> ScanRun:
+        """CI Security Build Pipeline: one nested ``ci-security-reports-package`` artifact."""
+        return self.run(WF_CI, {"ci-security-reports-package": self.ci_package(semgrep)}, when, **kw)
+
+    def cd(
+        self,
+        when: datetime,
+        alerts: list[Any] | None = None,
+        ai: list[Any] | None = None,
+        *,
+        review_status: str = "completed",
+        tamper_marker: bool = False,
+    ) -> ScanRun:
+        """CD release (target=PRD): static copy + ZAP report with marker + Claude Code review."""
+        artifacts = {
+            "ci-static-security-reports": self.ci_package(),
+            "dynamic-security-report": samples.zip_files(
+                samples.dynamic_security_report(alerts, tamper_marker=tamper_marker)
+            ),
+            "penetration-test-report": samples.zip_files(
+                samples.penetration_report(samples.claude_review(ai, status=review_status))
+            ),
+        }
+        return self.run(
+            WF_CD,
+            artifacts,
+            when,
+            event="workflow_dispatch",
+            jobs=samples.CD_JOBS_PRD,
+            title="CD Security Scan Release Pipeline | target=PRD",
+        )
+
+    def daily(self, when: datetime, artifacts: dict[str, bytes], *, ran: bool = True) -> ScanRun:
         return self.run(
             WF_UAT,
-            {
-                "zap-report": samples.zip_files({"zap.json": samples.zap_json(alerts)}),
-                "ai-review": samples.zip_files(samples.codex_bundle(ai)),
-            },
+            artifacts,
             when,
             event="schedule",
+            jobs=samples.DAILY_JOBS_RAN if ran else samples.DAILY_JOBS_SKIPPED,
         )
 
 
