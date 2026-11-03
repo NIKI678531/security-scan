@@ -1,0 +1,64 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": ".",
+  "ArtifactType": "filesystem",
+  "Trivy": {
+    "Version": "0.54.1"
+  },
+  "Results": [
+    {
+      "Target": "requirements.txt",
+      "Class": "lang-pkgs",
+      "Type": "pip",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2024-6345",
+          "PkgName": "setuptools",
+          "InstalledVersion": "68.0.0",
+          "FixedVersion": "70.0.0",
+          "Severity": "HIGH",
+          "Title": "Remote code execution via download functions",
+          "CweIDs": [
+            "CWE-94"
+          ],
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2024-6345"
+        }
+      ]
+    },
+    {
+      "Target": "deploy/Dockerfile",
+      "Class": "config",
+      "Type": "dockerfile",
+      "Misconfigurations": [
+        {
+          "ID": "DS002",
+          "AVDID": "AVD-DS-0002",
+          "Title": "Image user should not be 'root'",
+          "Message": "Specify at least 1 USER command",
+          "Resolution": "Add 'USER <non root user name>'",
+          "Severity": "HIGH",
+          "CauseMetadata": {
+            "Resource": "",
+            "StartLine": 1,
+            "EndLine": 20
+          }
+        }
+      ]
+    },
+    {
+      "Target": "config/app.env",
+      "Class": "secret",
+      "Secrets": [
+        {
+          "RuleID": "generic-secret",
+          "Category": "Generic",
+          "Severity": "CRITICAL",
+          "Title": "Generic secret",
+          "StartLine": 3,
+          "EndLine": 3,
+          "Match": "API_TOKEN=FAKE-SSCC-PLACEHOLDER-0003-NOT-A-SECRET"
+        }
+      ]
+    }
+  ]
+}

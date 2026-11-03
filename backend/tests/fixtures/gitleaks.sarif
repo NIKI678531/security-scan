@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "gitleaks",
+          "semanticVersion": "v8.18.4",
+          "rules": [
+            {
+              "id": "generic-api-key",
+              "name": "generic-api-key",
+              "shortDescription": {
+                "text": "Detected a Generic API Key"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "generic-api-key",
+          "message": {
+            "text": "generic-api-key has detected secret for file config/settings_uat.py."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "config/settings_uat.py"
+                },
+                "region": {
+                  "startLine": 12,
+                  "snippet": {
+                    "text": "FAKE-SSCC-PLACEHOLDER-0001-NOT-A-SECRET"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "commitSha": "0000000000000000000000000000000000000000",
+            "author": "ci",
+            "email": "ci@example.invalid"
+          }
+        },
+        {
+          "ruleId": "generic-api-key",
+          "message": {
+            "text": "generic-api-key has detected secret for file deploy/helm/values-uat.yaml."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "deploy/helm/values-uat.yaml"
+                },
+                "region": {
+                  "startLine": 44,
+                  "snippet": {
+                    "text": "FAKE-SSCC-PLACEHOLDER-0002-NOT-A-SECRET"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "commitSha": "0000000000000000000000000000000000000000",
+            "author": "ci",
+            "email": "ci@example.invalid"
+          }
+        }
+      ]
+    }
+  ]
+}

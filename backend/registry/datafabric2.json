@@ -1,0 +1,66 @@
+{
+  "_comment": "Application Registry for datafabric2. Every value marked _verify must be confirmed in Phase 0 (docs/input-contract.md). The loader refuses placeholder IDs (0). Load with: sscc-seed --registry registry/datafabric2.json",
+  "applications": [
+    {
+      "id": "datafabric2",
+      "name": "DataFabric 2",
+      "status": "onboarding",
+      "tracking_mode": "dry_run",
+      "_verify_tracking": "Switch to official after the dry run and Owner sign-off (plan 22 steps 7-9).",
+      "description": "Enterprise data platform.",
+      "business_owner": "<business owner name>",
+      "business_owner_email": "<business.owner@csopasset.com>",
+      "technical_owner": "<technical owner name>",
+      "technical_owner_email": "<technical.owner@csopasset.com>",
+      "escalation_contact": "<escalation contact>",
+      "escalation_contact_email": "<escalation@csopasset.com>",
+      "sla_tier": "standard",
+      "owner_group_id": "<Entra group object ID - datafabric2 owners>",
+      "member_group_id": "<Entra group object ID - datafabric2 engineers>",
+      "notify_emails": [],
+      "environments": [
+        { "name": "UAT", "type": "uat", "base_url": "<https://datafabric2 UAT URL scanned by ZAP>" }
+      ],
+      "repositories": [
+        {
+          "installation_id": 0,
+          "github_repo_id": 0,
+          "_verify": "GitHub App installation ID and numeric repository ID (GET /repos/csop-ai/datafabric2 -> id).",
+          "org": "csop-ai",
+          "name": "datafabric2",
+          "default_branch": "main",
+          "workflows": [
+            {
+              "github_workflow_id": 0,
+              "name": "CI Security Build Pipeline",
+              "path": ".github/workflows/<file>.yml",
+              "expected_cadence_hours": 72,
+              "required": true,
+              "expected_artifacts": [],
+              "_verify": "Workflow ID/file, triggers, artifact names (glob patterns), cadence."
+            },
+            {
+              "github_workflow_id": 0,
+              "name": "CD Security Scan Release Pipeline",
+              "path": ".github/workflows/<file>.yml",
+              "expected_cadence_hours": 168,
+              "required": true,
+              "expected_artifacts": [],
+              "_verify": "Workflow ID/file, triggers, artifact names, release cadence."
+            },
+            {
+              "github_workflow_id": 0,
+              "name": "Daily UAT Security Scan and pentest pipeline",
+              "path": ".github/workflows/<file>.yml",
+              "expected_cadence_hours": 24,
+              "required": true,
+              "environment": "UAT",
+              "expected_artifacts": [],
+              "_verify": "Workflow ID/file, ZAP + AI Review (Codex Security) artifact names, schedule."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
