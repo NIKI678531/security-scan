@@ -1,0 +1,82 @@
+{
+  "_comment": "Application Registry for datafabric2. Workflow/repository facts verified 2026-11-03 against csop-ai/datafabric2 (docs/input-contract.md). Still to fill before loading: GitHub App installation_id, owners/contacts and Entra group IDs. The loader refuses placeholders. Load with: sscc-seed --registry registry/datafabric2.json",
+  "applications": [
+    {
+      "id": "datafabric2",
+      "name": "DataFabric 2",
+      "status": "onboarding",
+      "tracking_mode": "dry_run",
+      "_verify_tracking": "Switch to official after the dry run and Owner sign-off (plan 22 steps 7-9).",
+      "description": "Enterprise data platform (svr + web services).",
+      "business_owner": "<business owner name>",
+      "business_owner_email": "<business.owner@csopasset.com>",
+      "technical_owner": "<technical owner name>",
+      "technical_owner_email": "<technical.owner@csopasset.com>",
+      "escalation_contact": "<escalation contact>",
+      "escalation_contact_email": "<escalation@csopasset.com>",
+      "sla_tier": "standard",
+      "owner_group_id": "<Entra group object ID - datafabric2 owners>",
+      "member_group_id": "<Entra group object ID - datafabric2 engineers>",
+      "notify_emails": [],
+      "environments": [
+        {
+          "name": "UAT",
+          "type": "uat",
+          "base_url": "<UAT_BASE_URL repository variable - target scanned by ZAP>",
+          "_note": "Every DAST scan (CD target=UAT and target=PRD) runs against UAT before any PRD deployment."
+        }
+      ],
+      "repositories": [
+        {
+          "installation_id": 0,
+          "_verify_installation": "GitHub App installation ID for csop-ai (known once the read-only App is installed).",
+          "github_repo_id": 1279783363,
+          "org": "csop-ai",
+          "name": "datafabric2",
+          "default_branch": "main",
+          "workflows": [
+            {
+              "github_workflow_id": 310525146,
+              "name": "CI Security Build Pipeline",
+              "path": ".github/workflows/ci-security-build.yml",
+              "_triggers": "push and pull_request to main (paths-ignore **/*.md), workflow_dispatch (also dispatched by the CD pipeline)",
+              "expected_cadence_hours": 168,
+              "required": true,
+              "expected_artifacts": ["ci-security-reports-package"]
+            },
+            {
+              "github_workflow_id": 363877354,
+              "name": "CD Security Scan Release Pipeline",
+              "path": ".github/workflows/cd-security-scan-release.yml",
+              "_triggers": "workflow_dispatch only (target_environment UAT|PRD; PRD waits for approval); run-name carries target=UAT|PRD",
+              "expected_cadence_hours": 336,
+              "required": true,
+              "environment": "UAT",
+              "expected_artifacts": [
+                {"pattern": "ci-static-security-reports", "role": "copy", "source": "CI Security Build Pipeline"},
+                {"pattern": "dynamic-security-report", "required_when_jobs": ["UAT Dynamic Security Baseline*", "Pre-UAT DAST Baseline Summary*"]},
+                {"pattern": "penetration-test-report", "required_when_jobs": ["UAT Penetration Review (Claude Code)*", "Claude Code Penetration Review Summary*"]},
+                {"pattern": "*-fallback-dast-report", "role": "copy", "source": "dynamic-security-report (consolidated)"},
+                {"pattern": "*-fallback-claude-reviewed", "role": "copy", "source": "penetration-test-report (consolidated)"}
+              ]
+            },
+            {
+              "github_workflow_id": 364966805,
+              "name": "Daily UAT Security Scan and pentest pipeline",
+              "path": ".github/workflows/daily-uat-security-scan.yml",
+              "_triggers": "schedule 16:00 UTC (00:00 HKT) + workflow_dispatch; does work only after a successful CD target=PRD in the previous 24h, otherwise its jobs are skipped (Not Applicable)",
+              "expected_cadence_hours": 24,
+              "required": true,
+              "environment": "UAT",
+              "expected_artifacts": [
+                {"pattern": "daily-uat-static-security-report", "role": "copy", "source": "CD Security Scan Release Pipeline"},
+                {"pattern": "daily-uat-dynamic-security-report", "role": "copy", "source": "CD Security Scan Release Pipeline"},
+                {"pattern": "daily-uat-penetration-test-report", "required_when_jobs": ["Run Claude Code penetration review"]}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

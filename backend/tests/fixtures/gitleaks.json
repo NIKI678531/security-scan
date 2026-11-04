@@ -1,0 +1,22 @@
+[
+  {
+    "Description": "Generic API Key",
+    "StartLine": 12,
+    "EndLine": 12,
+    "StartColumn": 5,
+    "EndColumn": 60,
+    "Match": "token = FAKE-SSCC-PLACEHOLDER-0004-NOT-A-SECRET",
+    "Secret": "FAKE-SSCC-PLACEHOLDER-0004-NOT-A-SECRET",
+    "File": "config/settings_uat.py",
+    "SymlinkFile": "",
+    "Commit": "0000000000000000000000000000000000000000",
+    "Entropy": 4.1,
+    "Author": "dev",
+    "Email": "dev@example.invalid",
+    "Date": "2026-10-01T00:00:00Z",
+    "Message": "wip",
+    "Tags": [],
+    "RuleID": "generic-api-key",
+    "Fingerprint": "0000:config/settings_uat.py:generic-api-key:12"
+  }
+]

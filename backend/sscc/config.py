@@ -1,0 +1,118 @@
+"""Runtime configuration.
+
+All settings are injected through environment variables (prefix ``SSCC_``). In Azure Container Apps,
+secrets are Key Vault references surfaced as environment variables; nothing sensitive is committed.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEV_SECRET_FINGERPRINT_KEY = "dev-only-secret-fingerprint-key-change-me"  # noqa: S105 - refused outside dev/test
+
+
+class Environment(StrEnum):
+    TEST = "test"
+    DEV = "dev"
+    UAT = "uat"
+    PRODUCTION = "production"
+
+
+class AuthMode(StrEnum):
+    ENTRA = "entra"
+    DEV = "dev"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SSCC_", env_file=".env", extra="ignore")
+
+    environment: Environment = Environment.DEV
+    database_url: str = "sqlite:///./sscc-dev.db"
+    sql_echo: bool = False
+
+    # --- Identity (Microsoft Entra ID) ---
+    auth_mode: AuthMode = AuthMode.DEV
+    entra_tenant_id: str = ""
+    entra_api_audience: str = ""  # e.g. api://sscc-api or the API app registration client ID
+    entra_spa_client_id: str = ""  # surfaced to the SPA via /api/config
+    entra_authority_host: str = "https://login.microsoftonline.com"
+    # Entra group object IDs mapped to global roles (comma separated to allow several groups).
+    group_security_admin: str = ""
+    group_auditor: str = ""
+
+    # --- HTTP ---
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    app_base_url: str = "http://localhost:5173"
+    rate_limit_per_minute: int = 300
+    max_request_bytes: int = 5 * 1024 * 1024
+
+    # --- GitHub App (read-only) ---
+    github_api_url: str = "https://api.github.com"
+    github_org: str = "csop-ai"
+    github_app_id: str = ""
+    github_private_key: SecretStr = SecretStr("")
+    github_webhook_secret: SecretStr = SecretStr("")
+    github_rate_limit_floor: int = 200
+
+    # --- Storage ---
+    blob_backend: Literal["local", "azure"] = "local"
+    blob_local_dir: str = "./.sscc-blobs"
+    blob_account_url: str = ""
+    blob_container: str = "sscc-artifacts"
+
+    queue_backend: Literal["database", "azure"] = "database"
+    queue_account_url: str = ""
+    queue_name: str = "sscc-ingestion"
+
+    # --- Ingestion ---
+    secret_fingerprint_key: SecretStr = SecretStr(DEV_SECRET_FINGERPRINT_KEY)
+    reconcile_interval_minutes: int = 15
+    reconcile_lookback_hours: int = 48
+    artifact_wait_minutes: int = 30
+    artifact_max_bytes: int = 200 * 1024 * 1024
+    archive_max_uncompressed_bytes: int = 500 * 1024 * 1024
+    archive_max_members: int = 5000
+    archive_max_ratio: int = 200
+    job_max_attempts: int = 6
+
+    # --- Notifications ---
+    notification_mode: Literal["log", "live"] = "log"
+    security_team_email: str = "security-it@example.invalid"
+    security_teams_webhook_url: SecretStr = SecretStr("")
+    email_sender: str = ""  # mailbox used with Microsoft Graph sendMail (managed identity)
+    sla_due_soon_days: int = 3
+
+    @model_validator(mode="after")
+    def _guard_environment(self) -> Settings:
+        deployed = self.environment in (Environment.UAT, Environment.PRODUCTION)
+        if deployed and self.auth_mode is AuthMode.DEV:
+            raise ValueError("SSCC_AUTH_MODE=dev is forbidden outside dev/test environments")
+        if self.auth_mode is AuthMode.ENTRA and not (self.entra_tenant_id and self.entra_api_audience):
+            raise ValueError("Entra auth requires SSCC_ENTRA_TENANT_ID and SSCC_ENTRA_API_AUDIENCE")
+        if deployed and self.secret_fingerprint_key.get_secret_value() == DEV_SECRET_FINGERPRINT_KEY:
+            raise ValueError("SSCC_SECRET_FINGERPRINT_KEY must come from Key Vault outside dev/test")
+        if deployed and "*" in self.cors_origins:
+            raise ValueError("Wildcard CORS origins are not allowed")
+        return self
+
+    @property
+    def security_admin_groups(self) -> set[str]:
+        return {g.strip() for g in self.group_security_admin.split(",") if g.strip()}
+
+    @property
+    def auditor_groups(self) -> set[str]:
+        return {g.strip() for g in self.group_auditor.split(",") if g.strip()}
+
+    @property
+    def is_sqlite(self) -> bool:
+        return self.database_url.startswith("sqlite")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,11 @@
+# Gitleaks configuration for this repository (auto-loaded from the repo root).
+# Extends the default rules; only the synthetic placeholders used by parser fixtures and the demo seed
+# (backend/sscc/samples.py, backend/tests/fixtures) are allow-listed. Never add real values here.
+title = "SSCC"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic secret placeholders used to test secret masking"
+regexes = ['''FAKE-SSCC-PLACEHOLDER-\d{4}-NOT-A-SECRET''']

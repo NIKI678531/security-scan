@@ -1,0 +1,77 @@
+# Local stack: API + worker + web with SQLite, local blob directory and dev personas.
+#   docker compose up --build
+#   docker compose run --rm api sscc-seed --demo   # optional synthetic datafabric2 history
+#   open http://localhost:8080
+# Dev auth (X-SSCC-Dev-User header personas) is refused by the API outside dev/test environments.
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  image: sscc-api:local
+  environment: &backend-env
+    SSCC_ENVIRONMENT: dev
+    SSCC_AUTH_MODE: dev
+    SSCC_DATABASE_URL: sqlite:////data/sscc.db
+    SSCC_BLOB_BACKEND: local
+    SSCC_BLOB_LOCAL_DIR: /data/blobs
+    SSCC_QUEUE_BACKEND: database
+    SSCC_NOTIFICATION_MODE: log
+    SSCC_CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
+    SSCC_APP_BASE_URL: http://localhost:8080
+    # Optional GitHub App (read-only) for live ingestion; leave empty for offline/demo use.
+    SSCC_GITHUB_APP_ID: ${SSCC_GITHUB_APP_ID:-}
+    SSCC_GITHUB_PRIVATE_KEY: ${SSCC_GITHUB_PRIVATE_KEY:-}
+    SSCC_GITHUB_WEBHOOK_SECRET: ${SSCC_GITHUB_WEBHOOK_SECRET:-}
+  volumes:
+    - sscc-data:/data
+  # Named volume is created root-owned; the image runs as uid 10001.
+  user: "10001:10001"
+
+services:
+  init-data:
+    image: busybox:1.37
+    command: ["sh", "-c", "mkdir -p /data/blobs && chown -R 10001:10001 /data"]
+    volumes:
+      - sscc-data:/data
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      init-data:
+        condition: service_completed_successfully
+    restart: "no"
+
+  api:
+    <<: *backend
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "sscc.worker", "run"]
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: sscc-web:local
+    environment:
+      SSCC_API_UPSTREAM: http://api:8000
+    ports:
+      - "8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  sscc-data:

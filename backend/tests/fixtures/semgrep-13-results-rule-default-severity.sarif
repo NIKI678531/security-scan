@@ -1,0 +1,542 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Semgrep OSS",
+          "semanticVersion": "1.85.0",
+          "rules": [
+            {
+              "id": "python.flask.security.audit.debug-enabled.debug-enabled",
+              "name": "python.flask.security.audit.debug-enabled.debug-enabled",
+              "shortDescription": {
+                "text": "Semgrep Finding: python.flask.security.audit.debug-enabled.debug-enabled"
+              },
+              "fullDescription": {
+                "text": "Detected Flask app with debug=True."
+              },
+              "help": {
+                "text": "Never enable debug mode outside local development."
+              },
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-489: Active Debug Code",
+                  "OWASP-A03:2021 - Injection",
+                  "security"
+                ]
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            },
+            {
+              "id": "python.jwt.security.unverified-jwt-decode.unverified-jwt-decode",
+              "name": "python.jwt.security.unverified-jwt-decode.unverified-jwt-decode",
+              "shortDescription": {
+                "text": "Semgrep Finding: python.jwt.security.unverified-jwt-decode.unverified-jwt-decode"
+              },
+              "fullDescription": {
+                "text": "Detected JWT token decoded with 'verify=False'."
+              },
+              "help": {
+                "text": "Always verify JWT signatures."
+              },
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-287: Improper Authentication",
+                  "OWASP-A03:2021 - Injection",
+                  "security"
+                ]
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            },
+            {
+              "id": "python.lang.security.audit.formatted-sql-query.formatted-sql-query",
+              "name": "python.lang.security.audit.formatted-sql-query.formatted-sql-query",
+              "shortDescription": {
+                "text": "Semgrep Finding: python.lang.security.audit.formatted-sql-query.formatted-sql-query"
+              },
+              "fullDescription": {
+                "text": "Detected possible formatted SQL query. Use parameterized queries instead."
+              },
+              "help": {
+                "text": "Use parameterised queries (cursor.execute(sql, params)) instead of string formatting."
+              },
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-89: Improper Neutralization of Special Elements used in an SQL Command",
+                  "OWASP-A03:2021 - Injection",
+                  "security"
+                ]
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            },
+            {
+              "id": "python.lang.security.audit.insecure-hash-algorithms.insecure-hash-algorithm-md5",
+              "name": "python.lang.security.audit.insecure-hash-algorithms.insecure-hash-algorithm-md5",
+              "shortDescription": {
+                "text": "Semgrep Finding: python.lang.security.audit.insecure-hash-algorithms.insecure-hash-algorithm-md5"
+              },
+              "fullDescription": {
+                "text": "Detected MD5 hash algorithm which is considered insecure."
+              },
+              "help": {
+                "text": "Use hashlib.sha256 or stronger."
+              },
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-327: Use of a Broken or Risky Cryptographic Algorithm",
+                  "OWASP-A03:2021 - Injection",
+                  "security"
+                ]
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            },
+            {
+              "id": "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
+              "name": "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
+              "shortDescription": {
+                "text": "Semgrep Finding: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"
+              },
+              "fullDescription": {
+                "text": "Found 'subprocess' function with 'shell=True'."
+              },
+              "help": {
+                "text": "Pass an argument list and shell=False."
+              },
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-78: OS Command Injection",
+                  "OWASP-A03:2021 - Injection",
+                  "security"
+                ]
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            },
+            {
+              "id": "python.lang.security.deserialization.pickle.avoid-pickle",
+              "name": "python.lang.security.deserialization.pickle.avoid-pickle",
+              "shortDescription": {
+                "text": "Semgrep Finding: python.lang.security.deserialization.pickle.avoid-pickle"
+              },
+              "fullDescription": {
+                "text": "Avoid using pickle, which is known to lead to code execution vulnerabilities."
+              },
+              "help": {
+                "text": "Use a safe serialisation format such as JSON for untrusted data."
+              },
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-502: Deserialization of Untrusted Data",
+                  "OWASP-A03:2021 - Injection",
+                  "security"
+                ]
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            },
+            {
+              "id": "python.requests.security.disabled-cert-validation.disabled-cert-validation",
+              "name": "python.requests.security.disabled-cert-validation.disabled-cert-validation",
+              "shortDescription": {
+                "text": "Semgrep Finding: python.requests.security.disabled-cert-validation.disabled-cert-validation"
+              },
+              "fullDescription": {
+                "text": "Certificate verification has been explicitly disabled."
+              },
+              "help": {
+                "text": "Remove verify=False and trust the corporate CA bundle instead."
+              },
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-295: Improper Certificate Validation",
+                  "OWASP-A03:2021 - Injection",
+                  "security"
+                ]
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "python.lang.security.audit.formatted-sql-query.formatted-sql-query",
+          "message": {
+            "text": "Detected possible formatted SQL query. Use parameterized queries instead."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/ingest/loader.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 42,
+                  "endLine": 42,
+                  "snippet": {
+                    "text": "cursor.execute(f\"SELECT * FROM {table} WHERE batch_id = {batch_id}\")"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "3b939f1fa9e81f984ce2a102acfa6d0d"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.lang.security.audit.formatted-sql-query.formatted-sql-query",
+          "message": {
+            "text": "Detected possible formatted SQL query. Use parameterized queries instead."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/ingest/loader.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 88,
+                  "endLine": 88,
+                  "snippet": {
+                    "text": "cursor.execute(\"DELETE FROM staging WHERE run = %s\" % run_id)"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "833bfdd4667bb691123bc366e760b2b6"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.lang.security.audit.formatted-sql-query.formatted-sql-query",
+          "message": {
+            "text": "Detected possible formatted SQL query. Use parameterized queries instead."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/api/reports.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 131,
+                  "endLine": 131,
+                  "snippet": {
+                    "text": "conn.execute(f\"SELECT * FROM report_{name}\")"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "61adeba56b4dd2dc8bba39184e43905b"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.lang.security.deserialization.pickle.avoid-pickle",
+          "message": {
+            "text": "Avoid using pickle, which is known to lead to code execution vulnerabilities."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/cache/store.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 23,
+                  "endLine": 23,
+                  "snippet": {
+                    "text": "return pickle.loads(blob)"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "d972bd2e16057c6fcac11a33a276ec75"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.lang.security.deserialization.pickle.avoid-pickle",
+          "message": {
+            "text": "Avoid using pickle, which is known to lead to code execution vulnerabilities."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/jobs/checkpoint.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 57,
+                  "endLine": 57,
+                  "snippet": {
+                    "text": "state = pickle.load(handle)"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "b922a29adeaa8191cacab56ced379909"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.requests.security.disabled-cert-validation.disabled-cert-validation",
+          "message": {
+            "text": "Certificate verification has been explicitly disabled."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/connectors/bloomberg.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 71,
+                  "endLine": 71,
+                  "snippet": {
+                    "text": "requests.get(url, verify=False, timeout=30)"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "76c22f44c86c05729f95bd4fb4481d76"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.requests.security.disabled-cert-validation.disabled-cert-validation",
+          "message": {
+            "text": "Certificate verification has been explicitly disabled."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/connectors/refinitiv.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 39,
+                  "endLine": 39,
+                  "snippet": {
+                    "text": "session.post(endpoint, json=body, verify=False)"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "e39f931c00b28f52ce94043524fd7113"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
+          "message": {
+            "text": "Found 'subprocess' function with 'shell=True'."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "scripts/rebuild_index.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 18,
+                  "endLine": 18,
+                  "snippet": {
+                    "text": "subprocess.run(cmd, shell=True, check=True)"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "e5c0cdc90d366aff13722a72927b02c5"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
+          "message": {
+            "text": "Found 'subprocess' function with 'shell=True'."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/jobs/export.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 102,
+                  "endLine": 102,
+                  "snippet": {
+                    "text": "subprocess.call(f'gzip {path}', shell=True)"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "b9177f59e4590d0235c695a76e8c10ba"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.flask.security.audit.debug-enabled.debug-enabled",
+          "message": {
+            "text": "Detected Flask app with debug=True."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/api/app.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 210,
+                  "endLine": 210,
+                  "snippet": {
+                    "text": "app.run(host='0.0.0.0', debug=True)"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "6cee9f204a2b59306e4ae5edb3d4c325"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.lang.security.audit.insecure-hash-algorithms.insecure-hash-algorithm-md5",
+          "message": {
+            "text": "Detected MD5 hash algorithm which is considered insecure."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/util/ids.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 9,
+                  "endLine": 9,
+                  "snippet": {
+                    "text": "hashlib.md5(raw.encode()).hexdigest()"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "622d95ff1deaca6fc6fb365362190090"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.lang.security.audit.insecure-hash-algorithms.insecure-hash-algorithm-md5",
+          "message": {
+            "text": "Detected MD5 hash algorithm which is considered insecure."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/cache/store.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 61,
+                  "endLine": 61,
+                  "snippet": {
+                    "text": "key = hashlib.md5(payload).hexdigest()"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "ebabe00f9aa20312936d5a190862d0c7"
+          },
+          "properties": {}
+        },
+        {
+          "ruleId": "python.jwt.security.unverified-jwt-decode.unverified-jwt-decode",
+          "message": {
+            "text": "Detected JWT token decoded with 'verify=False'."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/datafabric/api/auth.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 33,
+                  "endLine": 33,
+                  "snippet": {
+                    "text": "jwt.decode(token, options={\"verify_signature\": False})"
+                  }
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "matchBasedId/v1": "df7e90dec7d2fc7be53fef0e72560df0"
+          },
+          "properties": {}
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ]
+    }
+  ]
+}

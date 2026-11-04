@@ -1,0 +1,200 @@
+"""Scan Runs (plan 12.2): list, detail with artifacts/parsers/DQ, and idempotent admin replay."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
+
+from sscc.audit import service as audit
+from sscc.authorization.policy import Cap, can, not_found, require, require_view, visible_application_ids
+from sscc.db import get_session
+from sscc.identity.dependencies import get_principal
+from sscc.identity.principal import Principal
+from sscc.ingestion import queue
+from sscc.ingestion.engine import active_observation_filter
+from sscc.models import Finding, Observation, Repository, ScanRun, Workflow
+from sscc.overview.metrics import artifact_counts, scan_run_out
+from sscc.schemas import (
+    ArtifactOut,
+    DQMessage,
+    JobOut,
+    Page,
+    ParseOut,
+    ReplayRequest,
+    ScanRunDetailOut,
+    ScanRunOut,
+)
+from sscc.timeutil import HKT
+
+router = APIRouter(prefix="/api/scan-runs", tags=["scan-runs"])
+
+SORTS: dict[str, Any] = {
+    "completed_at": ScanRun.gh_completed_at,
+    "started_at": ScanRun.gh_started_at,
+    "dq_status": ScanRun.dq_status,
+    "workflow": ScanRun.workflow_id,
+}
+
+
+def _day(value: str | None, end: bool = False) -> datetime | None:
+    if not value:
+        return None
+    try:
+        day = date.fromisoformat(value)
+    except ValueError as exc:
+        raise HTTPException(422, "dates must be YYYY-MM-DD") from exc
+    return datetime.combine(day + timedelta(days=1) if end else day, time.min, tzinfo=HKT)
+
+
+@router.get("", response_model=Page[ScanRunOut])
+def list_runs(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> Page[ScanRunOut]:
+    p = request.query_params
+    stmt = (
+        select(ScanRun)
+        .join(Repository, Repository.id == ScanRun.repository_id)
+        .join(Workflow, Workflow.id == ScanRun.workflow_id)
+    )
+    visible = visible_application_ids(principal)
+    if visible is not None:
+        stmt = stmt.where(Repository.application_id.in_(visible or {"-"}))
+    if apps := [a for a in p.get("application_id", "").split(",") if a]:
+        stmt = stmt.where(Repository.application_id.in_(apps))
+    if wf := p.get("workflow_id"):
+        stmt = stmt.where(ScanRun.workflow_id == int(wf)) if wf.isdigit() else stmt
+    if dq := [d for d in p.get("dq_status", "").split(",") if d]:
+        stmt = stmt.where(ScanRun.dq_status.in_(dq))
+    if conclusion := p.get("conclusion"):
+        stmt = stmt.where(ScanRun.conclusion == conclusion)
+    if branch := p.get("branch"):
+        stmt = stmt.where(ScanRun.head_branch == branch)
+    if p.get("default_branch_only") == "true":
+        stmt = stmt.where(ScanRun.is_default_branch.is_(True))
+    if start := _day(p.get("date_from")):
+        stmt = stmt.where(ScanRun.gh_completed_at >= start)
+    if end := _day(p.get("date_to"), end=True):
+        stmt = stmt.where(ScanRun.gh_completed_at < end)
+    if q := (p.get("q") or "").strip()[:100]:
+        like = f"%{q}%"
+        conds: list[ColumnElement[bool]] = [
+            Workflow.name.ilike(like),
+            ScanRun.head_sha.ilike(f"{q}%"),
+            ScanRun.head_branch.ilike(like),
+            Repository.name.ilike(like),
+        ]
+        if q.isdigit():
+            conds += [ScanRun.github_run_id == int(q), ScanRun.run_number == int(q)]
+        stmt = stmt.where(or_(*conds))
+    total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    sort = p.get("sort") or "-completed_at"
+    column = SORTS.get(sort.lstrip("-"), ScanRun.gh_completed_at)
+    stmt = stmt.order_by(column.desc() if sort.startswith("-") else column.asc(), ScanRun.id.desc())
+    runs = session.scalars(stmt.offset((page - 1) * page_size).limit(page_size)).all()
+    counts = artifact_counts(session, [r.id for r in runs])
+    return Page(
+        items=[scan_run_out(r, counts.get(r.id, 0)) for r in runs],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+def _load(session: Session, principal: Principal, run_id: int) -> ScanRun:
+    run = session.get(ScanRun, run_id)
+    if run is None:
+        raise not_found()
+    require_view(principal, run.repository.application_id)
+    return run
+
+
+@router.get("/{run_id}", response_model=ScanRunDetailOut)
+def get_run(
+    run_id: int, principal: Principal = Depends(get_principal), session: Session = Depends(get_session)
+) -> ScanRunDetailOut:
+    run = _load(session, principal, run_id)
+    severity_counts = dict(
+        session.execute(
+            select(Observation.normalized_severity, func.count(Observation.id))
+            .where(Observation.scan_run_id == run.id, active_observation_filter())
+            .group_by(Observation.normalized_severity)
+        ).all()
+    )
+    new_findings = (
+        session.scalar(
+            select(func.count(Finding.id)).where(
+                Finding.application_id == run.repository.application_id,
+                Finding.first_seen_at == run.gh_completed_at,
+                Finding.repository_id == run.repository_id,
+            )
+        )
+        or 0
+    )
+    base = scan_run_out(run)
+    return ScanRunDetailOut(
+        **base.model_dump(),
+        actor=run.actor,
+        pull_requests=run.pull_requests or [],
+        dq_messages=[DQMessage.model_validate(m) for m in (run.dq_messages or [])],
+        artifacts=[
+            ArtifactOut(
+                id=a.id,
+                github_artifact_id=a.github_artifact_id,
+                name=a.name,
+                size_bytes=a.size_bytes,
+                sha256=a.sha256,
+                download_status=a.download_status,
+                download_error=a.download_error,
+                expired=a.expired,
+                gh_created_at=a.gh_created_at,
+                gh_expires_at=a.gh_expires_at,
+                parses=[ParseOut.model_validate(p) for p in a.parses],
+            )
+            for a in run.artifacts
+        ],
+        severity_counts=severity_counts if run.ingest_status == "imported" else {},
+        new_finding_count=new_findings,
+        can_replay=can(principal, Cap.REPLAY, run.repository.application_id),
+    )
+
+
+@router.post("/{run_id}/replay", response_model=JobOut, status_code=202)
+def replay(
+    run_id: int,
+    body: ReplayRequest,
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> JobOut:
+    run = _load(session, principal, run_id)
+    require(principal, Cap.REPLAY, run.repository.application_id)
+    job = queue.enqueue(
+        session,
+        queue.PROCESS_RUN,
+        {
+            "scan_run_id": run.id,
+            "reason": body.reason,
+            "actor_oid": principal.oid,
+            "actor_name": principal.name,
+        },
+        dedupe_key=f"replay:{run.id}",
+    )
+    audit.record(
+        session,
+        principal,
+        "scan_run.replay_requested",
+        "scan_run",
+        run.id,
+        application_id=run.repository.application_id,
+        details={"reason": body.reason, "job_id": job.id},
+    )
+    session.commit()
+    return JobOut(id=job.id, kind=job.kind, status=job.status)

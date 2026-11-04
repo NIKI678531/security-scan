@@ -1,0 +1,121 @@
+{
+  "@programName": "ZAP",
+  "@version": "2.15.0",
+  "@generated": "Tue, 3 Nov 2026 02:10:00",
+  "site": [
+    {
+      "@name": "https://datafabric2-uat.example.internal",
+      "@host": "datafabric2-uat.example.internal",
+      "@port": "443",
+      "@ssl": "true",
+      "alerts": [
+        {
+          "pluginid": "10038",
+          "alertRef": "10038-1",
+          "alert": "Content Security Policy (CSP) Header Not Set",
+          "riskcode": "2",
+          "confidence": "3",
+          "cweid": "693",
+          "wascid": "15",
+          "desc": "<p>Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate XSS.</p>",
+          "solution": "<p>Configure the web server to return the Content-Security-Policy header.</p>",
+          "name": "Content Security Policy (CSP) Header Not Set",
+          "riskdesc": "Medium",
+          "count": "3",
+          "instances": [
+            {
+              "uri": "https://datafabric2-uat.example.internal/",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": ""
+            },
+            {
+              "uri": "https://datafabric2-uat.example.internal/datasets",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": ""
+            },
+            {
+              "uri": "https://datafabric2-uat.example.internal/datasets/4711",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": ""
+            }
+          ]
+        },
+        {
+          "pluginid": "10011",
+          "alertRef": "10011",
+          "alert": "Cookie Without Secure Flag",
+          "riskcode": "1",
+          "confidence": "2",
+          "cweid": "614",
+          "wascid": "13",
+          "desc": "<p>A cookie has been set without the secure flag.</p>",
+          "solution": "<p>Set the Secure flag on all cookies.</p>",
+          "name": "Cookie Without Secure Flag",
+          "riskdesc": "Low",
+          "count": "1",
+          "instances": [
+            {
+              "uri": "https://datafabric2-uat.example.internal/login",
+              "method": "GET",
+              "param": "session",
+              "attack": "",
+              "evidence": ""
+            }
+          ]
+        },
+        {
+          "pluginid": "40018",
+          "alertRef": "40018",
+          "alert": "SQL Injection",
+          "riskcode": "3",
+          "confidence": "2",
+          "cweid": "89",
+          "wascid": "19",
+          "desc": "<p>SQL injection may be possible.</p>",
+          "solution": "<p>Use parameterised queries on the server side.</p>",
+          "name": "SQL Injection",
+          "riskdesc": "High",
+          "count": "1",
+          "instances": [
+            {
+              "uri": "https://datafabric2-uat.example.internal/api/v1/datasets/4711/rows?filter=1&page=2",
+              "method": "GET",
+              "param": "filter",
+              "attack": "",
+              "evidence": ""
+            }
+          ]
+        },
+        {
+          "pluginid": "10021",
+          "alertRef": "10021",
+          "alert": "X-Content-Type-Options Header Missing",
+          "riskcode": "1",
+          "confidence": "2",
+          "cweid": "693",
+          "wascid": "15",
+          "desc": "<p>The Anti-MIME-Sniffing header is not set.</p>",
+          "solution": "<p>Set X-Content-Type-Options: nosniff.</p>",
+          "name": "X-Content-Type-Options Header Missing",
+          "riskdesc": "Low",
+          "count": "1",
+          "instances": [
+            {
+              "uri": "https://datafabric2-uat.example.internal/static/app.js",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
