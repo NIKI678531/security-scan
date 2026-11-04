@@ -3,7 +3,7 @@
 > 版本：1.1（本地数据库版）
 > 日期：2026-11-04（Asia/Hong_Kong）
 > 状态：草稿，待 Security/IT Product Owner 与 `datafabric2` Owner 确认
-> 依据：[实施计划](../SECURITY-SCAN-CONTROL-CENTER-IMPLEMENTATION-PLAN.md)、[GitHub 输入契约](input-contract.md)、
+> 依据：[实施计划](plan/implementation-plan.md)、[GitHub 输入契约](input-contract.md)、
 > 当前代码（`a3db0d6` 及工作区中“本地免登录”改动）、本地数据库 `backend/sscc-dev.db` 的实际内容。
 >
 > 每项需求标注与当前代码的对应关系：**已实现** / **部分实现** / **待实现**。
@@ -656,7 +656,7 @@ Risk Acceptance 即将到期 / 已到期、Workflow Stale、Missing Artifact、D
 
 ### 15.2 产品 MVP
 
-沿用[实施计划](../SECURITY-SCAN-CONTROL-CENTER-IMPLEMENTATION-PLAN.md) §20：五个导航页面与详情钻取可用；SLA、审批、证据、复测、关闭、重开可用；
+沿用[实施计划](plan/implementation-plan.md) §20：五个导航页面与详情钻取可用；SLA、审批、证据、复测、关闭、重开可用；
 导出与审计一致；未授权用户无法读取或导出其他 Application 数据；两周 UAT 签署。
 
 ---

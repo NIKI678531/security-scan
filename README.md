@@ -8,8 +8,9 @@ auditable Findings. The work runs in three stages:
 2. **Identify**: parse them with versioned parsers, check data quality, and deduplicate into Findings, each with an Observation history.
 3. **Track**: manage assignment, SLA, evidence, retest, exceptions, closure, reopening, notifications, exports and the audit trail.
 
-The full design is in [SECURITY-SCAN-CONTROL-CENTER-IMPLEMENTATION-PLAN.md](SECURITY-SCAN-CONTROL-CENTER-IMPLEMENTATION-PLAN.md).
-Operational documentation is in [docs/](docs/README.md).
+Start with [CLAUDE.md](CLAUDE.md) (working rules), [requirements.md](requirements.md) (where requirements live) and
+[design.md](design.md) (where design decisions live). The original implementation plan is in
+[docs/plan/implementation-plan.md](docs/plan/implementation-plan.md); operational documentation is in [docs/](docs/README.md).
 
 ## Repository layout
 
@@ -19,7 +20,8 @@ Operational documentation is in [docs/](docs/README.md).
 | `backend/registry/` | Application Registry documents (`datafabric2.json` is the Phase 0 template) |
 | `frontend/` | React + TypeScript web app (Vite) with five top-level pages and drill-down detail pages |
 | `infra/` | Azure Bicep: Container Apps, Azure SQL, Blob/Queue, Key Vault, monitoring and alerts |
-| `docs/` | ADRs, threat model, input contract, field dictionary, RBAC, SLA policy, runbooks, UAT script |
+| `docs/` | PRD, implementation plan, ADRs, specs, design system, architecture, threat model, input contract, field dictionary, RBAC, SLA policy, runbooks, UAT script |
+| `CLAUDE.md` / `AGENTS.md` / `CONTEXT.md` | Agent entry point, cross-tool pointer, domain vocabulary |
 | `.github/workflows/` | CI (lint, type check, tests, build, SAST, dependency and secret scans) and deploy |
 | `security-scan/` | The Codex Security `security-scan` skill (AI Review input for applications that use it, ADR-0007). `datafabric2` uses a Claude Code review instead (ADR-0009) |
 
