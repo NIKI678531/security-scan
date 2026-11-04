@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 
 declare const process: { env: Record<string, string | undefined> };
 
-const backend = process.env.SSCC_API_URL ?? "http://localhost:8000";
+const backend = process.env.SSCC_API_URL ?? "http://localhost:8001";
 
 export default defineConfig({
   plugins: [react()],

@@ -65,7 +65,7 @@ export interface DevPersonaOut {
 }
 
 export interface ClientConfigOut {
-  auth_mode: string; // "dev" | "entra"
+  auth_mode: string; // "none" | "dev" | "entra"
   environment: string;
   entra_tenant_id: string | null;
   entra_client_id: string | null;

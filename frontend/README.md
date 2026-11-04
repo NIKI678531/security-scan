@@ -4,17 +4,25 @@ React front end for the **Security Scan Control Center (SSCC)**: a light, dense 
 top-level areas — Overview, Scan Runs, Findings, Applications, Reports & Audit — plus Finding and
 Application drill-downs.
 
-Stack: Vite 6 · React 18 · TypeScript (strict) · React Router 6 · TanStack Query 5 · MSAL (Entra ID).
+Stack: Vite 6 · React 18 · TypeScript (strict) · React Router 6 · TanStack Query 5 · optional MSAL (Entra ID).
 Plain CSS with design tokens (`src/styles/tokens.css`); charts are hand-rolled SVG.
+
+## Interface direction
+
+The front end follows the OneTouch shallow-white system: a quiet `#fafafa` canvas, white work surfaces,
+fine borders, restrained blue interaction states and a stable header/sidebar shell. Pages use the same
+task order — context, filters, key facts, primary content and controlled actions — while keeping every
+existing API, route, permission check and confirmation flow intact. At narrower widths, navigation becomes
+a horizontally scrollable rail and dense grids reflow without hiding essential actions.
 
 ## Run locally
 
 ```bash
 npm install
-npm run dev          # http://localhost:5173, proxies /api and /health to http://localhost:8000
+npm run dev          # http://localhost:5173, proxies /api and /health to http://localhost:8001
 ```
 
-Start the FastAPI backend on port 8000 first (see `../backend`). To point the dev proxy elsewhere:
+Start the FastAPI backend on port 8001 first (see `../backend`). To point the dev proxy elsewhere:
 
 ```bash
 SSCC_API_URL=http://localhost:9000 npm run dev
@@ -33,6 +41,8 @@ SSCC_API_URL=http://localhost:9000 npm run dev
 The SPA reads `GET /api/config` (unauthenticated) at start-up and follows the backend's mode. No
 identity settings are baked into the bundle.
 
+- **`none`** (default locally): no login, redirect, token or persona selector. Requests are handled as
+  an anonymous Security Admin so every application area and controlled action remains usable.
 - **`dev`** (dev/test only — the backend refuses it in UAT and Production): the top bar shows a
   persona switcher. Each request carries `X-SSCC-Dev-User: <persona key>`; the choice is kept in
   `localStorage` (`sscc.devPersona`). Switching persona clears all cached data.
@@ -64,12 +74,12 @@ but **every rule is enforced server-side**; the UI never grants anything.
 - **Charts** — palette from the dataviz reference (validated for CVD on `#ffffff`); every chart has a
   table view, legend, keyboard-readable crosshair and selective direct labels.
 
-## Layout
+## Source layout
 
 ```
 src/
   api/          client (fetch + auth headers), React Query hooks, contract types
-  auth/         AuthProvider (dev personas), EntraAuth (MSAL, lazy), context
+  auth/         AuthProvider (anonymous/dev), EntraAuth (optional MSAL, lazy), context
   components/   layout, badges, dialogs, controls, person picker, charts/
   lib/          formatting (HKT), vocabulary, URL filters, access hints, links
   pages/        Overview, ScanRuns(+Detail), Findings, FindingDetail (+finding/ dialogs),

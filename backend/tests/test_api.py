@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from sscc import samples
+from sscc.config import AuthMode, Settings, get_settings
 from sscc.models import Finding, Job, WebhookDelivery
 from sscc.seed import DF2_REPO_ID, INSTALLATION_ID, WF_CI
 from tests.conftest import Importer, as_user, utc
@@ -132,6 +133,22 @@ def test_security_headers_and_request_id(client: TestClient) -> None:
     assert resp.headers["Cache-Control"] == "no-store"
     assert len(resp.headers["X-Request-ID"]) >= 8
     assert resp.json()["global_role"] == "security_admin"
+
+
+def test_none_auth_mode_needs_no_login_or_headers(client: TestClient) -> None:
+    settings = Settings(auth_mode=AuthMode.NONE)
+    client.app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        config = client.get("/api/config")
+        assert config.status_code == 200
+        assert config.json()["auth_mode"] == "none"
+
+        me = client.get("/api/me")
+        assert me.status_code == 200
+        assert me.json()["oid"] == "anonymous"
+        assert me.json()["global_role"] == "security_admin"
+    finally:
+        client.app.dependency_overrides.pop(get_settings, None)
 
 
 def test_overview_excludes_dry_run_apps(client: TestClient, importer: Importer) -> None:

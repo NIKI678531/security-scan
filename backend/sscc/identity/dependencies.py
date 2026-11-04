@@ -83,6 +83,14 @@ def resolve_principal(session: Session, ident: TokenIdentity, settings: Settings
 
 
 def _identity_from_request(request: Request, settings: Settings) -> TokenIdentity:
+    if settings.auth_mode is AuthMode.NONE:
+        return TokenIdentity(
+            "anonymous",
+            "Anonymous",
+            None,
+            frozenset(),
+            frozenset({APP_ROLE_SECURITY_ADMIN}),
+        )
     if settings.auth_mode is AuthMode.DEV:
         key = request.headers.get(DEV_USER_HEADER, "sec-admin")
         persona = DEV_PERSONAS.get(key)

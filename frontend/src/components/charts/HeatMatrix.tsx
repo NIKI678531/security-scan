@@ -40,7 +40,7 @@ export function HeatMatrix({ cells, linkFor }: { cells: MatrixCell[]; linkFor?: 
                 const count = lookup.get(`${p}|${s}`) ?? 0;
                 const step = count === 0 ? -1 : Math.min(STEPS.length - 1, Math.floor((count / max) * (STEPS.length - 1) + 0.0001));
                 const dark = step >= 4; // white text only where it clears 4.5:1
-                const style = count ? { background: STEPS[step], color: dark ? "#fff" : "var(--ink)" } : undefined;
+                const style = count ? { background: STEPS[step], color: dark ? "var(--surface)" : "var(--ink)" } : undefined;
                 return (
                   <td key={s} className="num heat__cell" style={style}>
                     {count === 0 ? (

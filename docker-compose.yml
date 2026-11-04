@@ -1,8 +1,8 @@
-# Local stack: API + worker + web with SQLite, local blob directory and dev personas.
+# Local stack: API + worker + web with SQLite, local blob directory and no login gate.
 #   docker compose up --build
 #   docker compose run --rm api sscc-seed --demo   # optional synthetic datafabric2 history
 #   open http://localhost:8080
-# Dev auth (X-SSCC-Dev-User header personas) is refused by the API outside dev/test environments.
+# The local stack runs as an anonymous Security Admin. Set SSCC_AUTH_MODE explicitly for secured deployments.
 
 x-backend: &backend
   build:
@@ -11,7 +11,7 @@ x-backend: &backend
   image: sscc-api:local
   environment: &backend-env
     SSCC_ENVIRONMENT: dev
-    SSCC_AUTH_MODE: dev
+    SSCC_AUTH_MODE: none
     SSCC_DATABASE_URL: sqlite:////data/sscc.db
     SSCC_BLOB_BACKEND: local
     SSCC_BLOB_LOCAL_DIR: /data/blobs

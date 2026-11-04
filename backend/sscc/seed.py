@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sscc import samples
-from sscc.config import Environment, get_settings
+from sscc.config import AuthMode, Environment, get_settings
 from sscc.db import Base, get_engine, get_sessionmaker
 from sscc.domain import FindingStatus
 from sscc.findings.service import FindingService
@@ -169,10 +169,13 @@ class Demo:
 
     def persona(self, key: str) -> Principal:
         p = DEV_PERSONAS[key]
+        # Demo history deliberately exercises the development personas' role
+        # boundaries even when the running app uses anonymous local access.
+        auth_settings = self.settings.model_copy(update={"auth_mode": AuthMode.DEV})
         return resolve_principal(
             self.session,
             TokenIdentity(p.oid, p.name, p.email, frozenset(p.groups), frozenset()),
-            self.settings,
+            auth_settings,
         )
 
     def run(

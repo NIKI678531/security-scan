@@ -24,6 +24,7 @@ class Environment(StrEnum):
 
 
 class AuthMode(StrEnum):
+    NONE = "none"
     ENTRA = "entra"
     DEV = "dev"
 
@@ -36,7 +37,7 @@ class Settings(BaseSettings):
     sql_echo: bool = False
 
     # --- Identity (Microsoft Entra ID) ---
-    auth_mode: AuthMode = AuthMode.DEV
+    auth_mode: AuthMode = AuthMode.NONE
     entra_tenant_id: str = ""
     entra_api_audience: str = ""  # e.g. api://sscc-api or the API app registration client ID
     entra_spa_client_id: str = ""  # surfaced to the SPA via /api/config

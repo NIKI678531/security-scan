@@ -1,4 +1,4 @@
-// Thin fetch wrapper. Auth headers come from the AuthProvider (dev persona header or Entra bearer token).
+// Thin fetch wrapper. Secured modes may add a dev persona header or Entra bearer token.
 
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number>;
 export type QueryParams = Record<string, QueryValue>;

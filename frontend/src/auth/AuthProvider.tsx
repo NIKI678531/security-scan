@@ -25,6 +25,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       />
     );
 
+  if (config.data.auth_mode === "none") {
+    return <AnonymousAuth config={config.data}>{children}</AnonymousAuth>;
+  }
+
   return config.data.auth_mode === "entra" ? (
     <Suspense fallback={<FullPageMessage title="Signing in…" busy />}>
       <EntraAuth config={config.data}>{children}</EntraAuth>
@@ -32,6 +36,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   ) : (
     <DevAuth config={config.data}>{children}</DevAuth>
   );
+}
+
+function AnonymousAuth({ config, children }: { config: ClientConfigOut; children: ReactNode }) {
+  setAuthHeaderProvider(async () => ({}));
+  const value = useMemo<AuthContextValue>(
+    () => ({ config, persona: null, setPersona: () => undefined, signOut: () => undefined }),
+    [config],
+  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 // ------------------------------------------------------------------ dev personas (dev/test only)

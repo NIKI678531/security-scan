@@ -1,10 +1,11 @@
+import { type CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import type { QueryParams } from "../api/client";
 import { useApplications, useOverview } from "../api/hooks";
 import type { OverviewOut } from "../api/types";
 import { ConclusionText, DqBadge, FreshnessBadge, PriorityBadge } from "../components/Badges";
-import { BarList, SegmentedMeter, StatTile } from "../components/charts/Bars";
+import { BarList, StatTile } from "../components/charts/Bars";
 import { ChartCard } from "../components/charts/ChartCard";
 import { TrendChart, TrendTable, type Series } from "../components/charts/TrendChart";
 import { PageHeader } from "../components/Layout";
@@ -23,25 +24,24 @@ export function OverviewPage() {
   const scope = appId ? { application_id: appId } : {};
 
   return (
-    <div className="page">
+    <div className="page page--overview">
       <PageHeader
         title="Overview"
+        eyebrow={<><span className="page-eyebrow__dot" aria-hidden="true" />Portfolio posture · Default branch only</>}
         subtitle={
           overview.data
-            ? `Default-branch findings only · updated ${fmtDateTime(overview.data.generated_at)} HKT`
+            ? `Findings detected on each application's default branch. Last updated ${fmtDateTime(overview.data.generated_at)} HKT.`
             : "Portfolio security posture"
         }
         actions={
-          <label className="row" style={{ gap: 6 }}>
-            <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>
-              Application
-            </span>
+          <label className="page-scope">
+            <span>Application scope</span>
             <select
               className="select"
               value={appId}
               onChange={(e) => filters.update({ application_id: e.target.value || null })}
             >
-              <option value="">All in my scope</option>
+              <option value="">All applications in my scope</option>
               {(apps.data ?? []).map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
@@ -59,7 +59,7 @@ export function OverviewPage() {
         </div>
       )}
       {overview.data && (
-        <div className="stack" style={{ opacity: overview.isFetching && !overview.isPending ? 0.6 : 1, transition: "opacity .15s" }}>
+          <div className="stack overview-layout" style={{ opacity: overview.isFetching && !overview.isPending ? 0.6 : 1, transition: "opacity .15s" }}>
           <Kpis data={overview.data} scope={scope} />
           <div className="grid grid-wide-narrow overview-secondary">
             <TrendCard data={overview.data} scope={scope} />
@@ -79,17 +79,8 @@ export function OverviewPage() {
                 }))}
               />
             </ChartCard>
-            <ChartCard title="Findings by status">
-              <BarList
-                ariaLabel="Findings by status"
-                items={overview.data.status_distribution.map((d) => ({
-                  key: d.key,
-                  plainLabel: statusMeta(d.key).label,
-                  label: statusMeta(d.key).label,
-                  value: d.count,
-                  to: findingsLink({ ...scope, status: d.key, open_only: false }),
-                }))}
-              />
+            <ChartCard title="Findings by status" hint="Current remediation state">
+              <StatusDistribution data={overview.data.status_distribution} scope={scope} />
             </ChartCard>
             <ChartCard title="Open findings by type">
               <BarList
@@ -108,6 +99,10 @@ export function OverviewPage() {
             <RankingCard data={overview.data} />
             <ProblemsCard data={overview.data} scope={scope} />
           </div>
+          <footer className="page-note">
+            <span>Scope: default branch · HKT reporting</span>
+            <span>Security Scan Control Center</span>
+          </footer>
         </div>
       )}
     </div>
@@ -117,57 +112,49 @@ export function OverviewPage() {
 function Kpis({ data, scope }: { data: OverviewOut; scope: QueryParams }) {
   const k = data.kpis;
   return (
-    <section className="stats" aria-label="Key indicators">
-      <StatTile
-        label="Open critical"
-        glyph="◆"
-        tone={k.open_critical > 0 ? "critical" : undefined}
-        value={fmtInt(k.open_critical)}
-        context={`of ${fmtInt(k.open_total)} open`}
-        to={findingsLink({ ...scope, priority: "critical", open_only: true })}
-      />
-      <StatTile
-        label="Open high"
-        glyph="▲"
-        tone={k.open_high > 0 ? "high" : undefined}
-        value={fmtInt(k.open_high)}
-        to={findingsLink({ ...scope, priority: "high", open_only: true })}
-      />
-      <StatTile
-        label="Overdue"
-        glyph="!"
-        tone={k.overdue > 0 ? "bad" : undefined}
-        value={fmtInt(k.overdue)}
-        context="Past fix SLA"
-        to={findingsLink({ ...scope, sla_state: "overdue", open_only: true, sort: "fix_due_at" })}
-      />
-      <StatTile
-        label="Due soon"
-        glyph="◷"
-        tone={k.due_soon > 0 ? "warn" : undefined}
-        value={fmtInt(k.due_soon)}
-        context="Within SLA warning window"
-        to={findingsLink({ ...scope, sla_state: "due_soon", open_only: true, sort: "fix_due_at" })}
-      />
-      <StatTile
-        label="SLA met rate"
-        value={fmtPct(k.sla_met_rate)}
-        context={`Closed in last ${k.sla_window_days} d`}
-        to={findingsLink({ ...scope, status: "closed", open_only: false, sort: "-last_seen_at" })}
-      />
-      <StatTile label="Mean time to remediate" value={fmtDays(k.mttr_days)} context="Closed findings" to="/reports" />
-      <StatTile
-        label="Pending exceptions"
-        value={fmtInt(k.pending_exceptions)}
-        context="Awaiting approval"
-        to="/reports?tab=approvals"
-      />
-      <StatTile
-        label="Ready for retest"
-        value={fmtInt(k.ready_for_retest)}
-        context="Awaiting Security/IT"
-        to={findingsLink({ ...scope, status: "ready_for_retest" })}
-      />
+    <section className="overview-metrics" aria-label="Key indicators">
+      <div className="stats stats--primary">
+        <StatTile
+          label="Open critical"
+          glyph="◆"
+          tone={k.open_critical > 0 ? "critical" : undefined}
+          value={fmtInt(k.open_critical)}
+          context={`of ${fmtInt(k.open_total)} open findings`}
+          to={findingsLink({ ...scope, priority: "critical", open_only: true })}
+        />
+        <StatTile
+          label="Open high"
+          glyph="▲"
+          tone={k.open_high > 0 ? "high" : undefined}
+          value={fmtInt(k.open_high)}
+          context="Requires prioritized remediation"
+          to={findingsLink({ ...scope, priority: "high", open_only: true })}
+        />
+        <StatTile
+          label="Overdue"
+          glyph="!"
+          tone={k.overdue > 0 ? "bad" : undefined}
+          value={fmtInt(k.overdue)}
+          context="Past the fix SLA"
+          to={findingsLink({ ...scope, sla_state: "overdue", open_only: true, sort: "fix_due_at" })}
+        />
+        <StatTile
+          label="Due soon"
+          glyph="◷"
+          tone={k.due_soon > 0 ? "warn" : undefined}
+          value={fmtInt(k.due_soon)}
+          context="Within the SLA warning window"
+          to={findingsLink({ ...scope, sla_state: "due_soon", open_only: true, sort: "fix_due_at" })}
+        />
+      </div>
+      <div className="secondary-stats" aria-label="Remediation performance">
+        <Link to={findingsLink({ ...scope, status: "closed", open_only: false, sort: "-last_seen_at" })}>
+          <strong>{fmtPct(k.sla_met_rate)}</strong><span>SLA met rate · last {k.sla_window_days} days</span>
+        </Link>
+        <Link to="/reports"><strong>{fmtDays(k.mttr_days)}</strong><span>Mean time to remediate</span></Link>
+        <Link to="/reports?tab=approvals"><strong>{fmtInt(k.pending_exceptions)}</strong><span>Pending exceptions</span></Link>
+        <Link to={findingsLink({ ...scope, status: "ready_for_retest" })}><strong>{fmtInt(k.ready_for_retest)}</strong><span>Ready for retest</span></Link>
+      </div>
     </section>
   );
 }
@@ -201,8 +188,8 @@ function TrendCard({ data, scope }: { data: OverviewOut; scope: QueryParams }) {
   ];
   return (
     <ChartCard
-      title="New, closed and reopened"
-      hint="Weekly · HKT · click a legend entry to open the list"
+      title="Finding activity"
+      hint="New, closed and reopened findings · weekly · HKT"
       table={<TrendTable periods={periods} series={series} />}
     >
       <TrendChart periods={periods} series={series} ariaLabel="Weekly new, closed and reopened findings" />
@@ -212,33 +199,40 @@ function TrendCard({ data, scope }: { data: OverviewOut; scope: QueryParams }) {
 
 function CoverageCard({ data }: { data: OverviewOut }) {
   const c = data.coverage;
+  const total = c.fresh + c.stale + c.missing + c.dq_failed;
+  const freshRate = total > 0 ? c.fresh / total : 0;
+  const donutStyle = { "--coverage-angle": `${freshRate * 360}deg` } as CSSProperties;
+  const coverage = [
+    { key: "fresh", label: FRESHNESS_META.fresh.label, value: c.fresh, className: "good" },
+    { key: "stale", label: FRESHNESS_META.stale.label, value: c.stale, className: "warn" },
+    { key: "missing", label: FRESHNESS_META.missing.label, value: c.missing, className: "high" },
+    { key: "dq_failed", label: FRESHNESS_META.dq_failed.label, value: c.dq_failed, className: "bad" },
+  ];
   return (
-    <section className="card" aria-label="Scan coverage">
+    <section className="card coverage-card" aria-label="Scan coverage">
       <div className="card__header">
         <h2 className="card__title">Scan coverage</h2>
-        <span className="card__hint">{c.required_workflows} required workflows</span>
+        <span className="card__hint">Default branch · {c.required_workflows} required workflows</span>
         <span className="spacer" />
         <Link className="btn btn--sm btn--ghost" to="/scan-runs">
-          All runs
+          View details
         </Link>
       </div>
       <div className="card__body">
-        <SegmentedMeter
-          ariaLabel="Required workflow freshness"
-          segments={[
-            { key: "fresh", label: FRESHNESS_META.fresh.label, glyph: FRESHNESS_META.fresh.glyph, value: c.fresh, color: "var(--good)" },
-            { key: "stale", label: FRESHNESS_META.stale.label, glyph: FRESHNESS_META.stale.glyph, value: c.stale, color: "var(--warn)" },
-            { key: "missing", label: FRESHNESS_META.missing.label, glyph: FRESHNESS_META.missing.glyph, value: c.missing, color: "var(--bad-ink)" },
-            {
-              key: "dq_failed",
-              label: FRESHNESS_META.dq_failed.label,
-              glyph: FRESHNESS_META.dq_failed.glyph,
-              value: c.dq_failed,
-              color: "var(--bad)",
-              to: runsLink({ dq_status: DQ_PROBLEM_STATUSES }),
-            },
-          ]}
-        />
+        <div className="coverage-summary">
+          <div className="coverage-donut" style={donutStyle} aria-label={`${fmtPct(freshRate)} of required workflows have fresh scan data`}>
+            <span><strong>{fmtPct(freshRate)}</strong><small>fresh</small></span>
+          </div>
+          <ul className="coverage-legend">
+            {coverage.map((item) => (
+              <li key={item.key}>
+                <span className={`coverage-dot coverage-dot--${item.className}`} aria-hidden="true" />
+                {item.key === "dq_failed" ? <Link to={runsLink({ dq_status: DQ_PROBLEM_STATUSES })}>{item.label}</Link> : <span>{item.label}</span>}
+                <strong className="num">{fmtInt(item.value)}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
         {c.items.length === 0 ? (
           <p className="muted" style={{ marginTop: 10 }}>
             No required workflows registered in this scope.
@@ -266,6 +260,36 @@ function CoverageCard({ data }: { data: OverviewOut }) {
         )}
       </div>
     </section>
+  );
+}
+
+function StatusDistribution({ data, scope }: { data: OverviewOut["status_distribution"]; scope: QueryParams }) {
+  const total = data.reduce((sum, item) => sum + item.count, 0);
+  const colors = ["var(--accent)", "var(--warn)", "var(--good)", "var(--sev-high)", "var(--ink-faint)"];
+  let cursor = 0;
+  const stops = data.map((item, index) => {
+    const start = cursor;
+    cursor += total > 0 ? (item.count / total) * 100 : 0;
+    return `${colors[index % colors.length]} ${start}% ${cursor}%`;
+  });
+  const background = total > 0 ? `conic-gradient(${stops.join(", ")})` : "var(--grid)";
+
+  if (data.length === 0) return <div className="empty">No status data</div>;
+  return (
+    <div className="status-distribution">
+      <div className="status-donut" style={{ background }} aria-label={`${fmtInt(total)} findings across ${data.length} statuses`}>
+        <span><strong>{fmtInt(total)}</strong><small>findings</small></span>
+      </div>
+      <ul className="status-legend">
+        {data.map((item, index) => (
+          <li key={item.key}>
+            <span className="coverage-dot" style={{ background: colors[index % colors.length] }} aria-hidden="true" />
+            <Link to={findingsLink({ ...scope, status: item.key, open_only: false })}>{statusMeta(item.key).label}</Link>
+            <strong className="num">{fmtInt(item.count)}</strong>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
