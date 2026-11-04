@@ -12,6 +12,7 @@ const FindingDetailPage = lazy(() => import("./pages/FindingDetailPage"));
 const ApplicationsPage = lazy(() => import("./pages/ApplicationsPage"));
 const ApplicationDetailPage = lazy(() => import("./pages/ApplicationDetailPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
+const SystemPage = lazy(() => import("./pages/SystemPage"));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
 export function App() {
@@ -27,6 +28,7 @@ export function App() {
           <Route path="applications" element={<ApplicationsPage />} />
           <Route path="applications/:id" element={<ApplicationDetailPage />} />
           <Route path="reports" element={<ReportsPage />} />
+          <Route path="system" element={<SystemPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

@@ -2080,7 +2080,7 @@ table.dt { font-size: var(--fs-sm); line-height: 1.45; }
 /* ============================================================ Calm Control Room */
 
 .app-shell {
-  --sidebar-w: 244px;
+  --sidebar-w: 240px;
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   grid-template-rows: var(--topbar-h) minmax(calc(100vh - var(--topbar-h)), auto);
@@ -2216,7 +2216,7 @@ table.dt { font-size: var(--fs-sm); line-height: 1.45; }
 .nav-scrim { display: none; }
 
 .main { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; }
-.page { gap: 26px; width: min(100%, 1572px); padding: 36px 36px 64px; }
+.page { gap: 24px; width: 100%; margin: 0; padding: 24px 24px 56px; }
 .page-header { gap: 10px; padding: 0; border: 0; }
 .page-header__row { align-items: flex-end; gap: 24px; }
 .page-header__copy { gap: 8px; }
@@ -2296,8 +2296,14 @@ table.dt { font-size: 12.5px; }
 .bulkbar { bottom: 20px; border-radius: 14px; }
 .toast { border-radius: 14px; box-shadow: var(--shadow-pop); }
 
-@media (max-width: 1180px) {
-  .app-shell { --sidebar-w: 220px; }
+@media (max-width: 1280px) {
+  /* ADR-0011: below 1280px the sidebar becomes an icon rail so the workspace keeps >= 80% of the viewport. */
+  .app-shell { --sidebar-w: 60px; }
+  .sidebar { padding: 16px 8px; }
+  .sidebar__label,
+  .nav-title { display: none; }
+  .topnav a { grid-template-columns: 1fr; justify-items: center; padding: 0; }
+  .page { padding: 16px 16px 48px; }
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-wide-narrow { grid-template-columns: 1fr; }
 }

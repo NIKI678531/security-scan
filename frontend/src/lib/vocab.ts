@@ -1,6 +1,6 @@
 // Labels, ordering and glyphs for the domain vocabulary. Every visual state = glyph + label (+ colour).
 
-import type { DQStatus, FindingStatus, FindingType, Freshness, Priority, SlaState } from "../api/types";
+import type { DQStatus, FindingStatus, FindingType, Freshness, Priority, SlaState, SyncHealth } from "../api/types";
 
 export const PRIORITIES: Priority[] = ["critical", "high", "medium", "low", "info"];
 
@@ -159,3 +159,18 @@ const ENV_TYPE_LABEL: Record<string, string> = {
 export function envTypeLabel(value: string): string {
   return ENV_TYPE_LABEL[value] ?? humanize(value);
 }
+
+export const SYNC_HEALTH_META: Record<SyncHealth, { label: string; glyph: string; tone: "good" | "warn" | "bad" | "muted" }> = {
+  healthy: { label: "Healthy", glyph: "●", tone: "good" },
+  delayed: { label: "Delayed", glyph: "◐", tone: "warn" },
+  failing: { label: "Failing", glyph: "✕", tone: "bad" },
+  never: { label: "Never synced", glyph: "○", tone: "muted" },
+};
+
+export const JOB_KIND_LABEL: Record<string, string> = {
+  ingest_run: "Ingest run",
+  process_run: "Process run",
+  reconcile: "Reconcile",
+  consistency_check: "Consistency check",
+  backup: "Backup",
+};

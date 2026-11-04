@@ -916,3 +916,28 @@
   .barlist__row { grid-template-columns: minmax(96px, 1fr) minmax(90px, 1.4fr); }
   .barlist__track { display: block; }
 }
+
+/* ============================================================ System (spec 0001) */
+
+.system-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  align-items: start;
+}
+
+.system-grid .kv + .table-wrap,
+.system-grid .kv + .empty { margin-top: 12px; }
+
+.tone { font-weight: 600; }
+.tone--good { color: var(--good-ink); }
+.tone--warn { color: var(--warn-ink); }
+.tone--bad { color: var(--bad-ink); }
+.tone--muted { color: var(--muted-ink); }
+
+.sync-badge { text-decoration: none; }
+.sync-badge:hover { text-decoration: none; filter: brightness(0.97); }
+
+@media (max-width: 1280px) {
+  .system-grid { grid-template-columns: 1fr; }
+}

@@ -2,9 +2,9 @@ import { type CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import type { QueryParams } from "../api/client";
-import { useApplications, useOverview } from "../api/hooks";
+import { useApplications, useOverview, useSyncHealth } from "../api/hooks";
 import type { OverviewOut } from "../api/types";
-import { ConclusionText, DqBadge, FreshnessBadge, PriorityBadge } from "../components/Badges";
+import { ConclusionText, DqBadge, FreshnessBadge, PriorityBadge, SyncBadge } from "../components/Badges";
 import { BarList, StatTile } from "../components/charts/Bars";
 import { ChartCard } from "../components/charts/ChartCard";
 import { TrendChart, TrendTable, type Series } from "../components/charts/TrendChart";
@@ -21,18 +21,14 @@ export function OverviewPage() {
   const appId = filters.get("application_id");
   const overview = useOverview({ application_id: appId || undefined });
   const apps = useApplications();
+  const health = useSyncHealth();
   const scope = appId ? { application_id: appId } : {};
 
   return (
     <div className="page page--overview">
       <PageHeader
         title="Overview"
-        eyebrow={<><span className="page-eyebrow__dot" aria-hidden="true" />Portfolio posture · Default branch only</>}
-        subtitle={
-          overview.data
-            ? `Findings detected on each application's default branch. Last updated ${fmtDateTime(overview.data.generated_at)} HKT.`
-            : "Portfolio security posture"
-        }
+        badges={health.data ? <SyncBadge health={health.data.health} lastSyncAt={health.data.last_sync_at} /> : null}
         actions={
           <label className="page-scope">
             <span>Application scope</span>

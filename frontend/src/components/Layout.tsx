@@ -3,16 +3,18 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useMe } from "../api/hooks";
 import { useAuth } from "../auth/context";
+import { useAccess } from "../lib/access";
 import { ROLE_LABEL } from "../lib/vocab";
 
-type NavIconName = "overview" | "runs" | "findings" | "applications" | "reports";
+type NavIconName = "overview" | "runs" | "findings" | "applications" | "reports" | "system";
 
-const NAV: Array<{ to: string; label: string; end?: boolean; icon: NavIconName }> = [
+const NAV: Array<{ to: string; label: string; end?: boolean; icon: NavIconName; adminOnly?: boolean }> = [
   { to: "/", label: "Overview", end: true, icon: "overview" },
   { to: "/scan-runs", label: "Scan Runs", icon: "runs" },
   { to: "/findings", label: "Findings", icon: "findings" },
   { to: "/applications", label: "Applications", icon: "applications" },
   { to: "/reports", label: "Reports & Audit", icon: "reports" },
+  { to: "/system", label: "System", icon: "system", adminOnly: true },
 ];
 
 function NavIcon({ name }: { name: NavIconName }) {
@@ -54,6 +56,12 @@ function NavIcon({ name }: { name: NavIconName }) {
         <path d="M15 3v5h5" />
         <path d="M9 13h6" />
         <path d="M9 17h6" />
+      </>
+    ),
+    system: (
+      <>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
       </>
     ),
   };
@@ -126,7 +134,6 @@ function TopBar({ navOpen, onToggleNav }: { navOpen: boolean; onToggleNav: () =>
             {config.environment}
           </span>
         )}
-        <span className="brand__meta">Operational workspace</span>
       </div>
       <div className="topbar__right">
         {me.data && (
@@ -161,25 +168,19 @@ function TopBar({ navOpen, onToggleNav }: { navOpen: boolean; onToggleNav: () =>
 }
 
 function SideNavigation({ open, onNavigate, onClose }: { open: boolean; onNavigate: () => void; onClose: () => void }) {
+  const { isAdmin } = useAccess();
   return (
     <>
     <aside id="workspace-navigation" className={`sidebar${open ? " open" : ""}`} aria-label="Workspace navigation">
       <div className="sidebar__label">Workspace</div>
       <nav className="topnav" aria-label="Primary">
-        {NAV.map((item) => (
-          <NavLink key={item.to} to={item.to} end={item.end} onClick={onNavigate} className={({ isActive }) => (isActive ? "active" : undefined)}>
+        {NAV.filter((item) => !item.adminOnly || isAdmin).map((item) => (
+          <NavLink key={item.to} to={item.to} end={item.end} title={item.label} onClick={onNavigate} className={({ isActive }) => (isActive ? "active" : undefined)}>
             <NavIcon name={item.icon} />
             <span className="nav-title">{item.label}</span>
           </NavLink>
         ))}
       </nav>
-      <div className="sidebar__note">
-        <span className="sidebar__note-row">
-          <span className="sidebar__note-title">Platform health</span>
-          <span className="health-status"><span aria-hidden="true" /> Healthy</span>
-        </span>
-        <span>All scanning providers are responding normally.</span>
-      </div>
     </aside>
     <button type="button" className={`nav-scrim${open ? " visible" : ""}`} aria-label="Close navigation" onClick={onClose} />
     </>

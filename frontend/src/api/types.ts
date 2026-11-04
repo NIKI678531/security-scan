@@ -641,3 +641,84 @@ export interface HolidayOut {
   name: string;
   source: string;
 }
+
+// --------------------------------------------------------------------------- system (spec 0001)
+
+export type SyncHealth = "healthy" | "delayed" | "failing" | "never";
+
+export interface SyncHealthOut {
+  last_sync_at: string | null;
+  health: SyncHealth;
+}
+
+export interface GithubStatusOut {
+  credential: "app" | "none";
+  configured: boolean;
+  org: string;
+  rate_limit_remaining: number | null;
+  last_error: string | null;
+}
+
+export interface SyncStatusOut {
+  last_reconcile_at: string | null;
+  next_reconcile_at: string | null;
+  interval_minutes: number;
+  lookback_hours: number;
+  consecutive_failures: number;
+  health: SyncHealth;
+  last_consistency_check_at: string | null;
+  last_consistency_result: { enqueued?: number; count_mismatches?: number[]; audit_chain_ok?: boolean | null } | null;
+}
+
+export interface StorageStatusOut {
+  engine: "sqlite" | "sql";
+  database_path: string | null;
+  database_bytes: number | null;
+  wal_bytes: number | null;
+  schema_version: string | null;
+  artifact_dir: string | null;
+  artifact_bytes: number;
+  artifact_files: number;
+  backup_dir: string | null;
+  last_backup_at: string | null;
+  last_backup_path: string | null;
+  last_backup_bytes: number | null;
+}
+
+export interface SystemStatusOut {
+  github: GithubStatusOut;
+  sync: SyncStatusOut;
+  storage: StorageStatusOut;
+  generated_at: string;
+}
+
+export interface AdminJobOut {
+  id: number;
+  kind: string;
+  status: string;
+  dedupe_key: string | null;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  available_at: string;
+  finished_at: string | null;
+}
+
+export interface JobQueueOut {
+  counts: Record<"pending" | "running" | "done" | "dead", number>;
+  oldest_pending_age_s: number | null;
+  dead: AdminJobOut[];
+}
+
+export interface BackupOut {
+  path: string;
+  bytes: number;
+  removed: string[];
+}
+
+export interface AuditChainOut {
+  ok: boolean;
+  checked: number;
+  first_bad_event_id: number | null;
+  reason: string | null;
+}

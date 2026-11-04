@@ -8,7 +8,10 @@ import {
 
 import { apiDelete, apiGet, apiPatch, apiPost, type QueryParams } from "./client";
 import type {
+  AdminJobOut,
   ApplicationDetailOut,
+  AuditChainOut,
+  BackupOut,
   ApplicationOut,
   ApplicationUpdate,
   AuditEventOut,
@@ -19,7 +22,9 @@ import type {
   ExceptionOut,
   FindingDetailOut,
   FindingOut,
+  HolidayOut,
   JobOut,
+  JobQueueOut,
   MeOut,
   OverviewOut,
   Page,
@@ -29,6 +34,8 @@ import type {
   SavedViewOut,
   ScanRunDetailOut,
   ScanRunOut,
+  SyncHealthOut,
+  SystemStatusOut,
 } from "./types";
 
 export const qk = {
@@ -237,3 +244,94 @@ export const usePeople = (q: string, applicationId?: string | null) =>
     queryFn: () => apiGet<PersonOut[]>("/api/people", { q, application_id: applicationId ?? undefined }),
     staleTime: 60_000,
   });
+
+// --------------------------------------------------------------------------- system (spec 0001)
+
+export const qkSystem = {
+  health: ["system-health"] as const,
+  status: ["system-status"] as const,
+  jobs: ["system-jobs"] as const,
+  auditChain: ["audit-chain"] as const,
+  holidays: ["holidays"] as const,
+};
+
+export const useSyncHealth = () =>
+  useQuery({
+    queryKey: qkSystem.health,
+    queryFn: () => apiGet<SyncHealthOut>("/api/system/health"),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+  });
+
+export const useSystemStatus = (enabled = true) =>
+  useQuery({
+    queryKey: qkSystem.status,
+    queryFn: () => apiGet<SystemStatusOut>("/api/admin/sync-status"),
+    enabled,
+    refetchInterval: 30_000,
+  });
+
+export const useAdminJobs = (enabled = true) =>
+  useQuery({
+    queryKey: qkSystem.jobs,
+    queryFn: () => apiGet<JobQueueOut>("/api/admin/jobs"),
+    enabled,
+    refetchInterval: 30_000,
+  });
+
+export const useAuditChain = (enabled = true) =>
+  useQuery({
+    queryKey: qkSystem.auditChain,
+    queryFn: () => apiGet<AuditChainOut>("/api/admin/audit-chain"),
+    enabled,
+    staleTime: 5 * 60_000,
+  });
+
+export const useHolidays = (enabled = true) =>
+  useQuery({ queryKey: qkSystem.holidays, queryFn: () => apiGet<HolidayOut[]>("/api/admin/holidays"), enabled });
+
+function useInvalidateSystem() {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: qkSystem.status });
+    void client.invalidateQueries({ queryKey: qkSystem.jobs });
+    void client.invalidateQueries({ queryKey: qkSystem.health });
+  };
+}
+
+export function useSyncNow() {
+  const invalidate = useInvalidateSystem();
+  return useMutation({
+    mutationFn: (lookbackHours: 48 | 168) => apiPost<JobOut>("/api/admin/sync", { lookback_hours: lookbackHours }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRetryJob() {
+  const invalidate = useInvalidateSystem();
+  return useMutation({
+    mutationFn: (id: number) => apiPost<AdminJobOut>(`/api/admin/jobs/${id}/retry`, {}),
+    onSuccess: invalidate,
+  });
+}
+
+export function useBackupNow() {
+  const invalidate = useInvalidateSystem();
+  return useMutation({ mutationFn: () => apiPost<BackupOut>("/api/admin/backup", {}), onSuccess: invalidate });
+}
+
+export function useAddHoliday() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { day: string; name: string }) => apiPost<HolidayOut>("/api/admin/holidays", body),
+    onSuccess: () => void client.invalidateQueries({ queryKey: qkSystem.holidays }),
+  });
+}
+
+export function useRemoveHoliday() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (day: string) => apiDelete(`/api/admin/holidays/${day}`),
+    onSuccess: () => void client.invalidateQueries({ queryKey: qkSystem.holidays }),
+  });
+}
