@@ -19,7 +19,7 @@
 | 数据库 | Azure SQL + 只追加触发器 | SQLAlchemy 2 + Alembic（head `0002`）；`db.py` 用 `with_variant` 处理方言 | SQLite 无触发器（G5）；忙等待超时未配置（G11）；URL 相对路径（G8）；compose 卷与本地库不一致（G10） | 一张「SQLite 加固」工单 |
 | 通知 | Teams + Graph，去重 | `notifications/service.py` `dispatch.py`；`log` / `live` | 未对真实 Teams / Graph 验证 | Azure 时 |
 | 报表 | 7 份 CSV / PDF，水印，审计 | `reports/service.py` | — | 稳定 |
-| 运维可观测 | App Insights + Azure Monitor | `telemetry.py`；无本地替代 | 本地看不到同步健康、队列、备份 | System 页 |
+| 运维可观测 | App Insights + Azure Monitor | `telemetry.py`；本地：`sscc/system/service.py` + System 页（同步健康、队列、备份、审计链） | GitHub 实时连接测试（待 PAT） | PAT spec |
 | 基础设施 | Bicep + Container Apps | `infra/`（编译通过，未部署） | 未部署 | 取决于 PRD D4 |
 
 ## 2. 关键接缝
@@ -50,7 +50,7 @@
 1. 工程规范落盘（本 PR）：CLAUDE.md、CONTEXT.md、design.md、ADR-0010/0011/0012、specs 机制。
 2. SQLite 加固工单：绝对路径、busy timeout、只追加触发器、compose 卷对齐（G5 / G8 / G10 / G11）。
 3. PAT 凭据 + reconcile 回看窗口（G1 / G9），打通真实采集；Demo 库改名隔离（D2）。
-4. System 页（spec 0001）：同步状态、队列、备份、审计链、假期。
+4. ~~System 页（spec 0001）~~ 已完成（`sscc/system/`、`sscc/api/system.py`、`pages/SystemPage.tsx`）；GitHub 模块的 Test connection 随 PAT 一起做。
 5. OpenAPI 类型生成，替换手写 `types.ts`。
 6. 页面存量样式迁移随各页工单完成；全部清零后 ESLint 内联样式规则升 error。
 7. Azure 部署（取决于 D4）：Entra、GitHub App、Container Apps，按 `infra/README.md` 与 `release-and-rollback.md`。

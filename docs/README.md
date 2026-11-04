@@ -52,6 +52,7 @@ All one-shot commands run inside the API/worker image (`az containerapp exec -n 
 | `python -m sscc.worker replay --scan-run-id N --reason "..."` | Idempotent re-parse of the run's stored Blob artifacts with the current parsers (audited; older parser versions are superseded, never duplicated) |
 | `python -m sscc.worker import-local --repository-id N --workflow-id N --run-json FILE --artifact-dir DIR` | Offline import of golden samples / dry runs |
 | `python -m sscc.worker verify-audit-chain` | Recompute the audit hash chain and report the first break |
+| `python -m sscc.worker backup` | SQLite `VACUUM INTO` to `SSCC_BACKUP_DIR` (keeps `SSCC_BACKUP_KEEP`); also scheduled daily by `run` and available as **Backup now** on the System page |
 | `python -m sscc.worker sla-sweep` | Recompute due/overdue flags and queue SLA notifications |
 | `python -m sscc.worker dispatch-notifications` | Deliver pending Teams/e-mail notifications now (daily digest after 09:00 HKT) |
 | `sscc-seed --registry registry/<application>.json` | Load or update an Application Registry document (idempotent, audited) |

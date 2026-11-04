@@ -1,8 +1,8 @@
 # SSCC — Security Scan Control Center
 
 内部安全整改工作台。它**不扫描**：从 GitHub Actions 拉取安全 workflow 的原始 SARIF / JSON，
-变成有责任人、有期限、有证据、可审计的 Finding。五个页面：Overview / Scan Runs / Findings /
-Applications / Reports & Audit，外加详情页；新增页面 System 见 `docs/specs/`。
+变成有责任人、有期限、有证据、可审计的 Finding。六个页面：Overview / Scan Runs / Findings /
+Applications / Reports & Audit / System（仅 Security Admin），外加详情页。
 
 本文件只放每次开工都必须生效的内容；细节全部在 `docs/`，用链接。保持 200 行以内。
 
@@ -27,7 +27,7 @@ npm run typecheck && npm run lint && npm run test && npm run build
 
 | 路径 | 内容 |
 |---|---|
-| `backend/sscc/` | FastAPI API、Worker、Parser、Finding 引擎（同一 Python 包） |
+| `backend/sscc/` | FastAPI API、Worker、Parser、Finding 引擎、`system/`（本地模式运维）同一 Python 包 |
 | `backend/migrations/` | Alembic；`backend/registry/` Application Registry JSON |
 | `frontend/src/` | `pages/` 页面 · `components/` 复用组件 · `api/` client/hooks/types · `lib/` 工具 · `styles/` 样式 |
 | `docs/PRD.md` | 需求真相源（效力最高） |

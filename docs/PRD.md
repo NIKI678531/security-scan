@@ -115,7 +115,7 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 ├── Applications      /applications      Ownership and coverage
 │   └── Application Detail /applications/:id
 ├── Reports & Audit   /reports           Evidence and approvals
-└── System（新增）     /system            Data sync, local database, admin      ← 待实现
+└── System            /system            Data sync, local database, admin      ← 已实现（spec 0001）
 ```
 
 全局约定（已实现，除特别说明）：
@@ -147,7 +147,7 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 
 规则：只统计默认分支、`official` 应用的 Finding；dry-run 应用和 Preliminary 观测不计入。
 
-新增需求（待实现）：页头显示“最后同步时间”和同步健康状态（正常 / 延迟 / 失败），点击进入 System 页。
+页头显示“最后同步时间”和同步健康状态（Healthy / Delayed / Failing / Never synced），点击进入 System 页。（已实现）
 
 ### 6.2 Scan Runs（`/scan-runs`）— 已实现
 
@@ -247,7 +247,7 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 
 **Audit log**：按 Application、Target type、时间范围筛选；列为时间、操作人、动作、对象、Application、Request ID，可展开详情。
 
-### 6.9 System / Data Sync（`/system`）— 待实现（新增）
+### 6.9 System / Data Sync（`/system`）— 已实现（spec 0001；GitHub「测试连接」待 PAT）
 
 **目的**：本地模式没有 Azure Monitor，需要一个页面看“数据有没有按时进来、库是否健康”。仅 Security Admin 可见。
 
@@ -307,7 +307,7 @@ Worker（`python -m sscc.worker run`）是常驻进程，每 2 秒检查一次�
 | SLA sweep | 每小时 | 计算临近到期 / 逾期，触发提醒与升级；Risk Accepted 到期自动回 Triage；必需 workflow 超期未见新 Run 标 Stale | 已实现 |
 | 通知分发 | 每 60 秒 | 发送 pending 通知（本地为 log 模式） | 已实现 |
 | 队列积压指标 | 每 5 分钟 | 统计 jobs 各状态数量 | 已实现 |
-| 数据库备份 | 每日 | 在线备份数据库 + 增量复制 Artifact 目录 | **待实现** |
+| 数据库备份 | 每日 03:00 HKT | `VACUUM INTO` 到 `SSCC_BACKUP_DIR`，保留 30 份（Artifact 目录增量复制仍待实现） | 已实现（数据库） |
 
 ### 7.3 单个 Run 的导入步骤
 
@@ -469,13 +469,13 @@ Daily workflow 在过去 24 小时没有成功的 PRD 发布时会跳过全部 J
 - 忙等待：目前依赖 Python sqlite3 默认 5 秒超时；要求显式配置（建议 30 秒），并保持导入事务短小，24 小时运行不得出现 `database is locked`（待实现）。
 - 数据库和 Artifact 目录只能放在本地磁盘，不能放在 OneDrive 等同步目录或网络共享上。
 
-### 8.7 备份与恢复（待实现）
+### 8.7 备份与恢复（数据库部分已实现，spec 0001）
 
-- 每日在线备份：`VACUUM INTO 'backups/sscc-YYYYMMDD.db'`（或 SQLite backup API），不能在运行时直接复制 `.db` 文件（WAL 中的数据会丢）；
-- Artifact 目录内容寻址、只写不改，增量复制即可；
-- 保留 30 份；RPO 24 小时；
+- 每日在线备份：`VACUUM INTO '<SSCC_BACKUP_DIR>/sscc-YYYYMMDD-HHMMSS.db'` 并做 `integrity_check`，不能在运行时直接复制 `.db` 文件（WAL 中的数据会丢）；（已实现）
+- Artifact 目录内容寻址、只写不改，增量复制即可；（待实现）
+- 保留 `SSCC_BACKUP_KEEP`（默认 30）份；RPO 24 小时；（已实现）
 - 恢复演练：还原 → `alembic current` → `verify-audit-chain` → `consistency-check`，参照 [backup-restore-drill.md](runbooks/backup-restore-drill.md)；
-- 提供 CLI `sscc-worker backup` 并纳入 Worker 每日调度，System 页显示最近备份时间。
+- CLI `python -m sscc.worker backup`，Worker 每日 `SSCC_BACKUP_HOUR_HKT`（默认 03:00）调度，System 页显示最近备份并可 **Backup now**。（已实现）
 
 ### 8.8 数据保留与容量
 
@@ -586,7 +586,7 @@ Risk Acceptance 即将到期 / 已到期、Workflow Stale、Missing Artifact、D
 | `POST /api/webhooks/github` | Webhook（本地关闭） |
 | `GET /health/live`、`GET /health/ready` | 健康检查 |
 
-新增（System 页需要，待实现）：`GET /api/admin/sync-status`、`POST /api/admin/sync`、`GET /api/admin/jobs`、`POST /api/admin/jobs/{id}/retry`、`POST /api/admin/backup`。
+System 页（已实现）：`GET /api/system/health`、`GET /api/admin/sync-status`、`POST /api/admin/sync`、`GET /api/admin/jobs`、`POST /api/admin/jobs/{id}/retry`、`POST /api/admin/backup`。
 
 ---
 
@@ -614,8 +614,8 @@ Risk Acceptance 即将到期 / 已到期、Workflow Stale、Missing Artifact、D
 | G3 | `SSCC_AUTH_MODE=none` 未限制在 dev / test | 误配到 UAT / Production 时任何人都是 Security Admin | P0 |
 | G4 | Worker 没有开机自启 / 崩溃重启（Windows 本机） | 停机超过 7 天永久丢失结果 | P1 |
 | G5 | SQLite 缺少只追加触发器 | 审计和历史可被直接 SQL 篡改（事后可被哈希链发现） | P1 |
-| G6 | 无备份命令和每日备份 | 单文件损坏即丢全部数据 | P1 |
-| G7 | 无 System / Data Sync 页面 | 看不到同步是否正常、dead-letter、备份 | P1 |
+| G6 | ~~无备份命令和每日备份~~ 已实现（`worker backup` + 每日调度 + System 页） | — | 已关闭 |
+| G7 | ~~无 System / Data Sync 页面~~ 已实现 | — | 已关闭 |
 | G8 | 数据库 URL 为相对路径 | 不同目录启动会读写不同的库 | P2 |
 | G9 | 停机恢复后 reconcile 只回看 48 小时 | 依赖当日一致性检查才补齐 7 天 | P2 |
 | G10 | `docker-compose.yml` 使用命名卷 `/data/sscc.db`，与 `backend/sscc-dev.db` 不是同一个库 | 两种启动方式数据不一致 | P2 |

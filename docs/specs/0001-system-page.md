@@ -1,6 +1,6 @@
 # Spec 0001 — System / Data Sync 页
 
-* Status: Draft（待 grill：见「未决」）
+* Status: Done（工单 1–5、7 已实现；工单 6 阻塞于 PAT spec）· 2026-11-04
 * PRD: §6.9、§7.2 备份、§8.5 触发器、§8.7、§11 新增端点、§13 G4–G7、§15.1
 * ADR: 0010 · CONTEXT 新词: Local single-node mode、Workspace
 
@@ -24,15 +24,16 @@
 | `jobs` | 已有。只读查询 + 单条重试（重置 `attempts`、`next_run_at`、状态 pending，写审计） |
 | 备份文件 | `backend/backups/sscc-YYYYMMDD.db`，`VACUUM INTO`；保留 30 份；目录加入 `.gitignore` |
 
-### API（全部 Security Admin，其他角色 404）
+### API（`/api/admin/*` 需 `configure_policy` 能力，其他角色 403，与现有 `/api/admin/holidays` 一致；`/api/system/health` 任何登录用户可读）
 
 | 方法 / 路径 | 响应 | 审计 |
 |---|---|---|
+| `GET /api/system/health` | `last_sync_at`、`health`（Overview 徽标用） | 否 |
 | `GET /api/admin/sync-status` | 凭据类型与是否配置、rate limit 剩余与重置时间、最近 API 错误；reconcile 最近 / 下次 / 回看窗口 / 连续失败；consistency 最近时间与结果；数据库路径、大小、WAL 大小、Alembic 版本；Artifact 目录大小与文件数；最近备份时间 | 否 |
 | `POST /api/admin/sync` `{ "lookback_hours": 48 \| 168 }` | 入队 reconcile 任务，返回 job id；已有 pending 同类任务时返回现有 id | `admin.sync_requested` |
 | `GET /api/admin/jobs?status=` | 各状态计数、最久等待时长、dead-letter 列表（类型、键、错误、次数、最后时间） | 否 |
 | `POST /api/admin/jobs/{id}/retry` | 仅 dead；返回更新后的 job | `admin.job_retried` |
-| `POST /api/admin/backup` | 同步执行 `VACUUM INTO`，返回路径与大小；超过 30 秒改为入队 | `admin.backup_requested` |
+| `POST /api/admin/backup` | 同步执行 `VACUUM INTO` + `integrity_check`，返回路径、大小、被清理的旧备份 | `admin.backup_requested` |
 | `GET /api/admin/audit-chain` | 已有 | 已有 |
 | `GET/POST/DELETE /api/admin/holidays` | 已有 | 已有 |
 
@@ -60,12 +61,13 @@ Overview 页头右侧徽标：`Last sync 14:32 HKT · Healthy / Delayed / Failin
 | 项 | 说明 |
 |---|---|
 | `python -m sscc.worker backup` | 执行一次备份，打印路径 |
-| Scheduler | 每日 03:00 HKT 备份（consistency check 之后），结果写 `sync_state` |
+| Scheduler | 每日 `SSCC_BACKUP_HOUR_HKT`（默认 03:00 HKT，consistency check 之后）入队 `backup` 任务，结果写 `sync_state` |
+| 配置 | `SSCC_BACKUP_DIR`（默认 `./backups`）、`SSCC_BACKUP_KEEP`（默认 30） |
 | 保留 | 删除第 31 份起的最旧备份 |
 
 ## 验收标准
 
-1. 非 Security Admin 访问 `/system` 与所有 `/api/admin/*` 得到 404。
+1. 非 Security Admin 访问 `/system` 得到 Not found、侧栏无入口；所有 `/api/admin/*` 得到 403。
 2. 未配置 GitHub 时页面显示 `Not configured`，`Sync now` 不可点且解释原因（`title`）；配置后点击入队并在 Jobs 模块看到任务。
 3. 人为让 reconcile 失败 3 次，Overview 徽标变 Failing，System 页连续失败计数为 3。
 4. 一条 dead job 点 Retry 后状态为 pending，审计事件 `admin.job_retried` 存在。
@@ -81,21 +83,22 @@ Overview 页头右侧徽标：`Last sync 14:32 HKT · Healthy / Delayed / Failin
 
 ## 工单
 
-| # | 工单 | 阻塞于 | 验证方式 |
-|---|---|---|---|
-| 1 | 最小闭环：`GET /api/admin/sync-status` 只返回数据库路径与 Alembic 版本 → `/system` 页显示这两项，侧栏入口按角色显示 | — | 浏览器 + RBAC 测试 |
-| 2 | `sync_state` 键 + reconcile / consistency 写入 + Sync 模块 + `POST /sync` | 1 | 测试 + 浏览器 |
-| 3 | Jobs 端点 + 模块 + Retry | 1 | 测试 |
-| 4 | `backup` CLI + 调度 + 端点 + Storage 模块 | 1 | 还原演练 |
-| 5 | Integrity 模块（复用 audit-chain）+ Holidays 模块（复用 holidays） | 1 | 浏览器 |
-| 6 | GitHub 模块 + Test connection | PAT spec | 测试 |
-| 7 | Overview 最后同步徽标 | 2 | 前端测试 |
+| # | 工单 | 阻塞于 | 验证方式 | 状态 |
+|---|---|---|---|---|
+| 1 | 最小闭环：`GET /api/admin/sync-status` 只返回数据库路径与 Alembic 版本 → `/system` 页显示这两项，侧栏入口按角色显示 | — | 浏览器 + RBAC 测试 | ✓ |
+| 2 | `sync_state` 键 + reconcile / consistency 写入 + Sync 模块 + `POST /sync` | 1 | 测试 + 浏览器 | ✓ |
+| 3 | Jobs 端点 + 模块 + Retry | 1 | 测试 | ✓ |
+| 4 | `backup` CLI + 调度 + 端点 + Storage 模块 | 1 | 测试（integrity_check、保留数、worker 任务）+ 浏览器 | ✓ |
+| 5 | Integrity 模块（复用 audit-chain）+ Holidays 模块（复用 holidays） | 1 | 浏览器 | ✓ |
+| 6 | GitHub 模块 Test connection + rate limit 实时读取 | PAT spec | 测试 | 待 PAT |
+| 7 | Overview 最后同步徽标 | 2 | 前端测试 | ✓ |
 
-## 未决
+## 决议
 
-| 问题 | 建议 | 谁定 |
-|---|---|---|
-| `Backup now` 同步还是入队 | 同步，超 30 秒改入队 | 技术 |
-| 备份目录位置（同盘 / 异盘） | 可配置 `SSCC_BACKUP_DIR`，默认同盘，文档提示异盘 | Security/IT |
-| 公司假期编辑是否需要双人 | 否，写审计即可 | Security/IT |
-| Test connection 是否消耗 rate limit | 调用 `/rate_limit`，不计入配额 | 技术 |
+| 问题 | 决定 |
+|---|---|
+| `Backup now` 同步还是入队 | 同步执行（SQLite 单文件，秒级）；每日调度走 `backup` 任务 |
+| 备份目录位置 | `SSCC_BACKUP_DIR` 可配置，默认同盘；运维文档建议指向异盘 |
+| 公司假期编辑是否需要双人 | 否，`configure_policy` + 审计即可 |
+| Test connection 是否消耗 rate limit | 留到 PAT spec：用 `/rate_limit`（不计配额） |
+| 非管理员访问 admin API | 403（与既有 `/api/admin/holidays` 和 rbac-matrix 一致），页面层显示 Not found |

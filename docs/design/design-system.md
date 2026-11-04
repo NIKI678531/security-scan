@@ -130,9 +130,9 @@
 | 项 | 现状 | 目标 |
 |---|---|---|
 | 内联样式 | 120 处（`FindingDetailPage` 24、`ReportsPage` 18、`FindingsPage` 12…） | 0；改为类 |
-| `PageHeader` 的 `subtitle` / `eyebrow` | 多页在用 | 删除属性与 `.page-sub` |
-| 侧栏「Platform health · Healthy」 | `Layout.tsx` 硬编码文案，与真实状态无关 | 删除；同步健康状态进 System 页 |
+| `PageHeader` 的 `subtitle` / `eyebrow` | Overview 已清；其余 7 页仍在用 | 随各页工单删除，最后移除属性与 `.page-sub` |
+| 侧栏「Platform health · Healthy」 | 已删除；同步健康状态在 Overview 徽标与 System 页 | ✓ |
 | `DqHero` 说明段落 | 三句解释 | 保留标题 + DQ 消息列表，解释移到 `title` |
 | `components.css` 两段定义 | 1534 行与 2083 行起各定义一次 `.app-shell` / `.sidebar` 等（后段 "Calm Control Room" 覆盖前段） | 合并为一段 |
-| 侧栏 244px、无折叠 | 1280px 视口下工作区 81% | 240px 上限 + ≤ 1280px 自动折叠 |
+| 侧栏 244px、无折叠 | 已改为 240px 上限，≤ 1280px 图标栏，`.page` 无 max-width | ✓ |
 | 字面颜色 / 尺寸 | 页面文件约 100 处 | 0 |

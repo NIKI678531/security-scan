@@ -5,7 +5,7 @@
 
 | 编号 | 需求 | 状态 |
 |---|---|---|
-| [0001](0001-system-page.md) | System / Data Sync 页 | Draft |
+| [0001](0001-system-page.md) | System / Data Sync 页 | Done（工单 6 待 PAT spec） |
 
 ## 模板
 
