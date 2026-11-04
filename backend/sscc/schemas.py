@@ -639,3 +639,82 @@ class HolidayOut(ApiModel):
     day: date
     name: str
     source: str
+
+
+# --------------------------------------------------------------------------- system (spec 0001)
+
+SyncHealth = Literal["healthy", "delayed", "failing", "never"]
+
+
+class SyncHealthOut(ApiModel):
+    last_sync_at: datetime | None
+    health: SyncHealth
+
+
+class GithubStatusOut(ApiModel):
+    credential: Literal["app", "none"]
+    configured: bool
+    org: str
+    rate_limit_remaining: int | None
+    last_error: str | None
+
+
+class SyncStatusOut(ApiModel):
+    last_reconcile_at: datetime | None
+    next_reconcile_at: datetime | None
+    interval_minutes: int
+    lookback_hours: int
+    consecutive_failures: int
+    health: SyncHealth
+    last_consistency_check_at: datetime | None
+    last_consistency_result: dict[str, Any] | None
+
+
+class StorageStatusOut(ApiModel):
+    engine: Literal["sqlite", "sql"]
+    database_path: str | None
+    database_bytes: int | None
+    wal_bytes: int | None
+    schema_version: str | None
+    artifact_dir: str | None
+    artifact_bytes: int
+    artifact_files: int
+    backup_dir: str | None
+    last_backup_at: datetime | None
+    last_backup_path: str | None
+    last_backup_bytes: int | None
+
+
+class SystemStatusOut(ApiModel):
+    github: GithubStatusOut
+    sync: SyncStatusOut
+    storage: StorageStatusOut
+    generated_at: datetime
+
+
+class SyncRequest(BaseModel):
+    lookback_hours: Literal[48, 168] = 48
+
+
+class AdminJobOut(ApiModel):
+    id: int
+    kind: str
+    status: str
+    dedupe_key: str | None
+    attempts: int
+    last_error: str | None
+    created_at: datetime
+    available_at: datetime
+    finished_at: datetime | None
+
+
+class JobQueueOut(ApiModel):
+    counts: dict[str, int]
+    oldest_pending_age_s: int | None
+    dead: list[AdminJobOut]
+
+
+class BackupOut(ApiModel):
+    path: str
+    bytes: int
+    removed: list[str]

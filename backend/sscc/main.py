@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm.exc import StaleDataError
 
 from sscc import __version__
-from sscc.api import applications, findings, identity, overview, reports, scan_runs
+from sscc.api import applications, findings, identity, overview, reports, scan_runs, system
 from sscc.config import Environment, get_settings
 from sscc.context import client_ip_var, request_id_var
 from sscc.github import webhook
@@ -120,7 +120,7 @@ def create_app() -> FastAPI:
             {"detail": "This record changed since you opened it. Reload and retry."}, status_code=409
         )
 
-    for module in (identity, overview, scan_runs, findings, applications, reports):
+    for module in (identity, overview, scan_runs, findings, applications, reports, system):
         app.include_router(module.router)
     app.include_router(webhook.router)
     app.include_router(health.router)

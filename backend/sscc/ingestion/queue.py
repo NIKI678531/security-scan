@@ -25,6 +25,7 @@ INGEST_RUN = "ingest_run"
 PROCESS_RUN = "process_run"  # parse stored artifacts (also used for replay)
 RECONCILE = "reconcile"
 CONSISTENCY_CHECK = "consistency_check"
+BACKUP = "backup"  # SQLite VACUUM INTO (ADR-0010)
 
 LOCK_DURATION = timedelta(minutes=15)
 

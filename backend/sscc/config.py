@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     archive_max_ratio: int = 200
     job_max_attempts: int = 6
 
+    # --- Local single-node mode (ADR-0010) ---
+    backup_dir: str = "./backups"
+    backup_keep: int = 30
+    backup_hour_hkt: int = 3
+
     # --- Notifications ---
     notification_mode: Literal["log", "live"] = "log"
     security_team_email: str = "security-it@example.invalid"
@@ -112,6 +117,20 @@ class Settings(BaseSettings):
     @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
+
+    @property
+    def sqlite_path(self) -> str | None:
+        """Filesystem path of the SQLite database, or ``None`` for other engines / in-memory."""
+        if not self.is_sqlite:
+            return None
+        path = self.database_url.removeprefix("sqlite:///").split("?", 1)[0]
+        return path or None
+
+    @property
+    def github_credential(self) -> Literal["app", "none"]:
+        if self.github_app_id and self.github_private_key.get_secret_value():
+            return "app"
+        return "none"
 
 
 @lru_cache

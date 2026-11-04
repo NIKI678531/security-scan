@@ -6,6 +6,7 @@ python -m sscc.worker consistency-check        # daily full check (also schedule
 python -m sscc.worker replay --scan-run-id N --reason "..."
 python -m sscc.worker import-local --repository-id N --workflow-id N --run-json run.json --artifact-dir DIR
 python -m sscc.worker sla-sweep | dispatch-notifications | verify-audit-chain
+python -m sscc.worker backup                   # VACUUM INTO backups/ (SQLite; also scheduled daily by `run`)
 """
 
 from __future__ import annotations
@@ -38,10 +39,11 @@ from sscc.ingestion.pipeline import Pipeline, import_local_run
 from sscc.models import Job, Observation, Repository, ScanRun, SyncState, Workflow
 from sscc.notifications import service as notify
 from sscc.notifications.dispatch import LiveProvider, LogProvider, Provider, dispatch
+from sscc.system import service as system
 from sscc.timeutil import HKT, utcnow
 
 log = logging.getLogger("sscc.worker")
-SYNC_FAILURES_KEY = "github_sync_consecutive_failures"
+SYNC_FAILURES_KEY = system.KEY_RECONCILE_FAILURES
 SYNC_FAILURE_ALERT_THRESHOLD = 3
 
 
@@ -110,7 +112,10 @@ def reconcile(session: Session, settings: Settings, github: GitHubClient | None,
                     )
                     enqueued += 1
         _state(session, SYNC_FAILURES_KEY, "0")
-        _state(session, "last_reconcile_at", utcnow().isoformat())
+        _state(session, system.KEY_LAST_RECONCILE_AT, utcnow().isoformat())
+        _state(session, system.KEY_LAST_RECONCILE_ERROR, "")
+        if github.rate_remaining is not None:
+            _state(session, system.KEY_GITHUB_RATE_REMAINING, str(github.rate_remaining))
         session.commit()
         telemetry.emit(
             "reconcile.completed",
@@ -124,6 +129,7 @@ def reconcile(session: Session, settings: Settings, github: GitHubClient | None,
         telemetry.emit("reconcile.failed", error=exc.__class__.__name__)
         failures = int(_state(session, SYNC_FAILURES_KEY) or 0) + 1
         _state(session, SYNC_FAILURES_KEY, str(failures))
+        _state(session, system.KEY_LAST_RECONCILE_ERROR, f"{utcnow().isoformat()} {exc}"[:1000])
         if failures >= SYNC_FAILURE_ALERT_THRESHOLD:
             notify.emit(
                 session,
@@ -180,7 +186,8 @@ def consistency_check(session: Session, settings: Settings, github: GitHubClient
     if not chain.ok:
         log.error("AUDIT CHAIN VERIFICATION FAILED at event %s: %s", chain.first_bad_event_id, chain.reason)
         telemetry.emit("audit.chain_broken", first_bad_id=chain.first_bad_event_id, reason=chain.reason)
-    _state(session, "last_consistency_check_at", utcnow().isoformat())
+    _state(session, system.KEY_LAST_CONSISTENCY_AT, utcnow().isoformat())
+    _state(session, system.KEY_LAST_CONSISTENCY_RESULT, json.dumps(result, default=str)[:1000])
     session.commit()
     compared = session.scalar(
         select(func.count(ScanRun.id)).where(ScanRun.dq_status.in_(DQ_OK), ScanRun.gh_completed_at >= since)
@@ -216,9 +223,12 @@ def handle_job(session: Session, settings: Settings, job: Job, github: GitHubCli
                     replay_reason=job.payload.get("reason"),
                 )
         elif job.kind == queue.RECONCILE:
-            reconcile(session, settings, github, settings.reconcile_lookback_hours)
+            lookback = int(job.payload.get("lookback_hours") or settings.reconcile_lookback_hours)
+            reconcile(session, settings, github, lookback)
         elif job.kind == queue.CONSISTENCY_CHECK:
             consistency_check(session, settings, github)
+        elif job.kind == queue.BACKUP:
+            system.backup_database(session, settings)
         else:
             raise ValueError(f"unknown job kind {job.kind}")
         queue.complete(session, job)
@@ -272,6 +282,13 @@ class Worker:
         if local.hour >= 2 and _state(session, "last_consistency_day") != local.date().isoformat():
             queue.enqueue(session, queue.CONSISTENCY_CHECK, {}, dedupe_key=f"consistency:{local.date()}")
             _state(session, "last_consistency_day", local.date().isoformat())
+        if (
+            self.settings.is_sqlite
+            and local.hour >= self.settings.backup_hour_hkt
+            and _state(session, "last_backup_day") != local.date().isoformat()
+        ):
+            queue.enqueue(session, queue.BACKUP, {}, dedupe_key=f"backup:{local.date()}")
+            _state(session, "last_backup_day", local.date().isoformat())
         session.commit()
         if self.due("sla_sweep", 3600):
             run_sweep(session)
@@ -328,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("sla-sweep")
     sub.add_parser("dispatch-notifications")
     sub.add_parser("verify-audit-chain")
+    sub.add_parser("backup")
     replay = sub.add_parser("replay")
     replay.add_argument("--scan-run-id", type=int, required=True)
     replay.add_argument("--reason", required=True)
@@ -372,6 +390,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             print(json.dumps(result.__dict__))
             return 0 if result.ok else 2
+        elif args.command == "backup":
+            try:
+                print(json.dumps(system.backup_database(session, settings).__dict__))
+            except system.BackupUnavailable as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
         elif args.command == "replay":
             run = session.get(ScanRun, args.scan_run_id)
             if run is None:

@@ -19,6 +19,7 @@ dist/
 *.db-shm
 .sscc-blobs/
 backend/exports/
+backend/backups/
 
 # Node / frontend
 node_modules/
