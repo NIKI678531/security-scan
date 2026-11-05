@@ -506,6 +506,11 @@ export interface ApplicationPortfolioItem {
   row_version: number;
 }
 
+export interface RunApplicationGroupOut {
+  application: ApplicationPortfolioItem;
+  matched: number;
+}
+
 export interface RemediationCounts {
   to_do: number;
   in_progress: number;

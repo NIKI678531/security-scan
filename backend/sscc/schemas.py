@@ -513,6 +513,13 @@ class ApplicationPortfolioItem(ApiModel):
     row_version: int
 
 
+class RunApplicationGroupOut(ApiModel):
+    """One Application row on the workflow/run monitoring page (spec 0004)."""
+
+    application: ApplicationPortfolioItem
+    matched: int
+
+
 class OwnersUpdate(VersionedRequest):
     """Replace the Application Owners (1-2 people, Security Admin only). The count is validated after
     authorisation so a non-admin always gets 403 rather than a validation error."""

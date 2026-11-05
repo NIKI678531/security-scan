@@ -226,6 +226,56 @@ def test_scan_runs_within_days_and_problem_only(client: TestClient, importer: Im
     assert importer.session.scalar(select(ScanRun).where(ScanRun.github_run_id == 4_002)) is not None
 
 
+def test_scan_run_groups_and_monitoring_filters(client: TestClient, importer: Importer) -> None:
+    success = importer.ci(utc(2026, 10, 30), [SQL])
+    broken = Importer.ci_package([SQL], strip_rule_defaults=True)
+    failed = importer.run(WF_CI, {"ci-security-reports-package": broken}, utc(2026, 11, 2))
+    failed.conclusion = "failure"
+    importer.session.commit()
+
+    with frozen_time(NOW):
+        groups = client.get(
+            "/api/scan-runs/groups?within_days=30", headers=as_user("sec-admin")
+        ).json()
+        failures = client.get(
+            "/api/scan-runs?within_days=30&conclusion=failure&import_state=failed",
+            headers=as_user("sec-admin"),
+        ).json()
+        explicit_zero = client.get(
+            "/api/scan-runs/groups?within_days=1&application_id=payments-portal",
+            headers=as_user("sec-admin"),
+        ).json()
+
+    assert groups["total"] == 1
+    assert groups["items"][0]["application"]["id"] == "datafabric2"
+    assert groups["items"][0]["matched"] == 2
+    assert failures["total"] == 1 and failures["items"][0]["id"] == failed.id
+    assert explicit_zero["items"][0]["application"]["id"] == "payments-portal"
+    assert explicit_zero["items"][0]["matched"] == 0
+
+    # Custom HKT dates override the relative window and include the end date.
+    with frozen_time(NOW):
+        dated = client.get(
+            "/api/scan-runs?within_days=1&date_from=2026-10-30&date_to=2026-10-30",
+            headers=as_user("sec-admin"),
+        ).json()
+    assert [item["id"] for item in dated["items"]] == [success.id]
+    assert (
+        client.get(
+            "/api/scan-runs?date_from=2026-11-03&date_to=2026-11-02",
+            headers=as_user("sec-admin"),
+        ).status_code
+        == 422
+    )
+
+    # Application scoping applies to both the groups and the Run list.
+    scoped = client.get(
+        "/api/scan-runs/groups?within_days=30&application_id=datafabric2,payments-portal",
+        headers=as_user("pay-owner"),
+    ).json()
+    assert [item["application"]["id"] for item in scoped["items"]] == ["payments-portal"]
+
+
 def test_owner_workloads_count_a_shared_application_once(client: TestClient, registry: Session) -> None:
     owner, co_owner = DEV_PERSONAS["df2-owner"].oid, DEV_PERSONAS["df2-coowner"].oid
     _finding(registry, "df2 critical", LONG_AGO, "triage", priority="critical")
@@ -337,8 +387,46 @@ def test_remediation_board_groups_finding_statuses_and_orders_risk(
     assert critical_only["in_progress"]["total"] == 0
     assert critical_only["done"]["total"] == 1
 
+    triage_only = client.get(
+        "/api/applications/remediation-board?application_id=datafabric2&status=triage",
+        headers=as_user("sec-admin"),
+    ).json()["items"][0]
+    assert triage_only["to_do"]["total"] == 1
+    assert triage_only["in_progress"]["total"] == 0
+    assert triage_only["done"]["total"] == 0
+
     scoped = client.get(
         "/api/applications/remediation-board?application_id=datafabric2,payments-portal",
         headers=as_user("pay-owner"),
     ).json()
     assert [item["application"]["id"] for item in scoped["items"]] == ["payments-portal"]
+
+
+def test_remediation_lane_load_more_keeps_total_and_stable_order(
+    client: TestClient, registry: Session
+) -> None:
+    findings = [
+        _finding(
+            registry,
+            f"todo {index:02d}",
+            LONG_AGO + timedelta(minutes=index),
+            "new",
+            priority="high",
+        )
+        for index in range(22)
+    ]
+    response = client.get(
+        "/api/applications/datafabric2/remediation-lanes/to_do?page=2&page_size=20",
+        headers=as_user("sec-admin"),
+    )
+    assert response.status_code == 200
+    page = response.json()
+    assert page["total"] == 22 and page["page"] == 2
+    assert [item["id"] for item in page["items"]] == [findings[20].id, findings[21].id]
+    assert (
+        client.get(
+            "/api/applications/datafabric2/remediation-lanes/unknown",
+            headers=as_user("sec-admin"),
+        ).status_code
+        == 422
+    )

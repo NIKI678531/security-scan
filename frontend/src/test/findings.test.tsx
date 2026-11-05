@@ -3,28 +3,32 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
-import type { FindingGroupOut } from "../api/types";
+import type { RunApplicationGroupOut } from "../api/types";
 import FindingsPage from "../pages/FindingsPage";
-import { finding, me, mutation, portfolioItem, query, runHealthItem } from "./fixtures";
+import { mutation, portfolioItem, query, runHealthItem } from "./fixtures";
 
-const groups: FindingGroupOut[] = [
+const groups: RunApplicationGroupOut[] = [
   { application: portfolioItem({ id: "datafabric2", name: "DataFabric 2" }), matched: 12 },
   { application: portfolioItem({ id: "payments-portal", name: "Payments Portal", tracking_mode: "dry_run", owners: [] }), matched: 3 },
 ];
-
+const workflows = [
+  runHealthItem(),
+  runHealthItem({ workflow_id: 2, workflow_name: "CD Security Scan Release Pipeline" }),
+  runHealthItem({ workflow_id: 3, workflow_name: "Daily UAT Security Scan and pentest pipeline", latest: null, freshness: "missing" }),
+];
 const page = <T,>(items: T[]) => ({ items, total: items.length, page: 1, page_size: 20 });
+const state = vi.hoisted(() => ({
+  views: [] as Array<{ id: number; name: string; page: string; query: string; created_at: string }>,
+}));
 
 vi.mock("../api/hooks", () => ({
-  useMe: () => query(me("security_admin")),
-  useApplications: () => query(groups.map((g) => g.application)),
-  useFindingGroups: () => query(page(groups)),
-  useFindings: () => query(page([finding()])),
-  useRunHealth: () => query([runHealthItem()]),
+  useApplications: () => query(groups.map((group) => group.application)),
+  useScanRunGroups: () => query(page(groups)),
+  useRunHealth: () => query(workflows),
   useScanRuns: () => query(page([])),
-  useSavedViews: () => query([]),
+  useSavedViews: () => query(state.views),
   useCreateSavedView: () => mutation(),
   useDeleteSavedView: () => mutation(),
-  useBulkAction: () => mutation(),
 }));
 
 function LocationProbe() {
@@ -41,44 +45,52 @@ function renderAt(path: string) {
   );
 }
 
-describe("Findings (spec 0002)", () => {
-  it("defaults a bare URL to open findings", async () => {
+describe("Findings workflow/run monitoring (spec 0004)", () => {
+  it("defaults a bare URL to the last 30 days", async () => {
     renderAt("/findings");
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/findings?open_only=true"));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/findings?within_days=30"));
   });
 
-  it("groups findings by application with owners, progress and match count", () => {
-    renderAt("/findings?open_only=true");
-    const df2 = screen.getByRole("listitem", { name: "DataFabric 2" });
-    expect(within(df2).getByText("Daniel Chan, Priya Nair")).toBeInTheDocument();
-    expect(within(df2).getByText("25%")).toBeInTheDocument();
-    expect(within(df2).getByText("12")).toBeInTheDocument();
-    const pay = screen.getByRole("listitem", { name: "Payments Portal" });
-    expect(within(pay).getByText("Owners required")).toBeInTheDocument();
-    expect(within(pay).getByText("DRY RUN")).toBeInTheDocument();
+  it("keeps the Application summary and shows matching Run counts", () => {
+    renderAt("/findings?within_days=30");
+    const datafabric = screen.getByRole("listitem", { name: "DataFabric 2" });
+    expect(within(datafabric).getByText("Daniel Chan, Priya Nair")).toBeInTheDocument();
+    expect(within(datafabric).getByText("25%")).toBeInTheDocument();
+    expect(within(datafabric).getByText("12")).toBeInTheDocument();
+    const payments = screen.getByRole("listitem", { name: "Payments Portal" });
+    expect(within(payments).getByText("Owners required")).toBeInTheDocument();
+    expect(within(payments).getByText("DRY RUN")).toBeInTheDocument();
   });
 
-  it("has no assignment UI anywhere", async () => {
-    renderAt("/findings?open_only=true&expand=datafabric2");
-    expect(await screen.findByText("Formatted SQL query")).toBeInTheDocument();
-    expect(screen.queryByText(/assign/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /assign/i })).toBeNull();
-    expect(screen.queryByRole("columnheader", { name: /assignee/i })).toBeNull();
-    expect(screen.queryByRole("group", { name: "Quick views" })).toBeNull();
-  });
-
-  it("expanding a group shows its findings, then Run health, then the run history toggle", async () => {
+  it("expands an Application into required workflows, not Finding rows", async () => {
     const user = userEvent.setup();
-    renderAt("/findings?open_only=true&page=1");
-    expect(screen.queryByText("Formatted SQL query")).toBeNull();
+    renderAt("/findings?within_days=30&page=1");
     await user.click(screen.getByRole("button", { name: "Expand DataFabric 2" }));
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("expand=datafabric2"));
-    expect(screen.getByTestId("location")).toHaveTextContent("page=1");
     const group = screen.getByRole("listitem", { name: "DataFabric 2" });
-    expect(within(group).getByText("Formatted SQL query")).toBeInTheDocument();
-    expect(within(group).getByRole("heading", { name: "Run health" })).toBeInTheDocument();
-    expect(within(group).getByRole("table", { name: "Run health" })).toBeInTheDocument();
-    await user.click(within(group).getByRole("button", { name: "View all runs" }));
-    expect(within(group).getByText("No runs in the last 30 days")).toBeInTheDocument();
+    expect(within(group).getByRole("table", { name: "Workflow run health" })).toBeInTheDocument();
+    expect(within(group).getByText("CI Security Build Pipeline")).toBeInTheDocument();
+    expect(within(group).getByText("CD Security Scan Release Pipeline")).toBeInTheDocument();
+    expect(within(group).getByText("Daily UAT Security Scan and pentest pipeline")).toBeInTheDocument();
+    expect(within(group).queryByText("Formatted SQL query")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+  });
+
+  it("writes workflow disclosure to the URL and shows its filtered history state", async () => {
+    const user = userEvent.setup();
+    renderAt("/findings?within_days=30&expand=datafabric2");
+    await user.click(screen.getByRole("button", { name: "Expand CI Security Build Pipeline runs" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("expand_workflow=1"));
+    expect(screen.getByText("No runs match this workflow")).toBeInTheDocument();
+  });
+
+  it("keeps legacy Finding views visible but incompatible", async () => {
+    state.views = [{ id: 9, name: "My old findings", page: "findings", query: "priority=high", created_at: "2026-11-01T00:00:00Z" }];
+    const user = userEvent.setup();
+    renderAt("/findings?within_days=30");
+    await user.click(screen.getByRole("button", { name: "Saved views" }));
+    expect(screen.getByText("Incompatible")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "My old findings" })).toBeNull();
+    state.views = [];
   });
 });

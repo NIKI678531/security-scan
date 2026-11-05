@@ -14,7 +14,7 @@ from sscc.identity.principal import Principal
 from sscc.models import Application, AuditEvent
 from sscc.overview.metrics import priority_status_matrix, scoped_apps, weekly_trend, workflow_coverage
 from sscc.overview.portfolio import build_portfolio, owner_workloads
-from sscc.overview.remediation_board import remediation_board
+from sscc.overview.remediation_board import LANES, remediation_board, remediation_lane_page
 from sscc.ownership.service import OwnerValidationError, as_http_error, set_owners
 from sscc.schemas import (
     ApplicationDetailOut,
@@ -23,6 +23,7 @@ from sscc.schemas import (
     ApplicationUpdate,
     AuditEventOut,
     EnvironmentOut,
+    FindingOut,
     MatrixCell,
     OwnersUpdate,
     OwnerWorkloadOut,
@@ -67,7 +68,7 @@ def list_owner_workloads(
     return owner_workloads(items)
 
 
-BOARD_FILTERS = ("q", "application_id", "owner", "priority", "finding_type", "sla_state")
+BOARD_FILTERS = ("q", "application_id", "owner", "priority", "status", "finding_type", "sla_state")
 
 
 @router.get("/remediation-board", response_model=Page[ApplicationRemediationBoardOut])
@@ -100,6 +101,35 @@ def _load(session: Session, principal: Principal, app_id: str) -> Application:
         raise not_found()
     require_view(principal, app.id)
     return app
+
+
+@router.get("/{app_id}/remediation-lanes/{lane}", response_model=Page[FindingOut])
+def get_remediation_lane(
+    app_id: str,
+    lane: str,
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=20),
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> Page[FindingOut]:
+    if lane not in LANES:
+        raise HTTPException(422, "lane must be to_do, in_progress or done")
+    params = {
+        key: value
+        for key in BOARD_FILTERS
+        if (value := request.query_params.get(key)) is not None
+    }
+    return remediation_lane_page(
+        session,
+        principal,
+        _load(session, principal, app_id),
+        lane,
+        params,
+        page=page,
+        page_size=page_size,
+        now=utcnow(),
+    )
 
 
 def _detail(session: Session, principal: Principal, app: Application) -> ApplicationDetailOut:

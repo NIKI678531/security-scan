@@ -318,5 +318,5 @@ permanently so Finding timelines and audits can show who was assigned in the pas
 | `holidays` | day PK, name, source (`hk_public` · `company`), created_by, created_at | HK business-day calendar (see `sla-policy.md`). No in-product maintenance since ADR 0013; existing company holidays are kept |
 | `webhook_deliveries` | delivery_id PK, event, action, payload_sha256, outcome (`enqueued` · `ignored`), received_at | Webhook replay protection |
 | `jobs` | id, kind, payload, dedupe_key, status (`pending` · `running` · `done` · `dead`), attempts, available_at, locked_until, last_error, created_at, finished_at | Durable queue (ADR 0002) |
-| `saved_views` | id, owner_oid, page (`findings`; legacy `scan_runs` rows are unused), name, query, created_at | Personal saved filters. The ownership migration removed `assignee` from queries and rewrote `status=assigned` to `in_remediation` |
+| `saved_views` | id, owner_oid, page (`scan_runs`; legacy `findings` rows retained as incompatible), name, query, created_at | Personal saved filters. Run monitoring Views omit pagination and disclosure state; legacy Finding Views are not applied on the new page |
 | `sync_state` | key PK, value, updated_at | Scheduler watermarks (`reconcile:last_run`, …) and the audit chain head |

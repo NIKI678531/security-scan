@@ -159,8 +159,8 @@ Scan Runs 已并入 Findings，System 页已删除（ADR 0013，spec 0002，已�
 | 模块 | 内容 | 交互 |
 |---|---|---|
 | 页头 | Application 范围选择（默认 “All applications in my scope”）+ 不可点击徽标 `Last refreshed HH:MM HKT · Healthy / Delayed / Failing / Never synced` | 范围写入 URL |
-| ① KPI（4 个） | Open critical、Open high、Overdue、Due soon | 点击进入带筛选的 Findings 并展开对应 Application |
-| ② `Application remediation` 进度图 | 每个 Application 一张 30 d progress 环形图卡片，同时显示 Owners、lane 数与 Critical / High / Medium / Overdue | 默认 Critical↓ High↓ Overdue↓；指标进入 `/findings?application_id=X&expand=X&…` |
+| ① KPI（4 个） | Open critical、Open high、Overdue、Due soon | 点击进入带筛选的 Applications 看板并展开对应 Application |
+| ② `Application remediation` 进度图 | 每个 Application 一张 30 d progress 环形图卡片，同时显示 Owners、lane 数与 Critical / High / Medium / Overdue | 默认 Critical↓ High↓ Overdue↓；指标进入 `/applications?application_id=X&expand=X&…` |
 | ③ `Run health` | `Application｜Workflow｜Run｜Completed｜Progress｜Result｜Conclusion｜DQ Status`，每条必需 workflow 一行，显示最新默认分支 Run | 行可展开：最近 30 天最多 5 条异常 Run；Run 进入 `/findings/runs/:id` |
 
 规则：
@@ -179,24 +179,21 @@ Scan Runs 已并入 Findings，System 页已删除（ADR 0013，spec 0002，已�
   DQ 异常显示 `⊘ Not counted`，未导入显示 `Pending`。
 - 30 天窗口按请求时刻滚动；组合汇总一律累加分子分母，不平均百分比。
 
-### 6.2 Findings（`/findings`）— 已实现（spec 0002）
+### 6.2 Findings（`/findings`）— spec 0004
 
-**目的**：按 Application 查看风险与整改，并在同一处确认该应用的扫描数据是否可信（Scan Runs 已并入，ADR 0013）。
+**目的**：按 Application 与必需 workflow 监测采集健康、结果状态和逐次 Run；Finding 整改浏览迁往 Applications 看板。
 
-- **默认** `open_only=true`；无快捷视图、无 Assignee 筛选 / 列 / 分派操作。
-- **筛选**：关键词、Priority、Status、Type（SAST / Dependency / Secret / DAST / AI Review）、Application、SLA 状态、Scanner、Open only。
-- **分组**：按 Application 服务端分页（`GET /api/findings/groups`）。只列有匹配 Finding 的应用；URL 中 `application_id`
-  显式指定的应用即使 0 匹配也列出。排序 Critical↓ High↓ Overdue↓ 匹配数↓ 名称。
-- **分组摘要**：Application、Owners、30 d progress、Critical / High / Medium、Overdue、Scan health、匹配数量。
-- **展开**（URL `expand=a,b`）依次显示：
-  1. 该应用 Findings 表（独立分页）。列：Priority（Business Priority，旁列 Scanner Severity）、Finding（编号、标题、类型）、
-     Scanner、Status、First seen、Last seen、Due / SLA、Latest fix；
-  2. 该应用 Run health（同 §6.1）；
-  3. `View all runs`：最近 30 天的 Run 历史（`GET /api/scan-runs?application_id=&within_days=30`，独立分页，可只看异常）。
-- **批量操作**（勾选）：仅 Set priority、Request retest；每批 ≤ 200 条，必须填理由；逐条返回结果。**禁止**批量关闭、
-  批量 False Positive、批量 Risk Accepted。
-- **保存视图**：把当前筛选保存为个人视图，可删除。
-- 筛选与展开写入 URL，可分享；组内页码保存在页面状态。
+- **默认**最近 30 天（`within_days=30`）。筛选为关键词（workflow / run / branch / commit）、Application、Result、
+  起止日期、Imported、Data quality；筛选写 URL。
+- **分组**：`GET /api/scan-runs/groups` 只统计 active required workflow 的匹配 Runs。零命中 Application 隐藏，
+  URL 显式选择的 Application 即使 0 命中也保留；未展开摘要沿用 Portfolio 布局，Application 名称与 Applications
+  卡片同级、优先突出，`Matching runs` 显示命中数。宽屏摘要的状态图标、数字与 `Matching runs` 使用放大层级，窄屏回落以避免挤压。
+- **Application 展开**（`expand=a,b`）：显示该应用全部 active required workflow。每行 health 始终取最新默认分支 Run，
+  不受历史筛选影响，列为 Workflow、Run、Completed、Progress、Result、Conclusion、DQ Status。
+- **Workflow 展开**（`expand_workflow=1,2`）：显示当前筛选下该 workflow 所有分支的 Run，按完成时间倒序独立分页；
+  列为 Run、Branch · commit、Completed、Conclusion、Imported、Data quality。
+- Saved View 使用 `page=scan_runs`，不保存分页与展开状态；旧 Finding View 保留但标为不兼容。
+- 页面不显示 Finding 表或批量操作；单项 Finding 操作仍在详情页，写 API 保留兼容。Overview Run health 不变。
 
 ### 6.3 Run Detail（`/findings/runs/:id`）— 已实现（spec 0002 改路由）
 
@@ -237,16 +234,19 @@ Scan Runs 已并入 Findings，System 页已删除（ADR 0013，spec 0002，已�
 
 所有写操作带 `row_version` 乐观锁，冲突时提示刷新。
 
-### 6.5 Applications（`/applications`）— spec 0003
+### 6.5 Applications（`/applications`）— spec 0003 / 0004
 
 - 删除重复的 `Owner remediation workload` 与 Portfolio 总表。每个 Application 是一张独立大卡片，头部显示名称、
   Owners 彩色全名标签、30 d progress、风险、最早 Due 与扫描健康。
-- 大卡片内部是 `To do / In progress / Done` 三个 Finding lane；lane 由真实 Finding Status 映射，不可拖拽或手工修改。
+- 卡片默认收起，头部用三个大圆形数字显示筛选后的 `To do / In progress / Done` totals；`expand` 写 URL。
+  展开后是三个 Finding lane；lane 由真实 Finding Status 映射，不可拖拽或手工修改。
   小卡显示编号、标题、Priority、具体 Status、Fix due 与 SLA 标签；Priority 高、Overdue、Due 早的项目排在前面。
-- 每 lane 最多显示 20 条与真实总数；更多项目用 `View all` 钻取 Findings。
+- 卡片内 Application 名称是首要标题；宽屏摘要中的 Critical / High / Medium 图标与数字放大，移动端使用紧凑层级。
+- 每 lane 首屏最多 20 条与真实总数；更多项目在 lane 内用 `Load more` 每次加载 20 条，保持风险排序且不重复。
 - **Owners 编辑**（仅 Security Admin）：点击 App 名旁的 Owner 标签或 `+ Add owner` 打开多选，最多 2 人，显式 Save；
   409 提示「Application changed. Reload and retry.」并刷新。Owner 标签颜色按 Person oid 稳定映射。
-- 筛选：关键词、Application、Owner、Priority、Finding Type、SLA；全部写 URL。退役应用保留历史，停止采集。
+- 筛选：关键词、Application、Owner、Priority、Status、Finding Type、SLA；全部写 URL，头部圆形计数与 lane 同口径。
+  退役应用保留历史，停止采集。
 - 新增应用（待实现）：当前只能用 CLI `sscc-seed --registry <json>` 导入 Registry 文档（含 `owners`），页面需提供
   “Register application” 向导，字段与 [onboarding-template.md](onboarding-template.md) 一致。
 
@@ -256,7 +256,7 @@ Scan Runs 已并入 Findings，System 页已删除（ADR 0013，spec 0002，已�
 |---|---|
 | 关键指标 | 与 Portfolio 同口径：30 d progress、Open critical、Open high、Open medium、Backlog、Overdue、SLA met、Closed 30 d |
 | Risk trend | 风险趋势图 |
-| Priority × status | 热力矩阵，点击跳转 Findings |
+| Priority × status | 热力矩阵，点击跳转 Applications 对应看板筛选 |
 | Workflow coverage | 每条 workflow：仓库、是否必需、预期频率、最近 Run、最近导入、DQ、新鲜度 |
 | People | Application Owners（Security Admin 可编辑，同 §6.5 编辑器）、升级联系人 |
 | Repositories & environments | 登记的仓库（默认分支）和环境 |
@@ -621,7 +621,8 @@ Risk Acceptance 即将到期 / 已到期、Workflow Stale、Missing Artifact、D
 | `GET /api/people?q=` | 人员选择（仅 Security Admin，用于指定 Owners；非管理员 403） |
 | `GET /api/overview?application_id=` | Overview：`kpis`（Open critical / high、Overdue、Due soon，无 official 应用时为 null）、`applications`（ApplicationPortfolioItem）、`run_health` |
 | `GET /api/run-health?application_id=` | 每条必需 workflow 最新默认分支 Run 的四步进度、Result（DQ 异常为 null）与最近 30 天最多 5 条异常 Run |
-| `GET /api/scan-runs`、`GET /api/scan-runs/{id}`、`POST /api/scan-runs/{id}/replay` | Run 列表（新增 `problem_only`、`within_days`，保留 `workflow_id` 与分页）、详情、重放；路径不变 |
+| `GET /api/scan-runs/groups` | active required workflow 的匹配 Runs 按 Application 分组，返回 Portfolio + `matched` |
+| `GET /api/scan-runs`、`GET /api/scan-runs/{id}`、`POST /api/scan-runs/{id}/replay` | Run 列表（`conclusion` CSV、`import_state` 分类、DQ、时间、`workflow_id` 与分页）、详情、重放；路径不变 |
 | `GET /api/findings`、`GET /api/findings/{id}` | Finding 列表（无 `assignee` 参数与字段）、详情（含 `owners`、历史 `assignments`） |
 | `GET /api/findings/groups` | 按 Application 分组分页，接受 Finding 筛选，返回 `{ application: ApplicationPortfolioItem, matched }` |
 | `POST /api/findings/{id}/transition`、`/priority`、`/evidence`、`/retest`、`/exceptions`、`/merge`、`/split` | Finding 操作 |
@@ -629,6 +630,7 @@ Risk Acceptance 即将到期 / 已到期、Workflow Stale、Missing Artifact、D
 | `GET /api/exceptions`、`POST /api/exceptions/{id}/decision` | 例外审批 |
 | `GET/POST/DELETE /api/saved-views` | 保存视图 |
 | `GET /api/applications` | ApplicationPortfolioItem 列表 |
+| `GET /api/applications/remediation-board`、`GET /api/applications/{id}/remediation-lanes/{lane}` | 分 App 三 lane 看板与 lane 内风险顺序分页 |
 | `GET /api/applications/owner-workloads` | 按 Owner / Owner 组合聚合的工作量 |
 | `GET/PATCH /api/applications/{id}` | Application 详情与维护 |
 | `PUT /api/applications/{id}/owners` | `{ row_version, owner_oids }` 指定 1–2 位 Owner（仅 Security Admin）；404 / 403 / 422 / 409；审计 `application.owners_changed` |

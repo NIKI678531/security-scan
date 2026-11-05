@@ -32,6 +32,7 @@
 | 用途 | token | 规则 |
 |---|---|---|
 | 页面标题 | `--fs-2xl` / `--font-display` | 每页一个 |
+| Application 分组标题 | `--fs-xl` / `--font-display`；≤ 680px 为 `--fs-lg` | Findings 与 Applications 使用相同层级，优先于 Owners 和摘要指标 |
 | 区块标题 | `--fs-md` 600 | 卡片 / 表格段落标题；下面不再有次级标题 |
 | 正文 / 表格 | `--fs-sm` | 默认 |
 | 辅助文字 | `--fs-xs` `--ink-muted` | 只用于时间戳、hash、次要标识。**不用于解释说明** |
@@ -71,12 +72,14 @@
 | `Toast` | `components/Toast.tsx` | 操作结果 | 成功一句话，失败用 `InlineError` 留在原位 |
 | `PersonPicker` | `components/PersonPicker.tsx` | 选人 | |
 | `StatTile` `BarList` `SegmentedMeter` `TrendChart` `TrendTable` `HeatMatrix` `ChartCard` | `components/charts/` | 图表 | 见 §7 |
-| `SeverityIcon` `SeverityCount` | `components/Portfolio.tsx` | Critical / High / Medium 计数（Overview 矩阵、Findings 分组、Applications、Owner 工作量） | Critical 八边形、High 三角形、Medium 圆形图标，颜色 `--sev-*`；**图标始终配数字**，数字可点击钻取；0 也显示数字（这是集合计数，不是 DQ 状态） |
+| `SeverityIcon` `SeverityCount` | `components/Portfolio.tsx` | Critical / High / Medium 计数（Overview 矩阵、Findings 分组、Applications、Owner 工作量） | Critical 八边形、High 三角形、Medium 圆形图标，颜色 `--sev-*`；**图标始终配数字**，数字可点击钻取；0 也显示数字（这是集合计数，不是 DQ 状态）；Findings / Applications 卡片摘要在 > 680px 时图标用 `--fs-lg`、数字用 `--fs-md` |
 | `ProgressMeter` | `components/Portfolio.tsx` | 30 d progress | 显示 `rate` 百分比 + `completed / total` + 细条；`rate = null`（分母 0）显示 `—`，不画空条，`title` 说明口径 |
 | `ProgressDonut` | `components/Portfolio.tsx` | Overview 每 Application 的 30 d progress | 原生 SVG；中心百分比 + completed / total；`rate = null` 为中性圆环与 `—`；有文本等价信息 |
 | `RunProgress` | `components/Portfolio.tsx` | Run health 四步进度 Workflow / Artifact / Import / DQ | 每步 glyph + 状态色（`done` good、`warn` warn、`failed` bad、`active` accent、`skipped` / `pending` muted）；不显示百分比；每步带 `aria-label` |
 | `RunResultCell` | `components/Portfolio.tsx` | Run 的 Scanner Severity 计数 | `result_status=not_counted` 显示 `⊘ Not counted`，`pending` 显示 `Pending`，`not_applicable` 显示 `—` |
-| `RunHealthTable` | `components/RunHealth.tsx` | Run health 表（Overview、Findings 分组展开区共用） | 列 `Application｜Workflow｜Run｜Completed｜Progress｜Result｜Conclusion｜DQ Status`；行展开最近 30 天最多 5 条异常 Run，键盘可操作 |
+| `RunHealthTable` | `components/RunHealth.tsx` | Overview Run health 表 | 列 `Application｜Workflow｜Run｜Completed｜Progress｜Result｜Conclusion｜DQ Status`；行展开最近 30 天最多 5 条异常 Run，键盘可操作 |
+| Workflow monitor | `pages/FindingsPage.tsx` | Findings 的 Application → workflow → Runs 监测 | workflow 行显示未过滤的最新默认分支 health；二级展开显示筛选后所有分支 Run；两层按钮均带 `aria-expanded` / `aria-controls` |
+| Lane count circle | `pages/ApplicationsPage.tsx` | 折叠 App 卡的 To do / In progress / Done 总数 | 数字与文字同时显示；warn / accent / good 状态 token，不使用 severity 色；计数跟随看板筛选 |
 | `OwnerList` / `OwnerEditor` | `components/Portfolio.tsx` / `components/OwnerEditor.tsx` | Application Owners 显示与编辑 | 显示为姓名列表（缺失显示 `Owners required` 状态徽标）；编辑器仅 Security Admin，多选最多 2 人，达到上限其余选项禁用并标注 `Max 2 owners`，必须点 Save 才提交；409 用 `InlineError` 并刷新 |
 | `OwnerTags` | `components/Portfolio.tsx` | App 卡标题旁的 Owner 全名标签 | Person oid 稳定映射到 token 色槽；不得用随机色或字面颜色；管理员点击进入 `OwnerEditor` |
 

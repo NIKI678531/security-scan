@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 
 import type { ApplicationPortfolioItem } from "../api/types";
 import { fmtInt, fmtPct } from "../lib/format";
-import { appFindingsLink } from "../lib/links";
+import { applicationBoardLink } from "../lib/links";
 import { FreshnessBadge } from "./Badges";
 import { SortHeader } from "./Controls";
 import { OwnerList, ProgressMeter, SeverityCount } from "./Portfolio";
@@ -56,17 +56,17 @@ export function PortfolioTable({
                 <ProgressMeter progress={a.progress_30d} />
               </td>
               <td className="num">
-                <SeverityCount level="critical" value={a.open_critical} to={appFindingsLink(a.id, { priority: "critical" })} />
+                <SeverityCount level="critical" value={a.open_critical} to={applicationBoardLink(a.id, { priority: "critical" })} />
               </td>
               <td className="num">
-                <SeverityCount level="high" value={a.open_high} to={appFindingsLink(a.id, { priority: "high" })} />
+                <SeverityCount level="high" value={a.open_high} to={applicationBoardLink(a.id, { priority: "high" })} />
               </td>
               <td className="num">
-                <SeverityCount level="medium" value={a.open_medium} to={appFindingsLink(a.id, { priority: "medium" })} />
+                <SeverityCount level="medium" value={a.open_medium} to={applicationBoardLink(a.id, { priority: "medium" })} />
               </td>
               <td className="num">
                 <Link
-                  to={appFindingsLink(a.id, { sla_state: "overdue" })}
+                  to={applicationBoardLink(a.id, { sla_state: "overdue" })}
                   className={a.overdue > 0 ? "mismatch" : undefined}
                   aria-label={`Overdue: ${fmtInt(a.overdue)}`}
                 >
@@ -74,7 +74,7 @@ export function PortfolioTable({
                 </Link>
               </td>
               <td className="num">
-                <Link to={appFindingsLink(a.id)} aria-label={`Backlog: ${fmtInt(a.backlog)}`}>
+                <Link to={applicationBoardLink(a.id)} aria-label={`Backlog: ${fmtInt(a.backlog)}`}>
                   {fmtInt(a.backlog)}
                 </Link>
               </td>

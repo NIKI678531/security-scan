@@ -8,6 +8,7 @@
 | [0001](0001-system-page.md) | System / Data Sync 页 | Done；页面与 `/api/admin/*` 已被 ADR 0013 取代（Worker 备份 / 校验与 `/api/system/health` 保留） |
 | [0002](0002-management-portfolio.md) | 管理者视角改版（Application Owners、组合统计、Findings 合并 Runs、删除 System 页） | Done（工单 1–9） |
 | [0003](0003-remediation-progress-and-sla.md) | 30 d 环形进度、分 App Finding 看板、C1/H5/M15/L30 工作日 SLA | Approved |
+| [0004](0004-workflow-run-monitoring.md) | Findings 按 Workflow 分组 Run 监测、Applications 折叠与 lane Load more | Approved |
 
 ## 模板
 

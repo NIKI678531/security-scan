@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 import { Layout } from "./components/Layout";
 import { BlockSkeleton } from "./components/States";
@@ -21,6 +21,11 @@ function LegacyRunRedirect() {
   return <Navigate to={Number.isSafeInteger(runId) && runId > 0 ? runLink(runId) : "/findings"} replace />;
 }
 
+function LegacyRunsRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/findings${search}`} replace />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -29,7 +34,7 @@ export function AppRoutes() {
         <Route path="findings" element={<FindingsPage />} />
         <Route path="findings/runs/:id" element={<ScanRunDetailPage />} />
         <Route path="findings/:id" element={<FindingDetailPage />} />
-        <Route path="scan-runs" element={<Navigate to="/findings" replace />} />
+        <Route path="scan-runs" element={<LegacyRunsRedirect />} />
         <Route path="scan-runs/:id" element={<LegacyRunRedirect />} />
         <Route path="applications" element={<ApplicationsPage />} />
         <Route path="applications/:id" element={<ApplicationDetailPage />} />

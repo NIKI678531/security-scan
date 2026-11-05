@@ -15,7 +15,7 @@ Recurring duties:
 
 | Cadence | Task | Owner |
 |---|---|---|
-| Daily | Review Overview **Run health** (DQ / failed runs, Not counted results) and Findings → expanded Application → *View all runs* with *problems only*; check the Worker log for dead-lettered jobs; act per runbook | Platform/IT |
+| Daily | Review Overview **Run health** (DQ / failed runs, Not counted results) and Findings → expand the Application and workflow with Result / Imported / Data quality filters; check the Worker log for dead-lettered jobs; act per runbook | Platform/IT |
 | Daily (UAT) | GitHub ↔ SSCC reconciliation sheet (`uat/uat-script.md`) | Security/IT + Owner |
 | Weekly | Triage queue at zero "New" older than 1 business day; pending exceptions decided | Security/IT |
 | Monthly | Management report export; overdue and 30 d progress review with Owners (Applications → Owner remediation workload); access review of Application Owners and Entra groups | Security/IT |

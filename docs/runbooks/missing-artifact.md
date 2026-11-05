@@ -8,7 +8,7 @@ problem — **never as "0 findings"**.
 
 ## Diagnose
 
-1. Findings → expand the Application → Run health / *View all runs* → open the run (`/findings/runs/:id`) → *Artifacts*: which expected pattern is unmatched? Follow the GitHub link.
+1. Findings → expand the Application and workflow → open the run (`/findings/runs/:id`) → *Artifacts*: which expected pattern is unmatched? Follow the GitHub link.
 2. On GitHub check the run's artifact list and the upload step's log:
 
    | Observation | Cause | Action |
@@ -19,7 +19,7 @@ problem — **never as "0 findings"**.
    | Artifact expired | retention too short or SSCC outage | Accept the loss for that run, raise retention, investigate why SSCC did not download in time |
    | Scanner step did not run | pipeline change | Owner restores the scanner; Security/IT decides on interim risk |
 
-3. Check whether other runs of the same workflow are affected (Findings → expanded Application → *View all runs*, problems only; or `GET /api/scan-runs?workflow_id=…&problem_only=true`).
+3. Check whether other runs of the same workflow are affected (Findings → expand the Application and workflow, with Result / Imported / Data quality filters as needed; or `GET /api/scan-runs?workflow_id=…&problem_only=true`).
 
 ## Resolve
 

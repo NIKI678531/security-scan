@@ -29,6 +29,7 @@ import type {
   Page,
   PersonOut,
   ReportDescriptor,
+  RunApplicationGroupOut,
   RunHealthItem,
   SavedViewIn,
   SavedViewOut,
@@ -43,6 +44,7 @@ export const qk = {
   overview: (params: QueryParams) => ["overview", params] as const,
   runHealth: (applicationId: string) => ["run-health", applicationId] as const,
   scanRuns: (params: QueryParams) => ["scan-runs", params] as const,
+  scanRunGroups: (params: QueryParams) => ["scan-run-groups", params] as const,
   scanRun: (id: number) => ["scan-run", id] as const,
   findings: (params: QueryParams) => ["findings", params] as const,
   findingGroups: (params: QueryParams) => ["finding-groups", params] as const,
@@ -50,6 +52,8 @@ export const qk = {
   exceptions: (params: QueryParams) => ["exceptions", params] as const,
   applications: ["applications"] as const,
   remediationBoard: (params: QueryParams) => ["remediation-board", params] as const,
+  remediationLane: (applicationId: string, lane: string, params: QueryParams) =>
+    ["remediation-lane", applicationId, lane, params] as const,
   ownerWorkloads: ["owner-workloads"] as const,
   application: (id: string) => ["application", id] as const,
   reports: ["reports"] as const,
@@ -93,6 +97,14 @@ export const useScanRuns = (params: QueryParams, enabled = true) =>
     queryFn: () => apiGet<Page<ScanRunOut>>("/api/scan-runs", params),
     placeholderData: keepPreviousData,
     enabled,
+  });
+
+/** Runs matching the monitoring filters, grouped by Application (spec 0004). */
+export const useScanRunGroups = (params: QueryParams) =>
+  useQuery({
+    queryKey: qk.scanRunGroups(params),
+    queryFn: () => apiGet<Page<RunApplicationGroupOut>>("/api/scan-runs/groups", params),
+    placeholderData: keepPreviousData,
   });
 
 export const useScanRun = (id: number) =>
@@ -200,6 +212,22 @@ export const useRemediationBoard = (params: QueryParams) =>
     queryKey: qk.remediationBoard(params),
     queryFn: () => apiGet<Page<ApplicationRemediationBoardOut>>("/api/applications/remediation-board", params),
     placeholderData: keepPreviousData,
+  });
+
+export const useRemediationLane = (
+  applicationId: string,
+  lane: "to_do" | "in_progress" | "done",
+  params: QueryParams,
+  enabled = true,
+) =>
+  useQuery({
+    queryKey: qk.remediationLane(applicationId, lane, params),
+    queryFn: () =>
+      apiGet<Page<FindingOut>>(
+        `/api/applications/${encodeURIComponent(applicationId)}/remediation-lanes/${lane}`,
+        params,
+      ),
+    enabled,
   });
 
 export const useOwnerWorkloads = () =>

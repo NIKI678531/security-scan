@@ -20,6 +20,7 @@ from sscc.models import Application
 from sscc.overview.portfolio import build_portfolio, risk_order
 from sscc.schemas import (
     ApplicationRemediationBoardOut,
+    FindingOut,
     Page,
     RemediationLaneOut,
 )
@@ -43,18 +44,66 @@ def _lane(
     lane: str,
     params: dict[str, Any],
     now: datetime,
+    *,
+    offset: int = 0,
+    limit: int = LANE_LIMIT,
 ) -> RemediationLaneOut:
     lane_params = dict(params)
     lane_params["application_id"] = app_id
-    lane_params["status"] = ",".join(LANES[lane])
+    requested_statuses = _csv(lane_params.get("status"))
+    statuses = set(LANES[lane])
+    if requested_statuses:
+        statuses &= requested_statuses
+        if not statuses:
+            return RemediationLaneOut(items=[], total=0)
+    lane_params["status"] = ",".join(sorted(statuses))
     lane_params.pop("open_only", None)
     stmt = finding_query(principal, lane_params, now)
     total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = session.scalars(apply_remediation_sort(stmt, lane, now).limit(LANE_LIMIT)).all()
+    rows = session.scalars(
+        apply_remediation_sort(stmt, lane, now).offset(offset).limit(limit)
+    ).all()
     apps, envs = lookup_names(session)
     return RemediationLaneOut(
         items=[to_out(f, apps, envs, now) for f in rows],
         total=total,
+    )
+
+
+def remediation_lane_page(
+    session: Session,
+    principal: Principal,
+    app: Application,
+    lane: str,
+    params: dict[str, Any],
+    *,
+    page: int,
+    page_size: int,
+    now: datetime,
+) -> Page[FindingOut]:
+    """Page one remediation lane with the same filtering semantics as the board."""
+
+    lane_params = dict(params)
+    lane_params.pop("owner", None)
+    lane_params.pop("application_id", None)
+    q = (lane_params.get("q") or "").strip().lower()
+    if q and (q in app.name.lower() or q in app.id.lower()):
+        lane_params.pop("q", None)
+    result = _lane(
+        session,
+        principal,
+        app.id,
+        lane,
+        lane_params,
+        now,
+        offset=(page - 1) * page_size,
+        limit=page_size,
+    )
+    return Page(
+        items=result.items,
+        total=result.total,
+        page=page,
+        page_size=page_size,
     )
 
 

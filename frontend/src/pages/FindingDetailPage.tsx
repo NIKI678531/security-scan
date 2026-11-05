@@ -11,7 +11,7 @@ import { OwnerList } from "../components/Portfolio";
 import { BlockSkeleton, EmptyState, ErrorState } from "../components/States";
 import { useToast } from "../components/toastContext";
 import { fmtDate, fmtDateTime, fmtRelative, shortSha } from "../lib/format";
-import { appFindingsLink, runLink } from "../lib/links";
+import { applicationBoardLink, runLink } from "../lib/links";
 import { EVIDENCE_LABEL, EXCEPTION_LABEL, humanize, isPriority, PRIORITY_META, statusMeta } from "../lib/vocab";
 import { DecisionDialog } from "./finding/DecisionDialog";
 import {
@@ -98,7 +98,7 @@ export default function FindingDetailPage() {
       <PageHeader
         crumbs={[
           { label: "Findings", to: "/findings" },
-          { label: f.application_name, to: appFindingsLink(f.application_id, { open_only: false }) },
+          { label: f.application_name, to: applicationBoardLink(f.application_id) },
           { label: f.key },
         ]}
         title={

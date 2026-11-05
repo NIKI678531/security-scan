@@ -16,7 +16,7 @@ import { BlockSkeleton, EmptyState, ErrorState } from "../components/States";
 import { useToast } from "../components/toastContext";
 import { useAccess } from "../lib/access";
 import { fmtDateTime, fmtInt, fmtPct, fmtRelative } from "../lib/format";
-import { appFindingsLink, findingsLink } from "../lib/links";
+import { applicationBoardLink, workflowRunMonitoringLink } from "../lib/links";
 import { envTypeLabel, humanize } from "../lib/vocab";
 
 export default function ApplicationDetailPage() {
@@ -69,7 +69,7 @@ export default function ApplicationDetailPage() {
         }
         actions={
           <>
-            <Link className="btn" to={appFindingsLink(a.id)}>
+            <Link className="btn" to={applicationBoardLink(a.id)}>
               Open findings
             </Link>
             {a.can_edit && (
@@ -87,11 +87,11 @@ export default function ApplicationDetailPage() {
           value={fmtPct(progress.rate, 0)}
           context={progress.rate === null ? undefined : `${fmtInt(progress.completed)} of ${fmtInt(progress.total)} closed`}
         />
-        <StatTile label="Open critical" glyph="◆" tone={a.open_critical ? "critical" : undefined} value={fmtInt(a.open_critical)} to={appFindingsLink(a.id, { priority: "critical" })} />
-        <StatTile label="Open high" glyph="▲" tone={a.open_high ? "high" : undefined} value={fmtInt(a.open_high)} to={appFindingsLink(a.id, { priority: "high" })} />
-        <StatTile label="Open medium" glyph="●" value={fmtInt(a.open_medium)} to={appFindingsLink(a.id, { priority: "medium" })} />
-        <StatTile label="Backlog" value={fmtInt(a.backlog)} to={appFindingsLink(a.id)} />
-        <StatTile label="Overdue" glyph="!" tone={a.overdue ? "bad" : undefined} value={fmtInt(a.overdue)} to={appFindingsLink(a.id, { sla_state: "overdue" })} />
+        <StatTile label="Open critical" glyph="◆" tone={a.open_critical ? "critical" : undefined} value={fmtInt(a.open_critical)} to={applicationBoardLink(a.id, { priority: "critical" })} />
+        <StatTile label="Open high" glyph="▲" tone={a.open_high ? "high" : undefined} value={fmtInt(a.open_high)} to={applicationBoardLink(a.id, { priority: "high" })} />
+        <StatTile label="Open medium" glyph="●" value={fmtInt(a.open_medium)} to={applicationBoardLink(a.id, { priority: "medium" })} />
+        <StatTile label="Backlog" value={fmtInt(a.backlog)} to={applicationBoardLink(a.id)} />
+        <StatTile label="Overdue" glyph="!" tone={a.overdue ? "bad" : undefined} value={fmtInt(a.overdue)} to={applicationBoardLink(a.id, { sla_state: "overdue" })} />
         <StatTile
           label="SLA met"
           value={fmtPct(a.sla.rate)}
@@ -105,7 +105,7 @@ export default function ApplicationDetailPage() {
           <TrendChart periods={periods} series={series} ariaLabel={`${a.name}: weekly new, closed and reopened findings`} />
         </ChartCard>
         <ChartCard title="Priority × status">
-          <HeatMatrix cells={a.matrix} linkFor={(priority, status) => findingsLink({ ...scope, expand: a.id, priority, status, open_only: false })} />
+          <HeatMatrix cells={a.matrix} linkFor={(priority, status) => applicationBoardLink(a.id, { ...scope, priority, status })} />
         </ChartCard>
       </div>
 
@@ -134,7 +134,7 @@ export default function ApplicationDetailPage() {
                 {a.workflows.map((w) => (
                   <tr key={w.workflow_id}>
                     <td>
-                      <Link to={appFindingsLink(a.id)} className="cell-title">
+                      <Link to={workflowRunMonitoringLink(a.id, w.workflow_id)} className="cell-title">
                         {w.name}
                       </Link>
                       {w.environment && <span className="sub">Environment: {w.environment}</span>}

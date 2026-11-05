@@ -62,14 +62,14 @@ describe("Overview (spec 0002)", () => {
     expect(within(region).getByRole("img", { name: "Charlie 30 day progress: 25%, 3 of 12 completed" })).toBeInTheDocument();
   });
 
-  it("drills down into Findings with the application expanded", () => {
+  it("drills down into the Applications board with the application expanded", () => {
     renderPage();
     const region = screen.getByRole("region", { name: "Application remediation" });
     const card = within(region).getByText("Charlie").closest("article");
     if (!card) throw new Error("card missing");
     const critical = within(card).getByRole("link", { name: "Critical: 2" });
     const href = critical.getAttribute("href") ?? "";
-    expect(href).toContain("/findings?");
+    expect(href).toContain("/applications?");
     expect(href).toContain("application_id=c");
     expect(href).toContain("expand=c");
     expect(href).toContain("priority=critical");

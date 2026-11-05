@@ -4,22 +4,25 @@ and idempotent admin replay. The UI lives under /findings since ADR 0013; this A
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 
 from sscc.audit import service as audit
 from sscc.authorization.policy import Cap, can, not_found, require, require_view, visible_application_ids
 from sscc.db import get_session
+from sscc.domain import DQStatus, IngestStatus
 from sscc.identity.dependencies import get_principal
 from sscc.identity.principal import Principal
 from sscc.ingestion import queue
 from sscc.ingestion.engine import active_observation_filter
-from sscc.models import Finding, Observation, Repository, ScanRun, Workflow
+from sscc.models import Application, Finding, Observation, Repository, ScanRun, Workflow
 from sscc.overview.metrics import artifact_counts, problem_run_filter, scan_run_out
+from sscc.overview.portfolio import build_portfolio, risk_order
 from sscc.schemas import (
     ArtifactOut,
     DQMessage,
@@ -27,6 +30,7 @@ from sscc.schemas import (
     Page,
     ParseOut,
     ReplayRequest,
+    RunApplicationGroupOut,
     ScanRunDetailOut,
     ScanRunOut,
 )
@@ -41,6 +45,18 @@ SORTS: dict[str, Any] = {
     "workflow": ScanRun.workflow_id,
 }
 
+CONCLUSIONS = {"success", "failure", "timed_out", "cancelled", "skipped", "in_progress"}
+IMPORT_STATES: dict[str, tuple[str, ...]] = {
+    "imported": (IngestStatus.IMPORTED,),
+    "pending": (IngestStatus.QUEUED, IngestStatus.WAITING_ARTIFACTS),
+    "failed": (IngestStatus.ERROR, IngestStatus.QUARANTINED),
+    "skipped": (IngestStatus.SKIPPED,),
+}
+
+
+def _csv(value: str | None) -> list[str]:
+    return [part.strip() for part in (value or "").split(",") if part.strip()]
+
 
 def _day(value: str | None, end: bool = False) -> datetime | None:
     if not value:
@@ -50,6 +66,95 @@ def _day(value: str | None, end: bool = False) -> datetime | None:
     except ValueError as exc:
         raise HTTPException(422, "dates must be YYYY-MM-DD") from exc
     return datetime.combine(day + timedelta(days=1) if end else day, time.min, tzinfo=HKT)
+
+
+def _validated(values: list[str], allowed: set[str], label: str) -> list[str]:
+    invalid = sorted(set(values) - allowed)
+    if invalid:
+        raise HTTPException(422, f"invalid {label}: {', '.join(invalid)}")
+    return values
+
+
+def _run_query(
+    request: Request,
+    principal: Principal,
+    *,
+    within_days: int | None,
+    required_only: bool = False,
+) -> Select[Any]:
+    """Build the shared, authorised Run query used by the list and Application groups."""
+
+    p = request.query_params
+    stmt = cast(
+        Select[Any],
+        select(ScanRun, Repository.application_id.label("_application_id"))
+        .join(Repository, Repository.id == ScanRun.repository_id)
+        .join(Workflow, Workflow.id == ScanRun.workflow_id)
+    )
+    visible = visible_application_ids(principal)
+    if visible is not None:
+        stmt = stmt.where(Repository.application_id.in_(visible or {"-"}))
+    if required_only:
+        stmt = stmt.where(
+            Repository.active.is_(True),
+            Workflow.active.is_(True),
+            Workflow.required.is_(True),
+        )
+    if apps := _csv(p.get("application_id")):
+        stmt = stmt.where(Repository.application_id.in_(apps))
+    if wf := p.get("workflow_id"):
+        if not wf.isdigit():
+            raise HTTPException(422, "workflow_id must be an integer")
+        stmt = stmt.where(ScanRun.workflow_id == int(wf))
+    if dq := _csv(p.get("dq_status")):
+        allowed_dq = {status.value for status in DQStatus}
+        stmt = stmt.where(ScanRun.dq_status.in_(_validated(dq, allowed_dq, "dq_status")))
+    if conclusions := _csv(p.get("conclusion")):
+        _validated(conclusions, CONCLUSIONS, "conclusion")
+        exact = [value for value in conclusions if value != "in_progress"]
+        conditions: list[ColumnElement[bool]] = []
+        if exact:
+            conditions.append(ScanRun.conclusion.in_(exact))
+        if "in_progress" in conclusions:
+            conditions.append(or_(ScanRun.status.is_(None), ScanRun.status != "completed"))
+        stmt = stmt.where(or_(*conditions))
+    if import_states := _csv(p.get("import_state")):
+        _validated(import_states, set(IMPORT_STATES), "import_state")
+        statuses = {status for category in import_states for status in IMPORT_STATES[category]}
+        stmt = stmt.where(ScanRun.ingest_status.in_(statuses))
+    if branch := p.get("branch"):
+        stmt = stmt.where(ScanRun.head_branch == branch)
+    if p.get("default_branch_only") == "true":
+        stmt = stmt.where(ScanRun.is_default_branch.is_(True))
+    if p.get("problem_only") == "true":
+        stmt = stmt.where(problem_run_filter())
+
+    start = _day(p.get("date_from"))
+    end = _day(p.get("date_to"), end=True)
+    if start or end:
+        if start and end and start >= end:
+            raise HTTPException(422, "date_from must be on or before date_to")
+        run_time = func.coalesce(ScanRun.gh_completed_at, ScanRun.gh_created_at)
+        if start:
+            stmt = stmt.where(run_time >= start)
+        if end:
+            stmt = stmt.where(run_time < end)
+    elif within_days is not None:
+        since = utcnow() - timedelta(days=within_days)
+        stmt = stmt.where(func.coalesce(ScanRun.gh_completed_at, ScanRun.gh_created_at) >= since)
+
+    if q := (p.get("q") or "").strip()[:100]:
+        like = f"%{q}%"
+        conds: list[ColumnElement[bool]] = [
+            Workflow.name.ilike(like),
+            ScanRun.head_sha.ilike(f"{q}%"),
+            ScanRun.head_branch.ilike(like),
+            Repository.name.ilike(like),
+        ]
+        if q.isdigit():
+            conds += [ScanRun.github_run_id == int(q), ScanRun.run_number == int(q)]
+        stmt = stmt.where(or_(*conds))
+    return stmt
 
 
 @router.get("", response_model=Page[ScanRunOut])
@@ -62,47 +167,11 @@ def list_runs(
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> Page[ScanRunOut]:
+    # Keep ``problem_only`` declared for FastAPI validation and backwards compatibility. The
+    # shared query reads it from ``request.query_params`` together with the other filters.
+    _ = problem_only
     p = request.query_params
-    stmt = (
-        select(ScanRun)
-        .join(Repository, Repository.id == ScanRun.repository_id)
-        .join(Workflow, Workflow.id == ScanRun.workflow_id)
-    )
-    visible = visible_application_ids(principal)
-    if visible is not None:
-        stmt = stmt.where(Repository.application_id.in_(visible or {"-"}))
-    if within_days is not None:
-        since = utcnow() - timedelta(days=within_days)
-        stmt = stmt.where(func.coalesce(ScanRun.gh_completed_at, ScanRun.gh_created_at) >= since)
-    if problem_only:
-        stmt = stmt.where(problem_run_filter())
-    if apps := [a for a in p.get("application_id", "").split(",") if a]:
-        stmt = stmt.where(Repository.application_id.in_(apps))
-    if wf := p.get("workflow_id"):
-        stmt = stmt.where(ScanRun.workflow_id == int(wf)) if wf.isdigit() else stmt
-    if dq := [d for d in p.get("dq_status", "").split(",") if d]:
-        stmt = stmt.where(ScanRun.dq_status.in_(dq))
-    if conclusion := p.get("conclusion"):
-        stmt = stmt.where(ScanRun.conclusion == conclusion)
-    if branch := p.get("branch"):
-        stmt = stmt.where(ScanRun.head_branch == branch)
-    if p.get("default_branch_only") == "true":
-        stmt = stmt.where(ScanRun.is_default_branch.is_(True))
-    if start := _day(p.get("date_from")):
-        stmt = stmt.where(ScanRun.gh_completed_at >= start)
-    if end := _day(p.get("date_to"), end=True):
-        stmt = stmt.where(ScanRun.gh_completed_at < end)
-    if q := (p.get("q") or "").strip()[:100]:
-        like = f"%{q}%"
-        conds: list[ColumnElement[bool]] = [
-            Workflow.name.ilike(like),
-            ScanRun.head_sha.ilike(f"{q}%"),
-            ScanRun.head_branch.ilike(like),
-            Repository.name.ilike(like),
-        ]
-        if q.isdigit():
-            conds += [ScanRun.github_run_id == int(q), ScanRun.run_number == int(q)]
-        stmt = stmt.where(or_(*conds))
+    stmt = _run_query(request, principal, within_days=within_days)
     total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     sort = p.get("sort") or "-completed_at"
     column = SORTS.get(sort.lstrip("-"), ScanRun.gh_completed_at)
@@ -112,6 +181,56 @@ def list_runs(
     return Page(
         items=[scan_run_out(r, counts.get(r.id, 0)) for r in runs],
         total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/groups", response_model=Page[RunApplicationGroupOut])
+def run_groups(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    within_days: int | None = Query(default=None, ge=1, le=365),
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> Page[RunApplicationGroupOut]:
+    """Group matching required-workflow Runs by Application (spec 0004)."""
+
+    matched_q = _run_query(
+        request,
+        principal,
+        within_days=within_days,
+        required_only=True,
+    ).subquery()
+    matched = {
+        app_id: count
+        for app_id, count in session.execute(
+            select(matched_q.c._application_id, func.count()).group_by(matched_q.c._application_id)
+        )
+    }
+    requested = set(_csv(request.query_params.get("application_id")))
+    visible = visible_application_ids(principal)
+    ids = set(matched) | requested
+    if visible is not None:
+        ids &= visible
+    apps = list(session.scalars(select(Application).where(Application.id.in_(ids or {"-"}))))
+    items, _ = build_portfolio(session, apps)
+    groups = sorted(
+        (
+            RunApplicationGroupOut(application=item, matched=matched.get(item.id, 0))
+            for item in items
+        ),
+        key=lambda group: (
+            *risk_order(group.application)[:3],
+            -group.matched,
+            group.application.name.lower(),
+        ),
+    )
+    start = (page - 1) * page_size
+    return Page(
+        items=groups[start : start + page_size],
+        total=len(groups),
         page=page,
         page_size=page_size,
     )

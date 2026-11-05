@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   ownersError: null as unknown,
   setOwners: null as null | { mutate: (...args: unknown[]) => void },
   boardParams: null as QueryParams | null,
+  laneParams: null as QueryParams | null,
 }));
 
 const apps = [
@@ -47,6 +48,15 @@ vi.mock("../api/hooks", () => ({
     state.boardParams = params;
     return query({ items: boards, total: boards.length, page: 1, page_size: 25 });
   },
+  useRemediationLane: (_applicationId: string, _lane: string, params: QueryParams) => {
+    state.laneParams = params;
+    return query({
+      items: Number(params.page) > 1 ? [finding({ id: 5, key: "F-000005", title: "Loaded later" })] : [],
+      total: 3,
+      page: Number(params.page),
+      page_size: 20,
+    });
+  },
   useSetOwners: () => {
     const m = mutation(state.ownersError);
     state.setOwners = m;
@@ -63,27 +73,32 @@ function renderPage(path = "/applications") {
   );
 }
 
-describe("Applications remediation board (spec 0003)", () => {
+describe("Applications remediation board (spec 0004)", () => {
   beforeEach(() => {
     state.admin = true;
     state.ownersError = null;
     state.setOwners = null;
     state.boardParams = null;
+    state.laneParams = null;
+    boards[0]!.to_do.total = 2;
   });
 
-  it("shows one three-lane board per Application and removes the duplicate workload table", () => {
+  it("starts collapsed and shows the three filtered lane totals in the header", () => {
     renderPage();
     expect(screen.queryByText("Owner remediation workload")).toBeNull();
     const board = screen.getByRole("region", { name: "DataFabric 2 remediation board" });
-    expect(within(board).getByRole("heading", { name: "To do 2" })).toBeInTheDocument();
-    expect(within(board).getByRole("heading", { name: "In progress 1" })).toBeInTheDocument();
-    expect(within(board).getByRole("heading", { name: "Done 1" })).toBeInTheDocument();
+    expect(within(board).getByRole("button", { name: "Expand DataFabric 2" })).toHaveAttribute("aria-expanded", "false");
+    const counts = within(board).getByLabelText("DataFabric 2 remediation counts");
+    expect(within(counts).getByText("To do")).toBeInTheDocument();
+    expect(within(counts).getByText("In progress")).toBeInTheDocument();
+    expect(within(counts).getByText("Done")).toBeInTheDocument();
+    expect(within(board).queryByRole("region", { name: "To do" })).toBeNull();
     expect(within(board).getByText("Daniel Chan")).toBeInTheDocument();
     expect(within(board).getByText("Priya Nair")).toBeInTheDocument();
   });
 
   it("keeps findings in risk order and shows due and overdue states", () => {
-    renderPage();
+    renderPage("/applications?expand=datafabric2");
     const lane = within(screen.getByRole("region", { name: "DataFabric 2 remediation board" })).getByRole("region", { name: "To do" });
     const cards = within(lane).getAllByRole("article");
     if (!cards[0] || !cards[1]) throw new Error("expected two finding cards");
@@ -97,6 +112,15 @@ describe("Applications remediation board (spec 0003)", () => {
     renderPage();
     await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "high");
     await waitFor(() => expect(state.boardParams?.priority).toBe("high"));
+  });
+
+  it("loads the next lane page in place", async () => {
+    boards[0]!.to_do.total = 3;
+    const user = userEvent.setup();
+    renderPage("/applications?expand=datafabric2");
+    await user.click(screen.getByRole("button", { name: "Load more · 1 remaining" }));
+    await waitFor(() => expect(state.laneParams?.page).toBe(2));
+    expect(await screen.findByText("Loaded later")).toBeInTheDocument();
   });
 
   it("lets a Security Admin replace owners: max two, explicit Save", async () => {

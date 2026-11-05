@@ -11,7 +11,7 @@ import { DqHero, ImportedCell } from "../components/RunCells";
 import { BlockSkeleton, EmptyState, ErrorState } from "../components/States";
 import { useToast } from "../components/toastContext";
 import { fmtBytes, fmtDateTime, fmtInt, shortSha } from "../lib/format";
-import { appFindingsLink, findingsLink } from "../lib/links";
+import { applicationBoardLink, workflowRunMonitoringLink } from "../lib/links";
 import { humanize, isDqProblem, PRIORITIES } from "../lib/vocab";
 
 export default function ScanRunDetailPage() {
@@ -40,7 +40,7 @@ export default function ScanRunDetailPage() {
       <PageHeader
         crumbs={[
           { label: "Findings", to: "/findings" },
-          { label: r.application_name, to: appFindingsLink(r.application_id) },
+          { label: r.application_name, to: workflowRunMonitoringLink(r.application_id, r.workflow_id) },
           { label: `${r.workflow_name} #${r.run_number ?? r.github_run_id}` },
         ]}
         title={`${r.workflow_name} #${r.run_number ?? r.github_run_id}`}
@@ -189,7 +189,7 @@ export default function ScanRunDetailPage() {
                 </div>
                 <p className="muted">
                   {fmtInt(r.new_finding_count)} new finding(s) created by this run.{" "}
-                  {r.new_finding_count > 0 && <Link to={findingsLink({ q: "", open_only: false, sort: "-first_seen_at" })}>Newest findings</Link>}
+                  {r.new_finding_count > 0 && <Link to={applicationBoardLink(r.application_id)}>Newest findings</Link>}
                 </p>
               </>
             )}

@@ -21,9 +21,9 @@ Record evidence (screenshots, request IDs, audit event IDs) for every step in th
 ### E2E-01 New run creates new Findings
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 1 | Trigger (or wait for) a `CI Security Build Pipeline` run on the default branch | Run appears in Overview → Run health and Findings → `datafabric2` → *View all runs* within 15 min of completion; Run progress Artifact = done | |
+| 1 | Trigger (or wait for) a `CI Security Build Pipeline` run on the default branch | Run appears in Overview → Run health and Findings → `datafabric2` → `CI Security Build Pipeline` within 15 min of completion; Run progress Artifact = done | |
 | 2 | Open the run | Every result file listed with parser version; raw count = parsed count per file; `dq_status = passed` | |
-| 3 | Findings → filter by this run's first-seen date | New Findings with status **New**, scanner severity, ack/fix due dates in HKT | |
+| 3 | Applications → filter by Application and status **New** | New Findings appear in the To do lane with scanner severity and ack/fix due dates in HKT | |
 | 4 | Critical/High present? | `new_critical_high` notification delivered once to Teams/e-mail | |
 
 ### E2E-02 Same issue next day only adds an Observation

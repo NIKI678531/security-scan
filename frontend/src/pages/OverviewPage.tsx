@@ -11,7 +11,7 @@ import { OwnerTags, ProgressDonut, SeverityCount } from "../components/Portfolio
 import { RunHealthTable } from "../components/RunHealth";
 import { BlockSkeleton, EmptyState, ErrorState } from "../components/States";
 import { fmtDate, fmtInt } from "../lib/format";
-import { appFindingsLink, findingsLink } from "../lib/links";
+import { applicationBoardLink, applicationsLink } from "../lib/links";
 import { sortPortfolio } from "../lib/portfolio";
 import { useUrlFilters } from "../lib/url";
 
@@ -80,7 +80,7 @@ function KpiTiles({ kpis, scope }: { kpis: Kpis | null; scope: QueryParams }) {
         tone="critical"
         value={value(kpis?.open_critical)}
         context={notCounted}
-        to={findingsLink({ ...scope, priority: "critical", open_only: true, expand: scope.application_id })}
+        to={applicationsLink({ ...scope, priority: "critical", expand: scope.application_id })}
       />
       <StatTile
         label="Open high"
@@ -88,7 +88,7 @@ function KpiTiles({ kpis, scope }: { kpis: Kpis | null; scope: QueryParams }) {
         tone="high"
         value={value(kpis?.open_high)}
         context={notCounted}
-        to={findingsLink({ ...scope, priority: "high", open_only: true, expand: scope.application_id })}
+        to={applicationsLink({ ...scope, priority: "high", expand: scope.application_id })}
       />
       <StatTile
         label="Overdue"
@@ -96,7 +96,7 @@ function KpiTiles({ kpis, scope }: { kpis: Kpis | null; scope: QueryParams }) {
         tone="bad"
         value={value(kpis?.overdue)}
         context={notCounted}
-        to={findingsLink({ ...scope, sla_state: "overdue", open_only: true, expand: scope.application_id })}
+        to={applicationsLink({ ...scope, sla_state: "overdue", expand: scope.application_id })}
       />
       <StatTile
         label="Due soon"
@@ -104,7 +104,7 @@ function KpiTiles({ kpis, scope }: { kpis: Kpis | null; scope: QueryParams }) {
         tone="warn"
         value={value(kpis?.due_soon)}
         context={notCounted}
-        to={findingsLink({ ...scope, sla_state: "due_soon", open_only: true, expand: scope.application_id })}
+        to={applicationsLink({ ...scope, sla_state: "due_soon", expand: scope.application_id })}
       />
     </section>
   );
@@ -141,10 +141,10 @@ function RemediationMatrix({ items }: { items: ApplicationPortfolioItem[] }) {
                 </dl>
               </div>
               <div className="remediation-card__risk" aria-label={`${app.name} risk summary`}>
-                <SeverityCount level="critical" value={app.open_critical} to={appFindingsLink(app.id, { priority: "critical" })} />
-                <SeverityCount level="high" value={app.open_high} to={appFindingsLink(app.id, { priority: "high" })} />
-                <SeverityCount level="medium" value={app.open_medium} to={appFindingsLink(app.id, { priority: "medium" })} />
-                <Link className={app.overdue > 0 ? "overdue-count" : "overdue-count overdue-count--zero"} to={appFindingsLink(app.id, { sla_state: "overdue" })} aria-label={`Overdue: ${app.overdue}`}>
+                <SeverityCount level="critical" value={app.open_critical} to={applicationBoardLink(app.id, { priority: "critical" })} />
+                <SeverityCount level="high" value={app.open_high} to={applicationBoardLink(app.id, { priority: "high" })} />
+                <SeverityCount level="medium" value={app.open_medium} to={applicationBoardLink(app.id, { priority: "medium" })} />
+                <Link className={app.overdue > 0 ? "overdue-count" : "overdue-count overdue-count--zero"} to={applicationBoardLink(app.id, { sla_state: "overdue" })} aria-label={`Overdue: ${app.overdue}`}>
                   <span aria-hidden="true">!</span><span className="num">{fmtInt(app.overdue)}</span>
                 </Link>
               </div>

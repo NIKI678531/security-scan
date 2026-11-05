@@ -15,6 +15,7 @@ vi.mock("../api/hooks", () => ({
   useFindingGroups: () => pendingQuery(),
   useFindings: () => pendingQuery(),
   useRunHealth: () => pendingQuery(),
+  useScanRunGroups: () => pendingQuery(),
   useScanRuns: () => pendingQuery(),
   useScanRun: () => pendingQuery(),
   useReplayRun: () => mutation(),
@@ -74,6 +75,7 @@ describe("navigation (ADR 0013)", () => {
     renderAt("/scan-runs?dq_status=failed");
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/findings/));
     expect(screen.getByTestId("location")).not.toHaveTextContent("scan-runs");
+    expect(screen.getByTestId("location")).toHaveTextContent("dq_status=failed");
   });
 
   it("no longer has a System page", async () => {

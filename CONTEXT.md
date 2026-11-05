@@ -11,9 +11,11 @@
 | Application Owners | 每个 Application 1–2 位责任人，是责任与权限的唯一来源；只有 Security Admin 可修改，整组替换并写审计 `application.owners_changed`（ADR 0014） | `application_owners` · `sscc/ownership/` |
 | Owner group（Owner 组合） | 按 Owner oid 有序组合形成的统计单位。双 Owner 的 Application 作为一个组合行，不拆给两人重复计数；无 Owner 的应用归入空组合 | `GET /api/applications/owner-workloads` |
 | Owner migration required | 迁移或 Registry 加载时无法完整确定 Owners 的应用标记，仅管理员处理；成功指定 Owners 后清零。非退役且 active / official 的此类应用会阻止 Schema 清理迁移 `0004` | `applications.owner_migration_required` |
-| Portfolio item | 每个 Application 的统一统计行：Owners、30 d progress、Open critical / high / medium、Backlog、Overdue、SLA met、Closed 30 d、Scans。Overview、Findings 分组、Applications 共用 | `ApplicationPortfolioItem` · `sscc/overview/portfolio.py` |
+| Portfolio item | 每个 Application 的统一统计行：Owners、30 d progress、Open critical / high / medium、Backlog、Overdue、SLA met、Closed 30 d、Scans。Overview、Run 监测分组、Applications 共用 | `ApplicationPortfolioItem` · `sscc/overview/portfolio.py` |
 | Remediation board | Applications 页按 Application 分隔的 Finding 看板；每个 App 大卡片内有 To do / In progress / Done 三个 lane | `GET /api/applications/remediation-board` |
-| Remediation lane | Finding Status 的只读展示分组：New/Triage/Reopened → To do；In remediation/Ready for retest → In progress；关闭与例外态 → Done | spec 0003 |
+| Remediation lane | Finding Status 的只读展示分组：New/Triage/Reopened → To do；In remediation/Ready for retest → In progress；关闭与例外态 → Done；首屏 20 条，可显式 Load more | spec 0003 / 0004 |
+| Run monitoring group | Findings 页的 Application → required workflow → Runs 三级只读监测结构；Application 与 workflow 展开状态均写 URL | `GET /api/scan-runs/groups` · spec 0004 |
+| Workflow run history | 某条 required workflow 在所选时间与状态筛选下的所有分支 Runs；与未过滤的最新默认分支 Run health 分开 | `GET /api/scan-runs?workflow_id=` |
 | Repository / Environment / Workflow | Application 下登记的 GitHub 仓库、环境（UAT / Production）、必需扫描 workflow（带预期频率和 Artifact 契约） | `repositories` · `environments` · `workflows` |
 | Registry | Application 及其仓库、环境、workflow 的 JSON 登记文档，由 `sscc-seed --registry` 导入 | `backend/registry/*.json` · `sscc/registry.py` |
 | Scan Run | 一次 GitHub Workflow Run（含 attempt） | `scan_runs` |
@@ -25,7 +27,7 @@
 | Fingerprint | Finding 的身份。带 `fingerprint_version`；升级算法不改旧 ID（ADR-0004） | `sscc/ingestion/fingerprint.py` |
 | Evidence | 整改证据：PR、commit、部署、配置、扫描复测、人工验证、备注 | `evidence` |
 | Exception | 四类例外：False Positive、Risk Accepted、Duplicate、Invalidated，需审批 | `exception_requests` · `exception_decisions` |
-| Saved View | 用户保存的 Findings 筛选条件 | `saved_views` |
+| Saved View | 用户保存的页面筛选；新 Run 监测 View 使用 `page=scan_runs`，旧 `page=findings` View 不兼容但保留 | `saved_views` |
 | Assignment | 已退役的逐条分派历史。只读保留，不再写入、不再授权（ADR 0014） | `assignments` |
 | Job | Worker 的一个持久化任务（如 `INGEST_RUN`），带去重键、重试次数、dead-letter | `jobs`（ADR-0002） |
 
@@ -51,7 +53,7 @@
 | SLA met | 90 天窗口内关闭且有修复到期日的 Finding 中按期关闭的 `met / total` |
 | Scans | 必需 workflow 中 `fresh` 的数量 / 必需总数（`healthy_required / required_total`）、30 天内 Run 数（`runs_30d`）、最差 Freshness |
 | 分子分母累加 | 任何组合汇总（Owner 组合、Overview KPI）累加分子与分母后再算比率，禁止平均百分比 |
-| Run health | 每条必需 workflow 一行：最新默认分支 Run 的 Run progress、Result、Conclusion、DQ Status，可展开最近 30 天最多 5 条异常 Run |
+| Run health | 每条必需 workflow 一行：最新默认分支 Run 的 Run progress、Result、Conclusion、DQ Status。Overview 可展开最近 30 天最多 5 条异常 Run；Findings 另以 Workflow run history 展开筛选后的全部 Runs |
 | Run progress | Run 的四步进度 Workflow / Artifact / Import / DQ，每步 `done` · `warn` · `active` · `failed` · `skipped` · `pending`，由现有状态字段映射，不伪造百分比 |
 | Run result | 该 Run 有效 Observation 按 Scanner Severity 的计数；仅已导入且 DQ 正常时有值，DQ 异常显示 `⊘ Not counted` |
 
