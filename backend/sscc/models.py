@@ -45,16 +45,13 @@ class Application(Base):
     description: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="onboarding")  # onboarding|active|retired
     tracking_mode: Mapped[str] = mapped_column(String(20), default="dry_run")  # dry_run|official
-    business_owner: Mapped[str | None] = mapped_column(String(200))
-    business_owner_email: Mapped[str | None] = mapped_column(String(320))
-    technical_owner: Mapped[str | None] = mapped_column(String(200))
-    technical_owner_email: Mapped[str | None] = mapped_column(String(320))
     escalation_contact: Mapped[str | None] = mapped_column(String(200))
     escalation_contact_email: Mapped[str | None] = mapped_column(String(320))
     sla_tier: Mapped[str] = mapped_column(String(20), default="standard")
-    owner_group_id: Mapped[str | None] = mapped_column(String(64))  # Entra group -> Application Owner
-    member_group_id: Mapped[str | None] = mapped_column(String(64))  # Entra group -> Assignee scope
     auditor_group_id: Mapped[str | None] = mapped_column(String(64))  # Entra group -> scoped read-only
+    # True until a Security Admin confirms the Owners of an Application whose legacy owner contacts could
+    # not be mapped to people (ADR 0014).
+    owner_migration_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notify_emails: Mapped[list[str]] = mapped_column(JSON, default=list)
     teams_webhook_secret_name: Mapped[str | None] = mapped_column(String(127))  # Key Vault secret name
     onboarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -65,8 +62,33 @@ class Application(Base):
 
     repositories: Mapped[list[Repository]] = relationship(back_populates="application")
     environments: Mapped[list[Environment]] = relationship(back_populates="application")
+    owners: Mapped[list[ApplicationOwner]] = relationship(
+        back_populates="application",
+        order_by="ApplicationOwner.display_order",
+        cascade="all, delete-orphan",
+    )
 
     __mapper_args__ = {"version_id_col": row_version}
+
+
+class ApplicationOwner(Base):
+    """The 1-2 people accountable for an Application; the only source of the Owner role (ADR 0014).
+
+    Configuration, replaced as a whole by ``sscc.ownership.service.set_owners``; every change is audited
+    with the full before/after lists, which is where the history lives."""
+
+    __tablename__ = "application_owners"
+    __table_args__ = (UniqueConstraint("application_id", "person_oid", name="uq_application_owner"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"))
+    person_oid: Mapped[str] = mapped_column(ForeignKey("people.entra_oid"), index=True)
+    display_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _now_col()
+    added_by: Mapped[str] = mapped_column(String(200))
+
+    application: Mapped[Application] = relationship(back_populates="owners")
+    person: Mapped[Person] = relationship(lazy="joined")
 
 
 class Repository(Base):
@@ -232,7 +254,6 @@ class Finding(Base):
     __table_args__ = (
         UniqueConstraint("fingerprint_version", "fingerprint", name="uq_finding_fingerprint"),
         Index("ix_finding_app_status_priority", "application_id", "status", "business_priority"),
-        Index("ix_finding_assignee_status_due", "assignee_oid", "status", "fix_due_at"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
@@ -254,8 +275,6 @@ class Finding(Base):
     scanner_severity: Mapped[str] = mapped_column(String(10))
     business_priority: Mapped[str | None] = mapped_column(String(10))
     status: Mapped[str] = mapped_column(String(20), default="new")
-    assignee_oid: Mapped[str | None] = mapped_column(String(64))
-    assignee_name: Mapped[str | None] = mapped_column(String(200))
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime())
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime())
     last_observed_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
@@ -263,6 +282,7 @@ class Finding(Base):
     triaged_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     triaged_by: Mapped[str | None] = mapped_column(String(200))
     confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    fix_clock_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     ack_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     fix_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     ready_for_retest_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -372,6 +392,9 @@ class FindingLink(Base):
 
 
 class Assignment(Base):
+    """Legacy Finding assignment history (ADR 0014). Read-only: kept for the Timeline and audit; the
+    ownership migration closed every open row and nothing writes this table any more."""
+
     __tablename__ = "assignments"
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
@@ -508,7 +531,7 @@ class UserRole(Base):
 
 
 class Person(Base):
-    """Directory cache of people seen through SSO, used for assignee pickers and notifications."""
+    """Directory cache of people (SSO sign-ins, Registry owners), used for owner pickers and notifications."""
 
     __tablename__ = "people"
 

@@ -35,7 +35,6 @@ from sscc.ingestion.pipeline import Pipeline, import_local_run
 from sscc.models import ExceptionRequest, Finding, Person, Repository, Workflow
 from sscc.registry import load_registry, load_registry_file
 from sscc.schemas import (
-    AssignRequest,
     EvidenceRequest,
     ExceptionCreateRequest,
     ExceptionDecisionRequest,
@@ -52,6 +51,12 @@ PAY_REPO_ID = 812_345_999
 INSTALLATION_ID = 51_234_567
 WF_CI, WF_CD, WF_UAT, WF_PAY = 90_001, 90_002, 90_003, 90_101
 
+
+def _owner(persona_key: str) -> dict[str, str]:
+    p = DEV_PERSONAS[persona_key]
+    return {"oid": p.oid, "name": p.name, "email": p.email}
+
+
 DEMO_REGISTRY: dict[str, Any] = {
     "applications": [
         {
@@ -60,15 +65,10 @@ DEMO_REGISTRY: dict[str, Any] = {
             "status": "active",
             "tracking_mode": "official",
             "description": "Enterprise data platform: ingestion, curation and dataset APIs.",
-            "business_owner": "Daniel Chan",
-            "business_owner_email": "daniel.chan@example.invalid",
-            "technical_owner": "Daniel Chan",
-            "technical_owner_email": "daniel.chan@example.invalid",
+            "owners": [_owner("df2-owner"), _owner("df2-coowner")],
             "escalation_contact": "Head of Data Platform",
             "escalation_contact_email": "dp-head@example.invalid",
             "sla_tier": "standard",
-            "owner_group_id": "dev-grp-df2-owners",
-            "member_group_id": "dev-grp-df2-engineers",
             "notify_emails": ["datafabric2-team@example.invalid"],
             "environments": [
                 {"name": "UAT", "type": "uat", "base_url": "https://datafabric2-uat.example.internal"},
@@ -122,12 +122,7 @@ DEMO_REGISTRY: dict[str, Any] = {
             "status": "onboarding",
             "tracking_mode": "dry_run",
             "description": "Second application in dry-run onboarding (not counted in portfolio KPIs).",
-            "business_owner": "Sam Lee",
-            "business_owner_email": "sam.lee@example.invalid",
-            "technical_owner": "Sam Lee",
-            "technical_owner_email": "sam.lee@example.invalid",
-            "owner_group_id": "dev-grp-pay-owners",
-            "member_group_id": "dev-grp-pay-engineers",
+            "owners": [_owner("pay-owner")],
             "environments": [],
             "repositories": [
                 {
@@ -421,13 +416,21 @@ class Demo:
             self.actions(d)
 
     def actions(self, d: int) -> None:  # noqa: C901 - a scripted story, read top to bottom
-        admin, owner, priya, ken = "sec-admin", "df2-owner", "df2-dev", "df2-dev2"
-        priya_p, ken_p = DEV_PERSONAS[priya], DEV_PERSONAS[ken]
+        # datafabric2 has two Application Owners (ADR 0014): Daniel (owner) and Priya (co-owner).
+        admin, owner, priya = "sec-admin", "df2-owner", "df2-coowner"
 
-        def assign(f: Finding, who: Any) -> Callable[[FindingService], Any]:
-            return lambda s: s.assign(
-                f.id, AssignRequest(row_version=f.row_version, assignee_oid=who.oid, assignee_name=who.name)
+        def move(f: Finding, to: str, reason: str | None = None) -> Callable[[FindingService], Any]:
+            return lambda s: s.transition(
+                f.id, TransitionRequest(row_version=f.row_version, to_status=to, reason=reason)
             )
+
+        def begin(f: Finding, who: str, hh: int = 16) -> None:
+            """Security/IT triages (if still New), then an Owner starts remediation."""
+            self.session.refresh(f)
+            if f.status == FindingStatus.NEW:
+                self.act(d, hh, admin, move(f, "triage"))
+                self.session.refresh(f)
+            self.act(d, hh, who, move(f, "in_remediation", "Remediation started by the Application Owner"))
 
         def prio(f: Finding, p: str, reason: str) -> Callable[[FindingService], Any]:
             return lambda s: s.set_priority(
@@ -482,21 +485,18 @@ class Demo:
 
             return go
 
-        refresh = self.session.refresh
         if d == -62:
             for loc in ("loader.py:42", "loader.py:88", "reports.py:131"):
                 f = self.find("formatted-sql-query", loc)
                 self.act(
                     d, 16, admin, prio(f, "high", "Reachable from batch API with user-supplied table names")
                 )
-                refresh(f)
-                self.act(d, 16, admin, assign(f, priya_p))
+                begin(f, priya)
             pillow = self.find("CVE-2024-28219")
-            self.act(d, 16, admin, assign(pillow, ken_p))
+            self.act(d, 16, admin, move(pillow, "triage"))
             secret = self.find("generic-api-key", "settings_uat.py")
             self.act(d, 16, admin, prio(secret, "critical", "UAT credential committed to repository"))
-            refresh(secret)
-            self.act(d, 16, admin, assign(secret, priya_p))
+            begin(secret, priya)
         elif d == -50:
             cookie = self.find("10011")
             self.act(
@@ -533,10 +533,9 @@ class Demo:
         elif d == -40:
             jwt = self.find("unverified-jwt-decode")
             self.act(d, 16, admin, prio(jwt, "critical", "Authentication bypass on public API"))
-            refresh(jwt)
-            self.act(d, 16, admin, assign(jwt, ken_p))
+            begin(jwt, owner)
         elif d == -38:
-            self.act(d, 16, admin, assign(self.find("insecure-hash-algorithm-md5", "ids.py"), priya_p))
+            begin(self.find("insecure-hash-algorithm-md5", "ids.py"), priya)
         elif d == -33:
             self.act(
                 d,
@@ -568,7 +567,7 @@ class Demo:
             self.act(d, 10, admin, approve(flask, "Accepted with expiry; verify removal in API v3"))
             self.act(d, 11, owner, approve(flask, "Owner approval"))
         elif d == -24:
-            self.act(d, 16, admin, assign(self.find("avoid-pickle", "store.py"), priya_p))
+            begin(self.find("avoid-pickle", "store.py"), priya)
         elif d == -22:
             self.act(
                 d,
@@ -596,18 +595,16 @@ class Demo:
         elif d == -11:
             ssrf = self.find("Connector URL allows server-side request forgery")
             self.act(d, 16, admin, prio(ssrf, "critical", "Confirmed: reachable by any connector owner"))
-            refresh(ssrf)
-            self.act(d, 16, admin, assign(ssrf, priya_p))
+            begin(ssrf, priya)
             tenant = self.find("Dataset export endpoint lacks tenant ownership check")
             self.act(d, 16, admin, prio(tenant, "high", "Confirmed by Security/IT review"))
-            refresh(tenant)
-            self.act(d, 16, admin, assign(tenant, ken_p))
+            begin(tenant, owner)
         elif d == -9:
             pillow = self.find("CVE-2024-28219")
             self.act(
                 d,
                 15,
-                ken,
+                owner,
                 lambda s: s.add_evidence(
                     pillow.id,
                     EvidenceRequest(
@@ -617,20 +614,7 @@ class Demo:
                     ),
                 ),
             )
-            refresh(pillow)
-            self.act(
-                d,
-                15,
-                ken,
-                lambda s: s.transition(
-                    pillow.id,
-                    TransitionRequest(
-                        row_version=pillow.row_version,
-                        to_status="in_remediation",
-                        reason="Upgrade in progress",
-                    ),
-                ),
-            )
+            begin(pillow, owner, hh=15)
         elif d == -6:
             self.act(
                 d,
@@ -642,13 +626,13 @@ class Demo:
                 ),
             )
         elif d == -3:
-            self.act(d, 16, admin, assign(self.find("subprocess-shell-true", "rebuild_index.py"), ken_p))
+            self.act(d, 16, admin, move(self.find("subprocess-shell-true", "rebuild_index.py"), "triage"))
         elif d == -2:
             sub = self.find("subprocess-shell-true", "rebuild_index.py")
             self.act(
                 d,
                 16,
-                ken,
+                owner,
                 exception(
                     sub,
                     "false_positive",

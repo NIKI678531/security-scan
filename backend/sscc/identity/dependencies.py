@@ -20,7 +20,7 @@ from sscc.identity.entra import (
     validate_bearer_token,
 )
 from sscc.identity.principal import Principal
-from sscc.models import Application, Person, UserRole
+from sscc.models import Application, ApplicationOwner, Person, UserRole
 from sscc.timeutil import utcnow
 
 DEV_USER_HEADER = "X-SSCC-Dev-User"
@@ -55,21 +55,27 @@ def resolve_principal(session: Session, ident: TokenIdentity, settings: Settings
         global_role = GlobalRole.NONE
 
     app_roles: dict[str, set[str]] = {}
+    # Application Owners are the only source of the Owner role (ADR 0014): resolved per request, so adding or
+    # removing an owner takes effect immediately.
+    owned = session.scalars(
+        select(ApplicationOwner.application_id)
+        .join(Application, Application.id == ApplicationOwner.application_id)
+        .where(ApplicationOwner.person_oid == ident.oid, Application.status != "retired")
+    ).all()
+    for app_id in owned:
+        app_roles.setdefault(app_id, set()).add(AppRole.OWNER)
     if ident.groups:
-        apps = session.scalars(select(Application).where(Application.status != "retired")).all()
-        for app in apps:
-            roles: set[str] = set()
-            if app.owner_group_id and app.owner_group_id in ident.groups:
-                roles.add(AppRole.OWNER)
-            if app.member_group_id and app.member_group_id in ident.groups:
-                roles.add(AppRole.ASSIGNEE)
-            if app.auditor_group_id and app.auditor_group_id in ident.groups:
-                roles.add(AppRole.AUDITOR)
-            if roles:
-                app_roles.setdefault(app.id, set()).update(roles)
+        auditor_apps = session.scalars(
+            select(Application.id).where(
+                Application.status != "retired", Application.auditor_group_id.in_(ident.groups)
+            )
+        ).all()
+        for app_id in auditor_apps:
+            app_roles.setdefault(app_id, set()).add(AppRole.AUDITOR)
     for grant in grants:
-        if grant.application_id is not None:
-            app_roles.setdefault(grant.application_id, set()).add(grant.role)
+        # Retired grant roles (assignee, app_owner) no longer authorise anything.
+        if grant.application_id is not None and grant.role == AppRole.AUDITOR:
+            app_roles.setdefault(grant.application_id, set()).add(AppRole.AUDITOR)
 
     return Principal(
         oid=ident.oid,

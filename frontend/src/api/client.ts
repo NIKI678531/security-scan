@@ -108,6 +108,7 @@ async function sendJson<T>(method: string, path: string, body?: unknown): Promis
 
 export const apiPost = <T>(path: string, body?: unknown) => sendJson<T>("POST", path, body);
 export const apiPatch = <T>(path: string, body?: unknown) => sendJson<T>("PATCH", path, body);
+export const apiPut = <T>(path: string, body?: unknown) => sendJson<T>("PUT", path, body);
 export const apiDelete = <T = void>(path: string) => sendJson<T>("DELETE", path);
 
 function filenameFrom(disposition: string | null, fallback: string): string {

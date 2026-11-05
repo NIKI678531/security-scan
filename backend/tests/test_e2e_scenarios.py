@@ -23,7 +23,6 @@ from sscc.models import (
     ScanRun,
 )
 from sscc.schemas import (
-    AssignRequest,
     EvidenceRequest,
     ExceptionCreateRequest,
     ExceptionDecisionRequest,
@@ -60,15 +59,20 @@ def test_2_next_day_same_issue_only_adds_observation(importer: Importer) -> None
     assert sast[0].last_seen_at == utc(2026, 10, 6)
 
 
-def _assign_fix_retest(s, finding: Finding, when) -> None:  # type: ignore[no-untyped-def]
-    admin, dev = persona(s, "sec-admin"), persona(s, "df2-dev")
+def _start_fix_retest(s, finding: Finding, when) -> None:  # type: ignore[no-untyped-def]
+    """Security/IT triages; the Application Owner starts remediation, adds fix evidence, asks for retest."""
+    admin, owner = persona(s, "sec-admin"), persona(s, "df2-owner")
     with frozen_time(when):
-        FindingService(s, admin).assign(
-            finding.id,
-            AssignRequest(row_version=finding.row_version, assignee_oid=dev.oid, assignee_name=dev.name),
+        FindingService(s, admin).transition(
+            finding.id, TransitionRequest(row_version=finding.row_version, to_status="triage")
         )
         s.commit()
-        svc = FindingService(s, dev)
+        s.refresh(finding)
+        FindingService(s, owner).transition(
+            finding.id, TransitionRequest(row_version=finding.row_version, to_status="in_remediation")
+        )
+        s.commit()
+        svc = FindingService(s, owner)
         svc.add_evidence(
             finding.id,
             EvidenceRequest(type="pull_request", uri="https://github.com/csop-ai/datafabric2/pull/1"),
@@ -85,7 +89,7 @@ def test_3_fix_retest_and_close(importer: Importer) -> None:
     s = importer.session
     importer.ci(utc(2026, 10, 5), [SQL])
     finding = s.scalars(select(Finding).where(Finding.finding_type == "sast")).one()
-    _assign_fix_retest(s, finding, utc(2026, 10, 5, 6))
+    _start_fix_retest(s, finding, utc(2026, 10, 5, 6))
     assert finding.status == FindingStatus.READY_FOR_RETEST
 
     admin = persona(s, "sec-admin")
@@ -107,14 +111,14 @@ def test_3_fix_retest_and_close(importer: Importer) -> None:
     s.refresh(finding)
     assert finding.status == FindingStatus.READY_FOR_RETEST  # never auto-closed
 
-    dev = persona(s, "df2-dev")
+    owner = persona(s, "df2-owner")
     with pytest.raises(Exception, match="403"):
-        FindingService(s, dev).transition(
+        FindingService(s, owner).transition(
             finding.id,
             TransitionRequest(
                 row_version=finding.row_version,
                 to_status="closed",
-                reason="assignee tries to close",
+                reason="owner tries to close",
                 confirm=True,
             ),
         )

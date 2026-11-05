@@ -1,4 +1,5 @@
-"""Reports & Audit (plan 12.5), plus administrator configuration (holidays)."""
+"""Reports & Audit (plan 12.5). Holiday maintenance and on-demand audit-chain checks were removed with the
+System page (ADR 0013); the Worker verifies the chain daily and ``worker verify-audit-chain`` remains."""
 
 from __future__ import annotations
 
@@ -10,13 +11,13 @@ from sqlalchemy.orm import Session
 
 from sscc import telemetry
 from sscc.audit import service as audit
-from sscc.authorization.policy import Cap, can, require, visible_application_ids
+from sscc.authorization.policy import Cap, can, visible_application_ids
 from sscc.db import get_session
 from sscc.identity.dependencies import get_principal
 from sscc.identity.principal import Principal
-from sscc.models import AuditEvent, Holiday
+from sscc.models import AuditEvent
 from sscc.reports.service import CATALOGUE, ReportBuilder, render_csv, render_pdf
-from sscc.schemas import AuditEventOut, HolidayIn, HolidayOut, Page, ReportDescriptor
+from sscc.schemas import AuditEventOut, Page, ReportDescriptor
 from sscc.timeutil import HKT
 
 router = APIRouter(prefix="/api", tags=["reports"])
@@ -108,71 +109,3 @@ def audit_events(
     return Page(
         items=[AuditEventOut.model_validate(r) for r in rows], total=total, page=page, page_size=page_size
     )
-
-
-@router.get("/admin/audit-chain")
-def verify_audit_chain(
-    principal: Principal = Depends(get_principal), session: Session = Depends(get_session)
-) -> dict[str, object]:
-    if not (principal.is_security_admin or principal.is_global_auditor):
-        raise HTTPException(403, "audit access required")
-    result = audit.verify_chain(session)
-    return {
-        "ok": result.ok,
-        "checked": result.checked,
-        "first_bad_event_id": result.first_bad_event_id,
-        "reason": result.reason,
-    }
-
-
-@router.get("/admin/holidays", response_model=list[HolidayOut])
-def holidays(
-    year: int | None = Query(default=None, ge=2000, le=2100),
-    principal: Principal = Depends(get_principal),
-    session: Session = Depends(get_session),
-) -> list[HolidayOut]:
-    stmt = select(Holiday).order_by(Holiday.day)
-    if year:
-        stmt = stmt.where(Holiday.day >= date(year, 1, 1), Holiday.day <= date(year, 12, 31))
-    return [HolidayOut.model_validate(h) for h in session.scalars(stmt)]
-
-
-@router.post("/admin/holidays", response_model=HolidayOut, status_code=201)
-def add_holiday(
-    body: HolidayIn, principal: Principal = Depends(get_principal), session: Session = Depends(get_session)
-) -> HolidayOut:
-    require(principal, Cap.CONFIGURE_POLICY, None)
-    if session.get(Holiday, body.day) is not None:
-        raise HTTPException(409, "holiday already exists")
-    holiday = Holiday(day=body.day, name=body.name, source="company", created_by=principal.label())
-    session.add(holiday)
-    audit.record(
-        session,
-        principal,
-        "policy.holiday_added",
-        "holiday",
-        body.day.isoformat(),
-        details={"name": body.name},
-    )
-    session.commit()
-    return HolidayOut.model_validate(holiday)
-
-
-@router.delete("/admin/holidays/{day}", status_code=204)
-def remove_holiday(
-    day: date, principal: Principal = Depends(get_principal), session: Session = Depends(get_session)
-) -> None:
-    require(principal, Cap.CONFIGURE_POLICY, None)
-    holiday = session.get(Holiday, day)
-    if holiday is None:
-        raise HTTPException(404, "not found")
-    audit.record(
-        session,
-        principal,
-        "policy.holiday_removed",
-        "holiday",
-        day.isoformat(),
-        details={"name": holiday.name, "source": holiday.source},
-    )
-    session.delete(holiday)  # calendar configuration, fully audited; findings keep their computed deadlines
-    session.commit()

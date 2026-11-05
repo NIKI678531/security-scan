@@ -61,10 +61,11 @@ def session() -> Iterator[Session]:
 
 @pytest.fixture
 def registry(session: Session) -> Session:
-    load_registry(session, DEMO_REGISTRY)
+    """Demo registry: datafabric2 (owners df2-owner + df2-coowner) and payments-portal (owner pay-owner)."""
     for persona in DEV_PERSONAS.values():
         session.add(Person(entra_oid=persona.oid, display_name=persona.name, email=persona.email))
-    session.commit()
+    session.flush()
+    load_registry(session, DEMO_REGISTRY)
     return session
 
 

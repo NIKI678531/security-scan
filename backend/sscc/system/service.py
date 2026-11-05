@@ -1,25 +1,23 @@
-"""System / Data Sync status, job queue administration and SQLite backup (spec 0001).
+"""Sync health and SQLite backup (spec 0001; manual System page removed by ADR 0013).
 
-State keys written by the worker live in ``sync_state``; this module only reads them and adds the
-filesystem facts (database size, artifact directory, backups) that the worker never records.
+State keys written by the worker live in ``sync_state``; the Overview badge reads the reconcile keys and the
+Worker / CLI run the backup.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select, text
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from sscc.config import Settings
-from sscc.models import Job, SyncState
+from sscc.models import SyncState
 from sscc.timeutil import utcnow
 
 log = logging.getLogger(__name__)
@@ -83,105 +81,6 @@ def health_summary(session: Session, settings: Settings) -> dict[str, Any]:
     }
 
 
-# --------------------------------------------------------------------------- status
-
-
-def _dir_usage(path: Path) -> tuple[int, int]:
-    if not path.exists():
-        return 0, 0
-    total = count = 0
-    for p in path.rglob("*"):
-        if p.is_file():
-            count += 1
-            total += p.stat().st_size
-    return total, count
-
-
-def _file_size(path: Path | None) -> int | None:
-    if path is None or not path.exists():
-        return None
-    return path.stat().st_size
-
-
-def _schema_version(session: Session) -> str | None:
-    try:
-        return session.execute(text("SELECT version_num FROM alembic_version")).scalar()
-    except SQLAlchemyError:
-        session.rollback()
-        return None
-
-
-def sync_status(session: Session, settings: Settings) -> dict[str, Any]:
-    now = utcnow()
-    last = _dt(state(session, KEY_LAST_RECONCILE_AT))
-    failures = int(state(session, KEY_RECONCILE_FAILURES) or 0)
-    rate = state(session, KEY_GITHUB_RATE_REMAINING)
-    consistency_raw = state(session, KEY_LAST_CONSISTENCY_RESULT)
-    db_path = Path(settings.sqlite_path) if settings.sqlite_path else None
-    artifact_bytes, artifact_files = (
-        _dir_usage(Path(settings.blob_local_dir)) if settings.blob_backend == "local" else (0, 0)
-    )
-    backup_bytes = state(session, KEY_LAST_BACKUP_BYTES)
-    return {
-        "github": {
-            "credential": settings.github_credential,
-            "configured": settings.github_credential != "none",
-            "org": settings.github_org,
-            "rate_limit_remaining": int(rate) if rate is not None else None,
-            "last_error": state(session, KEY_LAST_RECONCILE_ERROR) or None,
-        },
-        "sync": {
-            "last_reconcile_at": last,
-            "next_reconcile_at": (
-                last + timedelta(minutes=settings.reconcile_interval_minutes) if last else None
-            ),
-            "interval_minutes": settings.reconcile_interval_minutes,
-            "lookback_hours": settings.reconcile_lookback_hours,
-            "consecutive_failures": failures,
-            "health": sync_health(last, failures, settings.reconcile_interval_minutes, now),
-            "last_consistency_check_at": _dt(state(session, KEY_LAST_CONSISTENCY_AT)),
-            "last_consistency_result": json.loads(consistency_raw) if consistency_raw else None,
-        },
-        "storage": {
-            "engine": "sqlite" if settings.is_sqlite else "sql",
-            "database_path": str(db_path) if db_path else None,
-            "database_bytes": _file_size(db_path),
-            "wal_bytes": _file_size(db_path.with_name(db_path.name + "-wal")) if db_path else None,
-            "schema_version": _schema_version(session),
-            "artifact_dir": settings.blob_local_dir if settings.blob_backend == "local" else None,
-            "artifact_bytes": artifact_bytes,
-            "artifact_files": artifact_files,
-            "backup_dir": settings.backup_dir if settings.is_sqlite else None,
-            "last_backup_at": _dt(state(session, KEY_LAST_BACKUP_AT)),
-            "last_backup_path": state(session, KEY_LAST_BACKUP_PATH),
-            "last_backup_bytes": int(backup_bytes) if backup_bytes else None,
-        },
-        "generated_at": now,
-    }
-
-
-# --------------------------------------------------------------------------- jobs
-
-
-def job_summary(session: Session) -> dict[str, Any]:
-    counts = dict(session.execute(select(Job.status, func.count(Job.id)).group_by(Job.status)).all())
-    oldest = session.scalar(select(func.min(Job.available_at)).where(Job.status == "pending"))
-    dead = session.scalars(select(Job).where(Job.status == "dead").order_by(Job.finished_at.desc())).all()
-    return {
-        "counts": {k: int(counts.get(k, 0)) for k in ("pending", "running", "done", "dead")},
-        "oldest_pending_age_s": round((utcnow() - oldest).total_seconds()) if oldest else None,
-        "dead": dead,
-    }
-
-
-def retry_dead_job(job: Job) -> None:
-    job.status = "pending"
-    job.attempts = 0
-    job.available_at = utcnow()
-    job.locked_until = None
-    job.finished_at = None
-
-
 # --------------------------------------------------------------------------- backup
 
 
@@ -212,13 +111,15 @@ def backup_database(session: Session, settings: Settings, now: datetime | None =
     target = target_dir / f"sscc-{now.strftime('%Y%m%d-%H%M%S')}.db"
     if target.exists():
         target.unlink()
-    # Separate connection: VACUUM INTO cannot run inside a transaction.
-    with sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True) as conn:
+    # Separate connection: VACUUM INTO cannot run inside a transaction. ``closing`` matters: sqlite3's own
+    # context manager only ends the transaction, and an open handle blocks pruning on Windows.
+    with closing(sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)) as conn:
         conn.execute("VACUUM INTO ?", (target.as_posix(),))
-    with sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True) as check:
-        if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            target.unlink(missing_ok=True)
-            raise BackupUnavailable("backup failed integrity_check")
+    with closing(sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True)) as check:
+        healthy = check.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    if not healthy:
+        target.unlink(missing_ok=True)
+        raise BackupUnavailable("backup failed integrity_check")
     size = target.stat().st_size
     removed: list[str] = []
     others = sorted(

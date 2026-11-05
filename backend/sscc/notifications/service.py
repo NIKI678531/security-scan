@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from sscc.config import get_settings
 from sscc.domain import NotificationEvent, Severity
-from sscc.models import Application, Finding, Notification, Person, ScanRun
+from sscc.models import Application, Finding, Notification, ScanRun
 
 IMMEDIATE_EMAIL_EVENTS = {
     NotificationEvent.SLA_OVERDUE,
@@ -37,17 +37,17 @@ def dedupe_key(event: str, target: str, recipient: Recipient, window: str) -> st
     return hashlib.sha256(material.encode()).hexdigest()
 
 
+def owner_recipients(app: Application) -> list[Recipient]:
+    """Application Owners with an e-mail address, de-duplicated (ADR 0014)."""
+    emails = [o.person.email.lower() for o in app.owners if o.person.email]
+    return [Recipient("email", e) for e in dict.fromkeys(emails)]
+
+
 def finding_recipients(
     session: Session, finding: Finding, app: Application, *, include_security: bool
 ) -> list[Recipient]:
     settings = get_settings()
-    out: list[Recipient] = []
-    if finding.assignee_oid:
-        person = session.get(Person, finding.assignee_oid)
-        if person and person.email:
-            out.append(Recipient("email", person.email))
-    if app.technical_owner_email:
-        out.append(Recipient("email", app.technical_owner_email))
+    out: list[Recipient] = owner_recipients(app)
     if include_security and settings.security_team_email:
         out.append(Recipient("email", settings.security_team_email))
     if app.teams_webhook_secret_name:
@@ -62,9 +62,9 @@ def platform_recipients(app: Application | None) -> list[Recipient]:
     out = [Recipient("email", settings.security_team_email)] if settings.security_team_email else []
     if settings.security_teams_webhook_url.get_secret_value():
         out.append(Recipient("teams", "security"))
-    if app and app.technical_owner_email:
-        out.append(Recipient("email", app.technical_owner_email))
-    return out
+    if app:
+        out.extend(owner_recipients(app))
+    return list(dict.fromkeys(out))
 
 
 def emit(

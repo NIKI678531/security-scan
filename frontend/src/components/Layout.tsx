@@ -3,18 +3,16 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useMe } from "../api/hooks";
 import { useAuth } from "../auth/context";
-import { useAccess } from "../lib/access";
 import { ROLE_LABEL } from "../lib/vocab";
 
-type NavIconName = "overview" | "runs" | "findings" | "applications" | "reports" | "system";
+type NavIconName = "overview" | "findings" | "applications" | "reports";
 
-const NAV: Array<{ to: string; label: string; end?: boolean; icon: NavIconName; adminOnly?: boolean }> = [
+/** Same four entries for every role (ADR 0013). */
+const NAV: Array<{ to: string; label: string; end?: boolean; icon: NavIconName }> = [
   { to: "/", label: "Overview", end: true, icon: "overview" },
-  { to: "/scan-runs", label: "Scan Runs", icon: "runs" },
   { to: "/findings", label: "Findings", icon: "findings" },
   { to: "/applications", label: "Applications", icon: "applications" },
   { to: "/reports", label: "Reports & Audit", icon: "reports" },
-  { to: "/system", label: "System", icon: "system", adminOnly: true },
 ];
 
 function NavIcon({ name }: { name: NavIconName }) {
@@ -25,14 +23,6 @@ function NavIcon({ name }: { name: NavIconName }) {
         <rect x="14" y="3" width="7" height="7" rx="1" />
         <rect x="3" y="14" width="7" height="7" rx="1" />
         <rect x="14" y="14" width="7" height="7" rx="1" />
-      </>
-    ),
-    runs: (
-      <>
-        <path d="M12 3a9 9 0 1 0 9 9" />
-        <path d="M12 7v5l3 2" />
-        <path d="M17 3h4v4" />
-        <path d="m21 3-4 4" />
       </>
     ),
     findings: (
@@ -58,12 +48,6 @@ function NavIcon({ name }: { name: NavIconName }) {
         <path d="M9 17h6" />
       </>
     ),
-    system: (
-      <>
-        <circle cx="12" cy="12" r="3" />
-        <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
-      </>
-    ),
   };
 
   return (
@@ -77,7 +61,6 @@ function roleSummary(globalRole: string, appRoles: Record<string, string[]>): st
   if (globalRole && globalRole !== "none") return ROLE_LABEL[globalRole] ?? globalRole;
   const roles = new Set(Object.values(appRoles).flat());
   if (roles.has("app_owner")) return "Application Owner";
-  if (roles.has("assignee")) return "Assignee";
   if (roles.has("auditor")) return "Auditor (scoped)";
   return "No role assigned";
 }
@@ -168,13 +151,12 @@ function TopBar({ navOpen, onToggleNav }: { navOpen: boolean; onToggleNav: () =>
 }
 
 function SideNavigation({ open, onNavigate, onClose }: { open: boolean; onNavigate: () => void; onClose: () => void }) {
-  const { isAdmin } = useAccess();
   return (
     <>
     <aside id="workspace-navigation" className={`sidebar${open ? " open" : ""}`} aria-label="Workspace navigation">
       <div className="sidebar__label">Workspace</div>
       <nav className="topnav" aria-label="Primary">
-        {NAV.filter((item) => !item.adminOnly || isAdmin).map((item) => (
+        {NAV.map((item) => (
           <NavLink key={item.to} to={item.to} end={item.end} title={item.label} onClick={onNavigate} className={({ isActive }) => (isActive ? "active" : undefined)}>
             <NavIcon name={item.icon} />
             <span className="nav-title">{item.label}</span>
@@ -218,20 +200,17 @@ export interface Crumb {
   to?: string;
 }
 
+/** One title per page; no subtitle or explanatory text under it (ADR 0011). */
 export function PageHeader({
   title,
   crumbs,
-  subtitle,
   actions,
   badges,
-  eyebrow,
 }: {
   title: ReactNode;
   crumbs?: Crumb[];
-  subtitle?: ReactNode;
   actions?: ReactNode;
   badges?: ReactNode;
-  eyebrow?: ReactNode;
 }) {
   return (
     <header className="page-header">
@@ -252,12 +231,10 @@ export function PageHeader({
       )}
       <div className="page-header__row">
         <div className="page-header__copy">
-          {eyebrow && <div className="page-eyebrow">{eyebrow}</div>}
           <div className="row-wrap">
             <h1 className="page-title">{title}</h1>
             {badges}
           </div>
-          {subtitle && <div className="page-sub">{subtitle}</div>}
         </div>
         {actions && <div className="page-actions">{actions}</div>}
       </div>

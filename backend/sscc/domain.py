@@ -33,7 +33,6 @@ SEVERITY_RANK: dict[str, int] = {
 class FindingStatus(StrEnum):
     NEW = "new"
     TRIAGE = "triage"
-    ASSIGNED = "assigned"
     IN_REMEDIATION = "in_remediation"
     READY_FOR_RETEST = "ready_for_retest"
     CLOSED = "closed"
@@ -44,19 +43,41 @@ class FindingStatus(StrEnum):
     INVALIDATED = "invalidated"
 
 
+# Retired by ADR 0014. Still present in status_history / audit_events written before the ownership
+# migration; never a current status afterwards.
+LEGACY_ASSIGNED = "assigned"
+
 OPEN_STATUSES: frozenset[str] = frozenset(
     {
         FindingStatus.NEW,
         FindingStatus.TRIAGE,
-        FindingStatus.ASSIGNED,
         FindingStatus.IN_REMEDIATION,
         FindingStatus.READY_FOR_RETEST,
         FindingStatus.REOPENED,
     }
 )
 
+# Open statuses as they may appear when replaying history (legacy Assigned was open).
+HISTORICAL_OPEN_STATUSES: frozenset[str] = OPEN_STATUSES | {LEGACY_ASSIGNED}
+
 # Statuses where the SLA clock is running (Risk Accepted / False Positive pause it by definition).
 SLA_ACTIVE_STATUSES = OPEN_STATUSES
+
+REMEDIATION_TO_DO: frozenset[str] = frozenset(
+    {FindingStatus.NEW, FindingStatus.TRIAGE, FindingStatus.REOPENED}
+)
+REMEDIATION_IN_PROGRESS: frozenset[str] = frozenset(
+    {FindingStatus.IN_REMEDIATION, FindingStatus.READY_FOR_RETEST}
+)
+REMEDIATION_DONE: frozenset[str] = frozenset(
+    {
+        FindingStatus.CLOSED,
+        FindingStatus.FALSE_POSITIVE,
+        FindingStatus.RISK_ACCEPTED,
+        FindingStatus.DUPLICATE,
+        FindingStatus.INVALIDATED,
+    }
+)
 
 
 class DQStatus(StrEnum):
@@ -100,9 +121,15 @@ class GlobalRole(StrEnum):
 
 
 class AppRole(StrEnum):
-    OWNER = "app_owner"
-    ASSIGNEE = "assignee"
+    OWNER = "app_owner"  # derived from application_owners only (ADR 0014)
     AUDITOR = "auditor"
+
+
+# user_roles grants that no longer authorise anything (ADR 0014); the ownership migration revokes them.
+RETIRED_GRANT_ROLES: frozenset[str] = frozenset({"assignee", "app_owner"})
+
+MIN_OWNERS = 1
+MAX_OWNERS = 2
 
 
 class ExceptionType(StrEnum):

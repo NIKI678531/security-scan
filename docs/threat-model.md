@@ -64,8 +64,9 @@
 | S | Dev persona header (`X-SSCC-Dev-User`) abused in a deployed environment | `SSCC_AUTH_MODE=dev` rejected at start-up when `SSCC_ENVIRONMENT` is `uat`/`production`; image defaults to `production` so a misconfigured container fails closed | L |
 | T | Lost updates / race on state changes | Optimistic concurrency (`row_version`) → 409 | L |
 | R | User denies an approval/closure | Append-only status history, decisions and audit hash chain (ADR 0005) with request ID and IP | L |
-| I | **IDOR / cross-Application read** (Owner/Assignee reading another Application's findings, runs, exports, evidence) | Server-side scope check on every query (`visible_application_ids`) and object (`require_view` → **404** to avoid existence oracle); list endpoints filter in SQL; negative authorisation tests per role (plan Phase 2) | L |
-| E | Assignee closing, approving FP/RA, bulk-closing | Capability matrix (see `rbac-matrix.md`); Close/FP/Invalidate/Merge/Replay are Security-Admin-only; Risk Accepted requires Owner **and** Security approvals; bulk endpoint only allows assign/priority/retest | L |
+| I | **IDOR / cross-Application read** (Owner reading another Application's findings, runs, portfolio aggregates, exports, evidence) | Server-side scope check on every query (`visible_application_ids`) and object (`require_view` → **404** to avoid existence oracle); list endpoints filter in SQL; negative authorisation tests per role (plan Phase 2) | L |
+| E | Owner closing, approving FP/RA alone, bulk-closing, or making themselves / others Owners | Capability matrix (see `rbac-matrix.md`); Close/FP/Invalidate/Merge/Replay and `PUT /api/applications/{id}/owners` are Security-Admin-only; Risk Accepted requires Owner **and** Security approvals; bulk endpoint only allows priority/retest; legacy `assignee`/`app_owner` grants and Entra member/owner groups no longer grant anything (ADR-0014) | L |
+| E | High-privilege admin endpoints (manual sync, job retry, backup, holidays) abused | Removed from the API (ADR-0013); the equivalent operations exist only as Worker schedules and local CLI | L |
 | E | Mass assignment (e.g. Owner setting `status` / `tracking_mode` on Application) | Pydantic request models; admin-only fields checked server-side | L |
 | D | API abuse | Per-principal rate limit (`SSCC_RATE_LIMIT_PER_MINUTE`), pagination caps, Container Apps scale limits | M |
 
@@ -109,7 +110,7 @@
 
 IDOR and cross-Application access · export/evidence bypass · webhook forgery and replay · malicious
 SARIF/JSON, zip bomb and path traversal · stored XSS, CSV injection, Markdown/HTML injection · secret leakage
-and log redaction · privilege escalation (assignee → close/approve) · GitHub App permission check.
+and log redaction · privilege escalation (owner → close/approve/change owners; legacy assignee grant → any capability) · GitHub App permission check.
 
 ## 4. Open items
 

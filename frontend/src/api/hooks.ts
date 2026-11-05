@@ -6,13 +6,11 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 
-import { apiDelete, apiGet, apiPatch, apiPost, type QueryParams } from "./client";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, type QueryParams } from "./client";
 import type {
-  AdminJobOut,
   ApplicationDetailOut,
-  AuditChainOut,
-  BackupOut,
-  ApplicationOut,
+  ApplicationPortfolioItem,
+  ApplicationRemediationBoardOut,
   ApplicationUpdate,
   AuditEventOut,
   BulkRequest,
@@ -21,38 +19,44 @@ import type {
   ExceptionDecisionRequest,
   ExceptionOut,
   FindingDetailOut,
+  FindingGroupOut,
   FindingOut,
-  HolidayOut,
   JobOut,
-  JobQueueOut,
   MeOut,
   OverviewOut,
+  OwnersUpdate,
+  OwnerWorkloadOut,
   Page,
   PersonOut,
   ReportDescriptor,
+  RunHealthItem,
   SavedViewIn,
   SavedViewOut,
   ScanRunDetailOut,
   ScanRunOut,
   SyncHealthOut,
-  SystemStatusOut,
 } from "./types";
 
 export const qk = {
   config: ["config"] as const,
   me: ["me"] as const,
   overview: (params: QueryParams) => ["overview", params] as const,
+  runHealth: (applicationId: string) => ["run-health", applicationId] as const,
   scanRuns: (params: QueryParams) => ["scan-runs", params] as const,
   scanRun: (id: number) => ["scan-run", id] as const,
   findings: (params: QueryParams) => ["findings", params] as const,
+  findingGroups: (params: QueryParams) => ["finding-groups", params] as const,
   finding: (id: number) => ["finding", id] as const,
   exceptions: (params: QueryParams) => ["exceptions", params] as const,
   applications: ["applications"] as const,
+  remediationBoard: (params: QueryParams) => ["remediation-board", params] as const,
+  ownerWorkloads: ["owner-workloads"] as const,
   application: (id: string) => ["application", id] as const,
   reports: ["reports"] as const,
   audit: (params: QueryParams) => ["audit-events", params] as const,
   savedViews: ["saved-views"] as const,
-  people: (params: QueryParams) => ["people", params] as const,
+  people: (q: string) => ["people", q] as const,
+  syncHealth: ["system-health"] as const,
 };
 
 type Opts<T> = Omit<UseQueryOptions<T, Error>, "queryKey" | "queryFn">;
@@ -75,11 +79,20 @@ export const useOverview = (params: QueryParams) =>
     placeholderData: keepPreviousData,
   });
 
-export const useScanRuns = (params: QueryParams) =>
+/** Latest default-branch run per required workflow of one Application (spec 0002). */
+export const useRunHealth = (applicationId: string) =>
+  useQuery({
+    queryKey: qk.runHealth(applicationId),
+    queryFn: () => apiGet<RunHealthItem[]>("/api/run-health", { application_id: applicationId }),
+    enabled: Boolean(applicationId),
+  });
+
+export const useScanRuns = (params: QueryParams, enabled = true) =>
   useQuery({
     queryKey: qk.scanRuns(params),
     queryFn: () => apiGet<Page<ScanRunOut>>("/api/scan-runs", params),
     placeholderData: keepPreviousData,
+    enabled,
   });
 
 export const useScanRun = (id: number) =>
@@ -96,14 +109,24 @@ export function useReplayRun(id: number) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: qk.scanRun(id) });
       void client.invalidateQueries({ queryKey: ["scan-runs"] });
+      void client.invalidateQueries({ queryKey: ["run-health"] });
     },
   });
 }
 
-export const useFindings = (params: QueryParams) =>
+export const useFindings = (params: QueryParams, enabled = true) =>
   useQuery({
     queryKey: qk.findings(params),
     queryFn: () => apiGet<Page<FindingOut>>("/api/findings", params),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+
+/** Findings grouped by Application, paginated by group (spec 0002). */
+export const useFindingGroups = (params: QueryParams) =>
+  useQuery({
+    queryKey: qk.findingGroups(params),
+    queryFn: () => apiGet<Page<FindingGroupOut>>("/api/findings/groups", params),
     placeholderData: keepPreviousData,
   });
 
@@ -114,15 +137,7 @@ export const useFinding = (id: number) =>
     enabled: Number.isFinite(id),
   });
 
-export type FindingAction =
-  | "assign"
-  | "transition"
-  | "priority"
-  | "evidence"
-  | "retest"
-  | "exceptions"
-  | "merge"
-  | "split";
+export type FindingAction = "transition" | "priority" | "evidence" | "retest" | "exceptions" | "merge" | "split";
 
 /** All single-finding writes return the refreshed FindingDetailOut. */
 export function useFindingAction(id: number) {
@@ -133,25 +148,9 @@ export function useFindingAction(id: number) {
     onSuccess: (detail) => {
       client.setQueryData(qk.finding(id), detail);
       void client.invalidateQueries({ queryKey: ["findings"] });
+      void client.invalidateQueries({ queryKey: ["finding-groups"] });
       void client.invalidateQueries({ queryKey: ["exceptions"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
-    },
-  });
-}
-
-/** Inline assignment from a list row (needs the row's own id). */
-export function useAssignFromList() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (vars: { id: number; row_version: number; assignee_oid: string; assignee_name: string }) =>
-      apiPost<FindingDetailOut>(`/api/findings/${vars.id}/assign`, {
-        row_version: vars.row_version,
-        assignee_oid: vars.assignee_oid,
-        assignee_name: vars.assignee_name,
-      }),
-    onSuccess: (detail) => {
-      client.setQueryData(qk.finding(detail.id), detail);
-      void client.invalidateQueries({ queryKey: ["findings"] });
     },
   });
 }
@@ -162,6 +161,7 @@ export function useBulkAction() {
     mutationFn: (body: BulkRequest) => apiPost<BulkResult>("/api/findings/bulk", body),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ["findings"] });
+      void client.invalidateQueries({ queryKey: ["finding-groups"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
     },
   });
@@ -182,13 +182,31 @@ export function useDecideException() {
       void client.invalidateQueries({ queryKey: ["exceptions"] });
       void client.invalidateQueries({ queryKey: qk.finding(result.finding_id) });
       void client.invalidateQueries({ queryKey: ["findings"] });
+      void client.invalidateQueries({ queryKey: ["finding-groups"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
     },
   });
 }
 
 export const useApplications = () =>
-  useQuery({ queryKey: qk.applications, queryFn: () => apiGet<ApplicationOut[]>("/api/applications") });
+  useQuery({
+    queryKey: qk.applications,
+    queryFn: () => apiGet<ApplicationPortfolioItem[]>("/api/applications"),
+  });
+
+/** Read-only Jira-style Finding lanes grouped inside each Application (spec 0003). */
+export const useRemediationBoard = (params: QueryParams) =>
+  useQuery({
+    queryKey: qk.remediationBoard(params),
+    queryFn: () => apiGet<Page<ApplicationRemediationBoardOut>>("/api/applications/remediation-board", params),
+    placeholderData: keepPreviousData,
+  });
+
+export const useOwnerWorkloads = () =>
+  useQuery({
+    queryKey: qk.ownerWorkloads,
+    queryFn: () => apiGet<OwnerWorkloadOut[]>("/api/applications/owner-workloads"),
+  });
 
 export const useApplication = (id: string) =>
   useQuery({
@@ -206,6 +224,25 @@ export function useUpdateApplication(id: string) {
       client.setQueryData(qk.application(id), detail);
       void client.invalidateQueries({ queryKey: qk.applications });
     },
+  });
+}
+
+/** Replace the Application Owners (1-2 people, Security Admin only; ADR 0014). */
+export function useSetOwners(id: string) {
+  const client = useQueryClient();
+  const invalidate = () => {
+    void client.invalidateQueries({ queryKey: qk.applications });
+    void client.invalidateQueries({ queryKey: ["remediation-board"] });
+    void client.invalidateQueries({ queryKey: qk.application(id) });
+    void client.invalidateQueries({ queryKey: qk.ownerWorkloads });
+    void client.invalidateQueries({ queryKey: ["overview"] });
+    void client.invalidateQueries({ queryKey: ["finding-groups"] });
+  };
+  return useMutation({
+    mutationFn: (body: OwnersUpdate) =>
+      apiPut<ApplicationPortfolioItem>(`/api/applications/${encodeURIComponent(id)}/owners`, body),
+    onSuccess: invalidate,
+    onError: invalidate,
   });
 }
 
@@ -238,100 +275,19 @@ export function useDeleteSavedView() {
   });
 }
 
-export const usePeople = (q: string, applicationId?: string | null) =>
+/** People directory for the owner picker - Security Admin only (spec 0002). */
+export const usePeople = (q: string, enabled = true) =>
   useQuery({
-    queryKey: qk.people({ q, application_id: applicationId ?? undefined }),
-    queryFn: () => apiGet<PersonOut[]>("/api/people", { q, application_id: applicationId ?? undefined }),
+    queryKey: qk.people(q),
+    queryFn: () => apiGet<PersonOut[]>("/api/people", { q }),
     staleTime: 60_000,
+    enabled,
   });
-
-// --------------------------------------------------------------------------- system (spec 0001)
-
-export const qkSystem = {
-  health: ["system-health"] as const,
-  status: ["system-status"] as const,
-  jobs: ["system-jobs"] as const,
-  auditChain: ["audit-chain"] as const,
-  holidays: ["holidays"] as const,
-};
 
 export const useSyncHealth = () =>
   useQuery({
-    queryKey: qkSystem.health,
+    queryKey: qk.syncHealth,
     queryFn: () => apiGet<SyncHealthOut>("/api/system/health"),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });
-
-export const useSystemStatus = (enabled = true) =>
-  useQuery({
-    queryKey: qkSystem.status,
-    queryFn: () => apiGet<SystemStatusOut>("/api/admin/sync-status"),
-    enabled,
-    refetchInterval: 30_000,
-  });
-
-export const useAdminJobs = (enabled = true) =>
-  useQuery({
-    queryKey: qkSystem.jobs,
-    queryFn: () => apiGet<JobQueueOut>("/api/admin/jobs"),
-    enabled,
-    refetchInterval: 30_000,
-  });
-
-export const useAuditChain = (enabled = true) =>
-  useQuery({
-    queryKey: qkSystem.auditChain,
-    queryFn: () => apiGet<AuditChainOut>("/api/admin/audit-chain"),
-    enabled,
-    staleTime: 5 * 60_000,
-  });
-
-export const useHolidays = (enabled = true) =>
-  useQuery({ queryKey: qkSystem.holidays, queryFn: () => apiGet<HolidayOut[]>("/api/admin/holidays"), enabled });
-
-function useInvalidateSystem() {
-  const client = useQueryClient();
-  return () => {
-    void client.invalidateQueries({ queryKey: qkSystem.status });
-    void client.invalidateQueries({ queryKey: qkSystem.jobs });
-    void client.invalidateQueries({ queryKey: qkSystem.health });
-  };
-}
-
-export function useSyncNow() {
-  const invalidate = useInvalidateSystem();
-  return useMutation({
-    mutationFn: (lookbackHours: 48 | 168) => apiPost<JobOut>("/api/admin/sync", { lookback_hours: lookbackHours }),
-    onSuccess: invalidate,
-  });
-}
-
-export function useRetryJob() {
-  const invalidate = useInvalidateSystem();
-  return useMutation({
-    mutationFn: (id: number) => apiPost<AdminJobOut>(`/api/admin/jobs/${id}/retry`, {}),
-    onSuccess: invalidate,
-  });
-}
-
-export function useBackupNow() {
-  const invalidate = useInvalidateSystem();
-  return useMutation({ mutationFn: () => apiPost<BackupOut>("/api/admin/backup", {}), onSuccess: invalidate });
-}
-
-export function useAddHoliday() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (body: { day: string; name: string }) => apiPost<HolidayOut>("/api/admin/holidays", body),
-    onSuccess: () => void client.invalidateQueries({ queryKey: qkSystem.holidays }),
-  });
-}
-
-export function useRemoveHoliday() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (day: string) => apiDelete(`/api/admin/holidays/${day}`),
-    onSuccess: () => void client.invalidateQueries({ queryKey: qkSystem.holidays }),
-  });
-}

@@ -126,3 +126,12 @@ export function hkToday(offsetDays = 0): string {
   const p = parts(date);
   return `${p.year}-${p.month}-${p.day}`;
 }
+
+/** "14:05" when the timestamp is today (HKT), otherwise "2026-11-03 14:05". */
+export function fmtTime(value: string | null | undefined, now: Date = new Date()): string {
+  if (!valid(value)) return "—";
+  const p = parts(value);
+  const today = parts(now);
+  const sameDay = p.year === today.year && p.month === today.month && p.day === today.day;
+  return sameDay ? `${p.hour}:${p.minute}` : `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}

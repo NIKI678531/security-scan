@@ -1,9 +1,8 @@
 import { useState } from "react";
 
-import type { FindingDetailOut, PersonOut, Priority } from "../../api/types";
+import type { FindingDetailOut, Priority } from "../../api/types";
 import { PriorityBadge } from "../../components/Badges";
 import { ConfirmCheck, FormDialog } from "../../components/Dialog";
-import { PersonPicker } from "../../components/PersonPicker";
 import { hkToday, parseFindingRef } from "../../lib/format";
 import { EXCEPTION_LABEL, PRIORITIES, PRIORITY_META, statusMeta } from "../../lib/vocab";
 
@@ -46,36 +45,6 @@ function Reason({
   );
 }
 
-// ------------------------------------------------------------------ assign
-
-export function AssignDialog({ finding, busy, error, onClose, submit }: DialogCommon) {
-  const [person, setPerson] = useState<PersonOut | null>(null);
-  const [comment, setComment] = useState("");
-  return (
-    <FormDialog
-      open
-      title={`Assign ${finding.key}`}
-      description={finding.assignee_name ? `Currently assigned to ${finding.assignee_name}.` : "Currently unassigned."}
-      onClose={onClose}
-      onSubmit={() =>
-        person &&
-        submit(
-          "assign",
-          { row_version: finding.row_version, assignee_oid: person.oid, assignee_name: person.name, comment: comment.trim() || null },
-          `Assigned to ${person.name}`,
-        )
-      }
-      submitLabel="Assign"
-      submitDisabled={!person}
-      busy={busy}
-      error={error}
-    >
-      <PersonPicker applicationId={finding.application_id} value={person} onChange={setPerson} autoFocus />
-      <Reason id="assign-comment" label="Comment" value={comment} onChange={setComment} hint="Optional. Visible in the timeline." />
-    </FormDialog>
-  );
-}
-
 // ------------------------------------------------------------------ priority
 
 export function PriorityDialog({ finding, busy, error, onClose, submit }: DialogCommon) {
@@ -102,11 +71,11 @@ export function PriorityDialog({ finding, busy, error, onClose, submit }: Dialog
       busy={busy}
       error={error}
     >
-      <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
+      <fieldset className="field fieldset-plain">
         <legend className="field__label req">Business priority</legend>
-        <div className="row-wrap" style={{ marginTop: 4 }}>
+        <div className="row-wrap fieldset-plain__options">
           {PRIORITIES.map((p) => (
-            <label key={p} className="checkbox" style={{ padding: "4px 6px", borderRadius: 4, background: priority === p ? "var(--surface-selected)" : undefined }}>
+            <label key={p} className={`checkbox choice${priority === p ? " choice--selected" : ""}`}>
               <input type="radio" name="priority" value={p} checked={priority === p} onChange={() => setPriority(p)} />
               <PriorityBadge value={p} />
             </label>
@@ -209,9 +178,9 @@ export function EvidenceDialog({ busy, error, onClose, submit }: DialogCommon) {
         {!uriValid && <div className="field__error">Links must start with https://</div>}
       </div>
       {type === "manual_verification" && (
-        <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
+        <fieldset className="field fieldset-plain">
           <legend className="field__label req">Verification result</legend>
-          <div className="row" style={{ marginTop: 4, gap: 14 }}>
+          <div className="row fieldset-plain__options">
             {(["passed", "failed"] as const).map((r) => (
               <label key={r} className="checkbox">
                 <input type="radio" name="ev-result" checked={result === r} onChange={() => setResult(r)} />
@@ -393,7 +362,7 @@ export function ExceptionDialog({ finding, busy, error, onClose, submit, type }:
           <label htmlFor="ex-exp" className="req">
             Expires on (HKT)
           </label>
-          <input id="ex-exp" type="date" className="input" min={hkToday(1)} value={expires} onChange={(e) => setExpires(e.target.value)} style={{ width: 180 }} />
+          <input id="ex-exp" type="date" className="input input--short" min={hkToday(1)} value={expires} onChange={(e) => setExpires(e.target.value)} />
         </div>
       )}
       {type === "duplicate" && (
@@ -401,7 +370,7 @@ export function ExceptionDialog({ finding, busy, error, onClose, submit, type }:
           <label htmlFor="ex-dup" className="req">
             Primary finding
           </label>
-          <input id="ex-dup" className="input mono" placeholder="F-000123" value={dupRef} maxLength={20} onChange={(e) => setDupRef(e.target.value)} style={{ width: 180 }} />
+          <input id="ex-dup" className="input input--short mono" placeholder="F-000123" value={dupRef} maxLength={20} onChange={(e) => setDupRef(e.target.value)} />
           {dupRef && dupId === null && <div className="field__error">Enter a finding key like F-000123.</div>}
           {dupId === finding.id && <div className="field__error">A finding cannot duplicate itself.</div>}
         </div>
@@ -438,7 +407,7 @@ export function MergeDialog({ finding, busy, error, onClose, submit }: DialogCom
         <label htmlFor="merge-ref" className="req">
           Primary finding
         </label>
-        <input id="merge-ref" className="input mono" placeholder="F-000123" value={ref} maxLength={20} onChange={(e) => setRef(e.target.value)} style={{ width: 180 }} />
+        <input id="merge-ref" className="input input--short mono" placeholder="F-000123" value={ref} maxLength={20} onChange={(e) => setRef(e.target.value)} />
       </div>
       <Reason id="merge-reason" value={reason} onChange={setReason} required min={10} />
     </FormDialog>

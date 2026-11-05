@@ -17,16 +17,18 @@ runs from discovery for every Finding.
 
 | Priority | Acknowledge (triage) within | Remediate within |
 |---|---:|---:|
-| Critical | 1 HK business day | 7 calendar days |
-| High | 3 HK business days | 30 calendar days |
-| Medium | 7 HK business days | 60 calendar days |
-| Low | 14 HK business days | 90 calendar days |
+| Critical | 1 HK business day | 1 HK business day |
+| High | 3 HK business days | 5 HK business days |
+| Medium | 7 HK business days | 15 HK business days |
+| Low | 14 HK business days | 30 HK business days |
 | Info | managed as backlog | no mandatory deadline |
 
 * **Acknowledgement deadline** = 23:59:59 HKT on the *N*-th HK business day strictly after the HKT date of
   discovery. Example: discovered Monday 10:00 HKT, Critical → due Tuesday 23:59:59 HKT; discovered Friday →
   due Monday (or the next business day if Monday is a holiday).
-* **Remediation deadline** = clock start + *N* calendar days.
+* **Remediation deadline** = 23:59:59 HKT on the *N*-th HK business day strictly after the remediation clock start date.
+  The current remediation-cycle start is persisted in `fix_clock_started_at` so a policy recompute keeps reopened and
+  Risk Acceptance-expiry cycles anchored correctly.
 
 ### Clock starts
 
@@ -72,9 +74,12 @@ Expiry date mandatory. While accepted the SLA is paused. On expiry the system re
   (`holidays.source = hk_public`). **Verify every year** against
   <https://www.gov.hk/en/about/abouthk/holiday/> — dates of lunar holidays and "day following" substitutions
   change yearly.
-* Security Admins maintain the calendar in the UI / `POST /api/admin/holidays` (`source = company` for
-  company-specific days). Every change is audited. Changing the calendar does **not** retroactively move
-  deadlines already computed; run `python -m sscc.worker sla-sweep` only if Security/IT decides to recompute.
+* There is no in-product calendar maintenance since ADR 0013 (`/api/admin/holidays` was removed). Existing
+  company holidays (`source = company`) are kept; HK general holidays ship in `backend/sscc/findings/holidays.py`
+  and are loaded idempotently by `sscc-seed --registry …`. A controlled CLI for company holidays is pending
+  (PRD G14); until then a code/registry release is the only path. Changing the calendar does **not** retroactively move
+  deadlines already computed; first run `python -m sscc.worker recompute-sla-policy` to review the dry-run,
+  then `python -m sscc.worker recompute-sla-policy --apply` only if Security/IT approves the audited recompute.
 * `/health/ready` reports a warning when the next 60 days are not covered by any configured holiday year —
   add next year's holidays every **November** (owner: Security/IT; reminder in the operations calendar).
 * Black-rainstorm / typhoon-signal-8 closures are **not** automatically excluded; Security/IT may add an

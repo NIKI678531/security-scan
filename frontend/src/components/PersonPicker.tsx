@@ -3,19 +3,25 @@ import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { usePeople } from "../api/hooks";
 import type { PersonOut } from "../api/types";
 
-/** Accessible combobox over /api/people (scoped to the application when known). */
+/** Accessible combobox over /api/people (Security Admin only, spec 0002). */
 export function PersonPicker({
-  applicationId,
   value,
   onChange,
   autoFocus,
-  label = "Assignee",
+  label = "Person",
+  required,
+  disabled,
+  hint,
+  exclude = [],
 }: {
-  applicationId?: string | null;
   value: PersonOut | null;
   onChange: (person: PersonOut | null) => void;
   autoFocus?: boolean;
   label?: string;
+  required?: boolean;
+  disabled?: boolean;
+  hint?: string;
+  exclude?: string[];
 }) {
   const [query, setQuery] = useState(value?.name ?? "");
   const [debounced, setDebounced] = useState(query);
@@ -23,14 +29,16 @@ export function PersonPicker({
   const [active, setActive] = useState(0);
   const listId = useId();
   const inputId = useId();
+  const hintId = useId();
 
   useEffect(() => {
     const handle = window.setTimeout(() => setDebounced(query.trim()), 250);
     return () => window.clearTimeout(handle);
   }, [query]);
 
-  const people = usePeople(debounced, applicationId);
-  const options = people.data ?? [];
+  const people = usePeople(debounced, !disabled);
+  const options = (people.data ?? []).filter((p) => !exclude.includes(p.oid));
+  const expanded = open && !disabled;
 
   const choose = (person: PersonOut) => {
     onChange(person);
@@ -46,30 +54,33 @@ export function PersonPicker({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActive((i) => Math.max(0, i - 1));
-    } else if (event.key === "Enter" && open) {
+    } else if (event.key === "Enter" && expanded) {
       event.preventDefault();
       const person = options[active];
       if (person) choose(person);
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && expanded) {
+      event.stopPropagation();
       setOpen(false);
     }
   };
 
   return (
     <div className="field picker">
-      <label htmlFor={inputId} className="req">
+      <label htmlFor={inputId} className={required ? "req" : undefined}>
         {label}
       </label>
       <input
         id={inputId}
         className="input"
         role="combobox"
-        aria-expanded={open}
+        aria-expanded={expanded}
         aria-controls={listId}
         aria-autocomplete="list"
-        aria-activedescendant={open && options[active] ? `${listId}-${active}` : undefined}
+        aria-describedby={hint ? hintId : undefined}
+        aria-activedescendant={expanded && options[active] ? `${listId}-${active}` : undefined}
         autoComplete="off"
         autoFocus={autoFocus}
+        disabled={disabled}
         placeholder="Search people by name or email"
         value={query}
         maxLength={120}
@@ -83,7 +94,7 @@ export function PersonPicker({
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={onKeyDown}
       />
-      {open && (
+      {expanded && (
         <div className="popover" role="listbox" id={listId} aria-label="People">
           {people.isPending && <div className="option muted">Searching…</div>}
           {!people.isPending && options.length === 0 && <div className="option muted">No matching people</div>}
@@ -102,12 +113,16 @@ export function PersonPicker({
               onMouseEnter={() => setActive(index)}
             >
               <span>{person.name}</span>
-              {person.email && <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>{person.email}</span>}
+              {person.email && <span className="option__meta">{person.email}</span>}
             </div>
           ))}
         </div>
       )}
-      {value && <div className="field__hint">Selected: {value.name}</div>}
+      {hint && (
+        <div className="field__hint" id={hintId}>
+          {hint}
+        </div>
+      )}
     </div>
   );
 }

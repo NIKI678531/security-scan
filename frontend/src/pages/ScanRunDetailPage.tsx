@@ -11,7 +11,7 @@ import { DqHero, ImportedCell } from "../components/RunCells";
 import { BlockSkeleton, EmptyState, ErrorState } from "../components/States";
 import { useToast } from "../components/toastContext";
 import { fmtBytes, fmtDateTime, fmtInt, shortSha } from "../lib/format";
-import { findingsLink } from "../lib/links";
+import { appFindingsLink, findingsLink } from "../lib/links";
 import { humanize, isDqProblem, PRIORITIES } from "../lib/vocab";
 
 export default function ScanRunDetailPage() {
@@ -24,7 +24,7 @@ export default function ScanRunDetailPage() {
   if (run.isError)
     return (
       <div className="page">
-        <PageHeader title="Scan run" crumbs={[{ label: "Scan Runs", to: "/scan-runs" }, { label: `Run ${id}` }]} />
+        <PageHeader title="Scan run" crumbs={[{ label: "Findings", to: "/findings" }, { label: `Run ${id}` }]} />
         <div className="card">
           <ErrorState error={run.error} onRetry={() => void run.refetch()} />
         </div>
@@ -38,7 +38,11 @@ export default function ScanRunDetailPage() {
   return (
     <div className="page">
       <PageHeader
-        crumbs={[{ label: "Scan Runs", to: "/scan-runs" }, { label: `${r.workflow_name} #${r.run_number ?? r.github_run_id}` }]}
+        crumbs={[
+          { label: "Findings", to: "/findings" },
+          { label: r.application_name, to: appFindingsLink(r.application_id) },
+          { label: `${r.workflow_name} #${r.run_number ?? r.github_run_id}` },
+        ]}
         title={`${r.workflow_name} #${r.run_number ?? r.github_run_id}`}
         badges={
           <>
@@ -46,24 +50,17 @@ export default function ScanRunDetailPage() {
             <DqBadge value={r.dq_status} />
           </>
         }
-        subtitle={
+        actions={
           <>
-            <Link to={`/applications/${encodeURIComponent(r.application_id)}`}>{r.application_name}</Link> · {r.repository} ·{" "}
-            <ExternalLink href={r.html_url}>Open run in GitHub</ExternalLink>
-            {r.display_title && (
-              <>
-                {" "}
-                · <span className="muted">{r.display_title}</span>
-              </>
+            <ExternalLink href={r.html_url} className="btn">
+              Open in GitHub
+            </ExternalLink>
+            {r.can_replay && (
+              <button type="button" className="btn" onClick={() => setReplayOpen(true)}>
+                Replay import…
+              </button>
             )}
           </>
-        }
-        actions={
-          r.can_replay ? (
-            <button type="button" className="btn" onClick={() => setReplayOpen(true)}>
-              Replay import…
-            </button>
-          ) : null
         }
       />
 
@@ -76,6 +73,22 @@ export default function ScanRunDetailPage() {
           </div>
           <div className="card__body">
             <dl className="kv kv--cols">
+              <div>
+                <dt>Application</dt>
+                <dd>
+                  <Link to={`/applications/${encodeURIComponent(r.application_id)}`}>{r.application_name}</Link>
+                </dd>
+              </div>
+              <div>
+                <dt>Repository</dt>
+                <dd className="mono">{r.repository}</dd>
+              </div>
+              {r.display_title && (
+                <div>
+                  <dt>Title</dt>
+                  <dd>{r.display_title}</dd>
+                </div>
+              )}
               <div>
                 <dt>Branch</dt>
                 <dd className="mono">
@@ -159,7 +172,7 @@ export default function ScanRunDetailPage() {
           </div>
           <div className="card__body stack">
             {problem ? (
-              <p className="dq-blocked" style={{ whiteSpace: "normal" }}>
+              <p className="dq-blocked dq-blocked--block">
                 <span aria-hidden="true">⊘</span> Counts withheld — this run did not pass data quality.
               </p>
             ) : r.dq_status === "pending" ? (
@@ -253,10 +266,10 @@ function ArtifactRows({ artifact }: { artifact: ArtifactOut }) {
           </span>
           {artifact.download_error && <span className="sub mismatch">{artifact.download_error}</span>}
         </td>
-        <td colSpan={5} className="muted" style={{ fontSize: "var(--fs-xs)" }}>
+        <td colSpan={5} className="muted text-xs">
           {artifact.parses.length === 0 ? "Not parsed" : `${artifact.parses.length} file(s)`}
         </td>
-        <td className="col-opt mono" style={{ fontSize: "var(--fs-2xs)" }} title={artifact.sha256 ?? undefined}>
+        <td className="col-opt mono text-2xs" title={artifact.sha256 ?? undefined}>
           {artifact.sha256 ? `${artifact.sha256.slice(0, 16)}…` : "—"}
         </td>
       </tr>
@@ -268,8 +281,8 @@ function ArtifactRows({ artifact }: { artifact: ArtifactOut }) {
           .join("; ");
         return (
           <tr key={`p-${p.id}`}>
-            <td style={{ paddingLeft: 26 }}>
-              <span className="mono" style={{ fontSize: "var(--fs-xs)" }}>
+            <td className="parse-row__file">
+              <span className="mono text-xs">
                 ↳ {p.file_path}
               </span>
               {msg && <span className="sub">{msg}</span>}

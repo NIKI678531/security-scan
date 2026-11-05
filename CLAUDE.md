@@ -1,8 +1,8 @@
 # SSCC — Security Scan Control Center
 
 内部安全整改工作台。它**不扫描**：从 GitHub Actions 拉取安全 workflow 的原始 SARIF / JSON，
-变成有责任人、有期限、有证据、可审计的 Finding。六个页面：Overview / Scan Runs / Findings /
-Applications / Reports & Audit / System（仅 Security Admin），外加详情页。
+变成有责任人（Application Owners）、有期限、有证据、可审计的 Finding。四个页面：Overview / Findings /
+Applications / Reports & Audit，外加详情页（Run 详情在 `/findings/runs/:id`）。
 
 本文件只放每次开工都必须生效的内容；细节全部在 `docs/`，用链接。保持 200 行以内。
 
@@ -73,6 +73,7 @@ npm run typecheck && npm run lint && npm run test && npm run build
 - 改 API / 表 → `docs/PRD.md` §7–§11、`docs/field-dictionary.md`、`docs/rbac-matrix.md`
 - 改 Parser / DQ → `docs/input-contract.md`、ADR-0004 / 0008 / 0009、`docs/runbooks/parser-release-rollback.md`
 - 改 SLA / 状态机 → `docs/sla-policy.md`、`backend/sscc/findings/states.py`
+- 改 Owner / 责任人 / 统计口径 → ADR-0014、spec 0002
 - 本地模式 / 部署 → ADR-0010、`docs/architecture.md`
 - 不认识的术语 → `CONTEXT.md`
 

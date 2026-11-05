@@ -17,15 +17,21 @@ Official KPIs include the Application only after step 9.
 - [ ] Display name: `________________`
 - [ ] Created in SSCC (Applications → New, `status = onboarding`, `tracking_mode = dry_run`)
 
-## Step 2 — Owners and contacts
+## Step 2 — Application Owners and contacts
 
-| Role | Name | E-mail |
-|---|---|---|
-| Business owner | | |
-| Technical owner | | |
-| Escalation contact | | |
+Every Application has **1–2 Application Owners** (ADR-0014). They are accountable for remediation and get the
+Application Owner role in SSCC; there is no per-Finding assignment.
 
-- [ ] Recorded in the Application Registry (`backend/registry/<application>.json`, loaded with `sscc-seed --registry ...`; idempotent and audited)
+| Role | Name | E-mail | Entra object ID |
+|---|---|---|---|
+| Owner 1 | | | |
+| Owner 2 (optional) | | | |
+| Escalation contact | | | — |
+
+- [ ] Recorded in the Application Registry (`backend/registry/<application>.json`) as
+      `"owners": [{"oid": "<Entra object ID>", "name": "...", "email": "..."}]` (1–2 entries), loaded with
+      `sscc-seed --registry ...` (idempotent and audited). Without `owners` the Application is flagged
+      `owner_migration_required` until a Security Admin sets Owners on the Applications page.
 
 ## Step 3 — Repositories, default branch, environments
 
@@ -52,11 +58,9 @@ Official KPIs include the Application only after step 9.
 ## Step 5 — SLA tier, notifications, Entra groups
 
 - [ ] SLA tier: `standard` (plan §10.2) / other: ______ (requires ADR)
-- [ ] Owner group (Entra object ID): `________________`
-- [ ] Member/assignee group: `________________`
 - [ ] Scoped auditor group (optional): `________________`
 - [ ] Teams channel webhook stored in Key Vault as secret `________________`; extra e-mail recipients: ______
-- [ ] Groups assigned to the SSCC enterprise application
+- [ ] Owners and auditor group can sign in to the SSCC enterprise application
 
 ## Step 6 — Historical samples and parser validation
 
@@ -83,6 +87,6 @@ Owner signature / date: ______________________
 - [ ] `tracking_mode = official`, `status = active`, `onboarded_at` recorded (audited)
 - [ ] Initial triage plan for existing backlog agreed (SLA clocks start from discovery — agree how legacy
       backlog is prioritised before switching)
-- [ ] Announcement sent to owners and assignees
+- [ ] Announcement sent to the Application Owners and engineering team
 
 Security/IT approval / date: ______________________

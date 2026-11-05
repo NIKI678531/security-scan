@@ -33,12 +33,20 @@ class MeOut(ApiModel):
     name: str
     email: str | None
     global_role: str  # security_admin | auditor | none
-    app_roles: dict[str, list[str]]  # application_id -> [app_owner|assignee|auditor]
+    app_roles: dict[str, list[str]]  # application_id -> [app_owner|auditor]
     capabilities: list[str]  # global capabilities, e.g. "replay", "configure_policy"
     auth_mode: str
 
 
 class PersonOut(ApiModel):
+    oid: str
+    name: str
+    email: str | None
+
+
+class OwnerOut(ApiModel):
+    """An Application Owner (ADR 0014)."""
+
     oid: str
     name: str
     email: str | None
@@ -165,8 +173,6 @@ class FindingOut(ApiModel):
     business_priority: str | None
     scanner_severity: str
     effective_priority: str  # business priority if triaged, else scanner severity
-    assignee_oid: str | None
-    assignee_name: str | None
     first_seen_at: datetime
     last_seen_at: datetime
     ack_due_at: datetime | None
@@ -233,6 +239,8 @@ class PriorityChangeOut(ApiModel):
 
 
 class AssignmentOut(ApiModel):
+    """Legacy Finding assignment history (ADR 0014): read-only, never written by the API."""
+
     id: int
     assignee_oid: str
     assignee_name: str
@@ -295,7 +303,6 @@ class FindingLinkOut(ApiModel):
 class FindingPermissions(ApiModel):
     triage: bool
     set_priority: bool
-    assign: bool
     update_remediation: bool
     submit_evidence: bool
     request_retest: bool
@@ -325,6 +332,7 @@ class FindingDetailOut(FindingOut):
     reopen_count: int
     duplicate_of_key: str | None
     risk_accepted_until: datetime | None
+    owners: list[OwnerOut]
     observations: list[ObservationOut]
     history: list[StatusHistoryOut]
     priority_changes: list[PriorityChangeOut]
@@ -341,12 +349,6 @@ class VersionedRequest(BaseModel):
     """Optimistic concurrency: the client echoes the row_version it rendered."""
 
     row_version: int
-
-
-class AssignRequest(VersionedRequest):
-    assignee_oid: str = Field(min_length=1, max_length=64)
-    assignee_name: str = Field(min_length=1, max_length=200)
-    comment: str | None = Field(default=None, max_length=2000)
 
 
 class TransitionRequest(VersionedRequest):
@@ -412,12 +414,10 @@ class SplitRequest(VersionedRequest):
 
 
 class BulkRequest(BaseModel):
-    """Bulk actions are restricted to assign, set priority and request retest (plan 12.7)."""
+    """Bulk actions are restricted to set priority and request retest (plan 12.7, ADR 0014)."""
 
-    action: Literal["assign", "set_priority", "request_retest"]
+    action: Literal["set_priority", "request_retest"]
     finding_ids: list[int] = Field(min_length=1, max_length=200)
-    assignee_oid: str | None = None
-    assignee_name: str | None = None
     priority: Priority | None = None
     reason: str = Field(min_length=5, max_length=2000)
 
@@ -463,23 +463,85 @@ class WorkflowCoverageOut(ApiModel):
     environment: str | None
 
 
-class ApplicationOut(ApiModel):
+class Progress30d(ApiModel):
+    """Findings open 30 days ago plus findings first seen since; completed = currently closed (spec 0002)."""
+
+    completed: int
+    total: int
+    rate: float | None  # null when total == 0
+
+
+class SlaSummary(ApiModel):
+    met: int
+    total: int
+    rate: float | None
+
+
+class ScanSummary(ApiModel):
+    healthy_required: int
+    required_total: int
+    runs_30d: int
+    freshness: Freshness
+
+
+class RemediationCounts(ApiModel):
+    to_do: int
+    in_progress: int
+    done: int
+
+
+class ApplicationPortfolioItem(ApiModel):
+    """One row per Application, shared by Overview, Findings groups and Applications (spec 0002)."""
+
     id: str
     name: str
     status: str
     tracking_mode: str
-    business_owner: str | None
-    technical_owner: str | None
-    freshness: Freshness
-    last_scan_at: datetime | None
+    owner_migration_required: bool
+    owners: list[OwnerOut]
+    progress_30d: Progress30d
     open_critical: int
     open_high: int
+    open_medium: int
     backlog: int
     overdue: int
-    sla_met_rate: float | None
-    new_30d: int
+    next_due_at: datetime | None
+    remediation: RemediationCounts
+    sla: SlaSummary
     closed_30d: int
-    last_deploy_at: datetime | None
+    scans: ScanSummary
+    row_version: int
+
+
+class OwnersUpdate(VersionedRequest):
+    """Replace the Application Owners (1-2 people, Security Admin only). The count is validated after
+    authorisation so a non-admin always gets 403 rather than a validation error."""
+
+    owner_oids: list[str] = Field(max_length=20)
+
+
+class OwnerWorkloadOut(ApiModel):
+    key: str  # owner oids in display order, comma separated; "" = applications without owners
+    owners: list[OwnerOut]
+    application_ids: list[str]
+    applications: int
+    progress_30d: Progress30d
+    open_critical: int
+    open_high: int
+    open_medium: int
+    overdue: int
+
+
+class RemediationLaneOut(ApiModel):
+    items: list[FindingOut]
+    total: int
+
+
+class ApplicationRemediationBoardOut(ApiModel):
+    application: ApplicationPortfolioItem
+    to_do: RemediationLaneOut
+    in_progress: RemediationLaneOut
+    done: RemediationLaneOut
 
 
 class RepositoryOut(ApiModel):
@@ -524,15 +586,12 @@ class AuditEventOut(ApiModel):
     request_id: str | None
 
 
-class ApplicationDetailOut(ApplicationOut):
+class ApplicationDetailOut(ApplicationPortfolioItem):
     description: str | None
-    business_owner_email: str | None
-    technical_owner_email: str | None
     escalation_contact: str | None
     escalation_contact_email: str | None
     sla_tier: str
-    owner_group_id: str | None
-    member_group_id: str | None
+    auditor_group_id: str | None
     notify_emails: list[str]
     teams_channel_configured: bool
     onboarded_at: datetime | None
@@ -541,19 +600,14 @@ class ApplicationDetailOut(ApplicationOut):
     workflows: list[WorkflowCoverageOut]
     trend: list[TrendPoint]
     matrix: list[MatrixCell]
-    assignees: list[PersonOut]
     recent_activity: list[AuditEventOut]
     can_edit: bool
-    row_version: int
+    can_manage_owners: bool
 
 
 class ApplicationUpdate(VersionedRequest):
     name: str | None = Field(default=None, max_length=200)
     description: str | None = Field(default=None, max_length=4000)
-    business_owner: str | None = Field(default=None, max_length=200)
-    business_owner_email: str | None = Field(default=None, max_length=320)
-    technical_owner: str | None = Field(default=None, max_length=200)
-    technical_owner_email: str | None = Field(default=None, max_length=320)
     escalation_contact: str | None = Field(default=None, max_length=200)
     escalation_contact_email: str | None = Field(default=None, max_length=320)
     notify_emails: list[str] | None = Field(default=None, max_length=20)
@@ -561,63 +615,81 @@ class ApplicationUpdate(VersionedRequest):
     status: Literal["onboarding", "active", "retired"] | None = None
     tracking_mode: Literal["dry_run", "official"] | None = None
     sla_tier: str | None = Field(default=None, max_length=20)
-    owner_group_id: str | None = Field(default=None, max_length=64)
-    member_group_id: str | None = Field(default=None, max_length=64)
+    auditor_group_id: str | None = Field(default=None, max_length=64)
 
 
-# --------------------------------------------------------------------------- overview
+# --------------------------------------------------------------------------- overview & run health
+
+StepState = Literal["done", "warn", "active", "failed", "skipped", "pending"]
 
 
-class CoverageSummary(ApiModel):
-    required_workflows: int
-    fresh: int
-    stale: int
-    missing: int
-    dq_failed: int
-    items: list[WorkflowCoverageOut]
+class RunProgress(ApiModel):
+    """Four pipeline stages mapped from the Run's own status fields; never a fabricated percentage."""
+
+    workflow: StepState
+    artifact: StepState
+    ingest: StepState
+    dq: StepState
+
+
+class RunResult(ApiModel):
+    critical: int
+    high: int
+    medium: int
+    low: int
+    info: int
+
+
+class RunHealthRun(ApiModel):
+    id: int
+    github_run_id: int
+    run_number: int | None
+    run_attempt: int
+    html_url: str | None
+    event: str | None
+    head_branch: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    status: str | None
+    conclusion: str | None
+    ingest_status: str
+    dq_status: str
+    progress: RunProgress
+    result: RunResult | None  # Scanner Severity counts; null unless imported with DQ passed
+    result_status: Literal["counted", "not_counted", "pending", "not_applicable"]
+
+
+class RunHealthItem(ApiModel):
+    application_id: str
+    application_name: str
+    tracking_mode: str
+    workflow_id: int
+    workflow_name: str
+    repository: str
+    environment: str | None
+    freshness: Freshness
+    latest: RunHealthRun | None
+    recent_problems: list[RunHealthRun]
 
 
 class Kpis(ApiModel):
     open_critical: int
     open_high: int
-    open_total: int
     overdue: int
     due_soon: int
-    sla_met_rate: float | None
-    sla_window_days: int
-    mttr_days: float | None
-    pending_exceptions: int
-    ready_for_retest: int
-
-
-class CountItem(ApiModel):
-    key: str
-    count: int
-
-
-class AppRankingItem(ApiModel):
-    application_id: str
-    application_name: str
-    open_critical: int
-    open_high: int
-    overdue: int
-    backlog: int
-    sla_met_rate: float | None
-    closed_30d: int
-    freshness: Freshness
 
 
 class OverviewOut(ApiModel):
     generated_at: datetime
     scope_application_ids: list[str]
-    coverage: CoverageSummary
-    kpis: Kpis
-    trend: list[TrendPoint]
-    priority_distribution: list[CountItem]
-    status_distribution: list[CountItem]
-    type_distribution: list[CountItem]
-    app_ranking: list[AppRankingItem]
-    recent_problems: list[ScanRunOut]
+    kpis: Kpis | None  # null when no official Application is in the selected scope
+    applications: list[ApplicationPortfolioItem]
+    run_health: list[RunHealthItem]
+
+
+class FindingGroupOut(ApiModel):
+    application: ApplicationPortfolioItem
+    matched: int
 
 
 # --------------------------------------------------------------------------- reports
@@ -630,18 +702,7 @@ class ReportDescriptor(ApiModel):
     formats: list[str]
 
 
-class HolidayIn(BaseModel):
-    day: date
-    name: str = Field(min_length=2, max_length=200)
-
-
-class HolidayOut(ApiModel):
-    day: date
-    name: str
-    source: str
-
-
-# --------------------------------------------------------------------------- system (spec 0001)
+# --------------------------------------------------------------------------- system health (ADR 0013)
 
 SyncHealth = Literal["healthy", "delayed", "failing", "never"]
 
@@ -649,72 +710,3 @@ SyncHealth = Literal["healthy", "delayed", "failing", "never"]
 class SyncHealthOut(ApiModel):
     last_sync_at: datetime | None
     health: SyncHealth
-
-
-class GithubStatusOut(ApiModel):
-    credential: Literal["app", "none"]
-    configured: bool
-    org: str
-    rate_limit_remaining: int | None
-    last_error: str | None
-
-
-class SyncStatusOut(ApiModel):
-    last_reconcile_at: datetime | None
-    next_reconcile_at: datetime | None
-    interval_minutes: int
-    lookback_hours: int
-    consecutive_failures: int
-    health: SyncHealth
-    last_consistency_check_at: datetime | None
-    last_consistency_result: dict[str, Any] | None
-
-
-class StorageStatusOut(ApiModel):
-    engine: Literal["sqlite", "sql"]
-    database_path: str | None
-    database_bytes: int | None
-    wal_bytes: int | None
-    schema_version: str | None
-    artifact_dir: str | None
-    artifact_bytes: int
-    artifact_files: int
-    backup_dir: str | None
-    last_backup_at: datetime | None
-    last_backup_path: str | None
-    last_backup_bytes: int | None
-
-
-class SystemStatusOut(ApiModel):
-    github: GithubStatusOut
-    sync: SyncStatusOut
-    storage: StorageStatusOut
-    generated_at: datetime
-
-
-class SyncRequest(BaseModel):
-    lookback_hours: Literal[48, 168] = 48
-
-
-class AdminJobOut(ApiModel):
-    id: int
-    kind: str
-    status: str
-    dedupe_key: str | None
-    attempts: int
-    last_error: str | None
-    created_at: datetime
-    available_at: datetime
-    finished_at: datetime | None
-
-
-class JobQueueOut(ApiModel):
-    counts: dict[str, int]
-    oldest_pending_age_s: int | None
-    dead: list[AdminJobOut]
-
-
-class BackupOut(ApiModel):
-    path: str
-    bytes: int
-    removed: list[str]

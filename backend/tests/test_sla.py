@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
+
 from sscc.findings.holidays import HK_GENERAL_HOLIDAYS
 from sscc.findings.sla import BusinessCalendar, apply_deadlines, compute_deadlines, sla_state
 from sscc.models import Finding
@@ -35,11 +37,28 @@ def test_business_days_skip_weekend_and_hk_holidays() -> None:
     assert CAL.add_business_days(start, 1).hour == 23
 
 
-def test_critical_ack_one_business_day_and_fix_seven_days() -> None:
+def test_critical_ack_and_fix_are_one_business_day() -> None:
     f = finding(scanner_severity="critical", first_seen_at=datetime(2026, 10, 30, 2, tzinfo=UTC))  # Fri HKT
     ack, fix = compute_deadlines(f, CAL)
     assert ack is not None and ack.astimezone(HKT).date() == date(2026, 11, 2)  # next Monday
-    assert fix == f.first_seen_at + timedelta(days=7)
+    assert fix is not None and fix.astimezone(HKT).date() == date(2026, 11, 2)
+    assert fix.astimezone(HKT).time().isoformat() == "23:59:59"
+
+
+@pytest.mark.parametrize(
+    ("priority", "business_days", "expected"),
+    [
+        ("high", 5, date(2026, 10, 2)),
+        ("medium", 15, date(2026, 10, 16)),
+        ("low", 30, date(2026, 11, 9)),  # also skips Chung Yeung on 19 Oct
+    ],
+)
+def test_fix_deadlines_use_hk_business_days(priority: str, business_days: int, expected: date) -> None:
+    # Thu 24 Sep; calculations skip weekends, Mid-Autumn 26 Sep and National Day 1 Oct.
+    f = finding(scanner_severity=priority, first_seen_at=datetime(2026, 9, 24, 3, tzinfo=UTC))
+    _, fix = compute_deadlines(f, CAL)
+    assert fix is not None and fix.astimezone(HKT).date() == expected
+    assert CAL.add_business_days(f.first_seen_at, business_days).date() == expected
 
 
 def test_info_has_no_mandatory_deadlines() -> None:
@@ -58,10 +77,10 @@ def test_priority_decrease_never_extends_deadline() -> None:
 def test_priority_increase_tightens_deadline() -> None:
     f = finding(scanner_severity="medium")
     apply_deadlines(f, CAL, previous_priority=None)
-    assert f.fix_due_at == f.first_seen_at + timedelta(days=60)
+    assert f.fix_due_at == CAL.add_business_days(f.first_seen_at, 15)
     f.business_priority = "critical"
     apply_deadlines(f, CAL, previous_priority="medium")
-    assert f.fix_due_at == f.first_seen_at + timedelta(days=7)
+    assert f.fix_due_at == CAL.add_business_days(f.first_seen_at, 1)
 
 
 def test_ai_review_fix_clock_starts_at_security_confirmation() -> None:
@@ -70,11 +89,11 @@ def test_ai_review_fix_clock_starts_at_security_confirmation() -> None:
     assert ack is not None and fix is None
     f.confirmed_at = f.first_seen_at + timedelta(days=4)
     _, fix = compute_deadlines(f, CAL)
-    assert fix == f.confirmed_at + timedelta(days=30)
+    assert fix == CAL.add_business_days(f.confirmed_at, 5)
 
 
 def test_sla_states() -> None:
-    f = finding(status="assigned", triaged_at=datetime(2026, 9, 24, 4, tzinfo=UTC))
+    f = finding(status="in_remediation", triaged_at=datetime(2026, 9, 24, 4, tzinfo=UTC))
     apply_deadlines(f, CAL, previous_priority=None)
     assert f.fix_due_at is not None
     assert sla_state(f, f.fix_due_at - timedelta(days=10))[0] == "on_track"

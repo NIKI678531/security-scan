@@ -1,7 +1,5 @@
-import { Link } from "react-router-dom";
-
 import type { FindingType, Freshness, Priority, SlaState, SyncHealth } from "../api/types";
-import { fmtDate, fmtDateTime } from "../lib/format";
+import { fmtDate, fmtTime } from "../lib/format";
 import {
   dqMeta,
   FRESHNESS_META,
@@ -140,15 +138,15 @@ export function ConclusionText({ value }: { value: string | null }) {
   );
 }
 
-/** Overview header badge: last successful sync and its health; links to the System page. */
+/** Overview header badge: last successful refresh and sync health. Not a link (ADR 0013). */
 export function SyncBadge({ health, lastSyncAt }: { health: SyncHealth; lastSyncAt: string | null }) {
   const meta = SYNC_HEALTH_META[health];
   return (
-    <Link to="/system" className={`chip chip--${meta.tone} sync-badge`} title="Data sync status — open System">
+    <span className={`chip chip--${meta.tone} sync-badge`} role="status">
       <span className="glyph" aria-hidden="true">
         {meta.glyph}
       </span>
-      {lastSyncAt ? `Last sync ${fmtDateTime(lastSyncAt)} HKT` : "Last sync —"} · {meta.label}
-    </Link>
+      {lastSyncAt ? `Last refreshed ${fmtTime(lastSyncAt)} HKT` : "Last refreshed —"} · {meta.label}
+    </span>
   );
 }

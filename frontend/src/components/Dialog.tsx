@@ -14,6 +14,8 @@ interface FormDialogProps {
   danger?: boolean;
   wide?: boolean;
   error?: unknown;
+  /** Replaces the default 409 text (which talks about findings). */
+  conflictMessage?: string;
   children: ReactNode;
 }
 
@@ -30,6 +32,7 @@ export function FormDialog({
   danger,
   wide,
   error,
+  conflictMessage,
   children,
 }: FormDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -68,7 +71,7 @@ export function FormDialog({
     >
       <form className="dialog__form" onSubmit={handleSubmit} noValidate>
         <div className="dialog__header">
-          <div style={{ flex: 1 }}>
+          <div className="dialog__heading">
             <h2 className="dialog__title" id={titleId}>
               {title}
             </h2>
@@ -86,7 +89,7 @@ export function FormDialog({
         </div>
         <div className="dialog__body">
           {children}
-          {Boolean(error) && <InlineError error={error} />}
+          {Boolean(error) && <InlineError error={error} conflictMessage={conflictMessage} />}
         </div>
         <div className="dialog__footer">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
@@ -97,7 +100,7 @@ export function FormDialog({
             className={`btn ${danger ? "btn--danger" : "btn--primary"}`}
             disabled={submitDisabled || busy}
           >
-            {busy && <span className="spinner" style={{ width: 12, height: 12 }} aria-hidden="true" />}
+            {busy && <span className="spinner spinner--sm" aria-hidden="true" />}
             {submitLabel}
           </button>
         </div>

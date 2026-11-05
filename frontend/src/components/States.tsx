@@ -6,14 +6,14 @@ export function FullPageMessage({ title, detail, busy }: { title: string; detail
   return (
     <div className="full-page" role={busy ? "status" : "alert"} aria-live="polite">
       <div className="full-page__card stack">
-        <div className="row" style={{ justifyContent: "center" }}>
-          <span className="brand__mark" style={{ background: "var(--chrome)", color: "var(--chrome-ink)" }}>
+        <div className="row full-page__row">
+          <span className="brand__mark full-page__mark">
             SSCC
           </span>
         </div>
-        <div className="row" style={{ justifyContent: "center", gap: 10 }}>
+        <div className="row full-page__row">
           {busy && <span className="spinner" aria-hidden="true" />}
-          <h1 style={{ fontSize: "var(--fs-lg)" }}>{title}</h1>
+          <h1 className="full-page__title">{title}</h1>
         </div>
         {detail && <p className="muted">{detail}</p>}
       </div>
@@ -57,7 +57,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
       <div className="error-box__title">{title}</div>
       <div>{detail}</div>
       {onRetry && (
-        <button type="button" className="btn btn--sm" onClick={onRetry} style={{ marginTop: 6 }}>
+        <button type="button" className="btn btn--sm error-box__retry" onClick={onRetry}>
           Try again
         </button>
       )}
@@ -65,12 +65,12 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   );
 }
 
-export function InlineError({ error }: { error: unknown }) {
+export function InlineError({ error, conflictMessage }: { error: unknown; conflictMessage?: string }) {
   if (!error) return null;
   const message =
     error instanceof ApiError
       ? error.isConflict
-        ? "This finding changed since you opened it. The latest version has been loaded — review and try again."
+        ? (conflictMessage ?? "This finding changed since you opened it. The latest version has been loaded — review and try again.")
         : error.detail
       : error instanceof Error
         ? error.message
@@ -87,11 +87,11 @@ export function InlineError({ error }: { error: unknown }) {
 
 export function TableSkeleton({ rows = 8, cols = 6 }: { rows?: number; cols?: number }) {
   return (
-    <div role="status" aria-label="Loading" style={{ padding: "10px 12px" }}>
+    <div role="status" aria-label="Loading" className="table-skeleton">
       {Array.from({ length: rows }, (_, r) => (
-        <div key={r} style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 14, padding: "9px 0" }}>
+        <div key={r} className="table-skeleton__row" style={{ "--cols": cols }}>
           {Array.from({ length: cols }, (_, c) => (
-            <span key={c} className="skeleton" style={{ width: `${55 + ((r * 7 + c * 13) % 40)}%` }} />
+            <span key={c} className="skeleton skeleton--cell" style={{ "--w": `${55 + ((r * 7 + c * 13) % 40)}%` }} />
           ))}
         </div>
       ))}
@@ -101,8 +101,8 @@ export function TableSkeleton({ rows = 8, cols = 6 }: { rows?: number; cols?: nu
 
 export function BlockSkeleton({ height = 160 }: { height?: number }) {
   return (
-    <div role="status" aria-label="Loading" style={{ padding: 12 }}>
-      <span className="skeleton" style={{ height, borderRadius: 6 }} />
+    <div role="status" aria-label="Loading" className="block-skeleton">
+      <span className="skeleton skeleton--block" style={{ "--h": `${height}px` }} />
     </div>
   );
 }

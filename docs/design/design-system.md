@@ -1,6 +1,7 @@
 # SSCC 设计系统
 
-> 版本：1.0 · 2026-11-04 · 依据 [ADR-0011](../adr/0011-design-system.md)、[ADR-0012](../adr/0012-frontend-styling.md)
+> 版本：1.1 · 2026-11-04 · 依据 [ADR-0011](../adr/0011-design-system.md)、[ADR-0012](../adr/0012-frontend-styling.md)、
+> [ADR-0013](../adr/0013-management-information-architecture.md)（四个导航页，spec 0002 新组件）
 > 唯一 token 来源：[`frontend/src/styles/tokens.css`](../../frontend/src/styles/tokens.css)
 > 界面语言英文；本文件中文。
 
@@ -20,7 +21,7 @@
 | 区域 | 规格 |
 |---|---|
 | 顶栏 | 高 `--topbar-h`（68px）。内容：产品名、环境徽标（非 production）、当前用户与角色、dev persona 切换。无搜索框、无通知铃、无口号 |
-| 侧栏 | 宽 `--sidebar-w`，上限 **240px**，≥ 1440px 视口时可收窄为 200px；≤ 1280px 时自动折叠为 56px 图标栏，hover / 点击展开。只放导航项；不放「Platform health」之类的状态卡片（状态信息属于 System 页） |
+| 侧栏 | 宽 `--sidebar-w`，上限 **240px**，≥ 1440px 视口时可收窄为 200px；≤ 1280px 时自动折叠为 56px 图标栏，hover / 点击展开。只放四个导航项（Overview、Findings、Applications、Reports & Audit）；不放「Platform health」之类的状态卡片（同步状态只在 Overview 页头徽标，不可点击） |
 | 工作区 | `minmax(0, 1fr)`，**不设 `max-width`**；内边距 `--gap-lg`（24px）/ ≤ 1280px 时 `--gap`（16px）。1440px 视口下工作区 ≥ 1152px，1280px 下 ≥ 1024px |
 | 页面头 | 面包屑（详情页）+ `h1` + 可选徽标 + 右侧操作区。`PageHeader` 的 `subtitle` / `eyebrow` 属性废弃，不再传值 |
 | 栅格 | `grid-main-side`：主区 + 侧栏 `minmax(280px, 340px)`（仅详情页）；KPI 磁贴 `auto-fill, minmax(180px, 1fr)` |
@@ -70,6 +71,14 @@
 | `Toast` | `components/Toast.tsx` | 操作结果 | 成功一句话，失败用 `InlineError` 留在原位 |
 | `PersonPicker` | `components/PersonPicker.tsx` | 选人 | |
 | `StatTile` `BarList` `SegmentedMeter` `TrendChart` `TrendTable` `HeatMatrix` `ChartCard` | `components/charts/` | 图表 | 见 §7 |
+| `SeverityIcon` `SeverityCount` | `components/Portfolio.tsx` | Critical / High / Medium 计数（Overview 矩阵、Findings 分组、Applications、Owner 工作量） | Critical 八边形、High 三角形、Medium 圆形图标，颜色 `--sev-*`；**图标始终配数字**，数字可点击钻取；0 也显示数字（这是集合计数，不是 DQ 状态） |
+| `ProgressMeter` | `components/Portfolio.tsx` | 30 d progress | 显示 `rate` 百分比 + `completed / total` + 细条；`rate = null`（分母 0）显示 `—`，不画空条，`title` 说明口径 |
+| `ProgressDonut` | `components/Portfolio.tsx` | Overview 每 Application 的 30 d progress | 原生 SVG；中心百分比 + completed / total；`rate = null` 为中性圆环与 `—`；有文本等价信息 |
+| `RunProgress` | `components/Portfolio.tsx` | Run health 四步进度 Workflow / Artifact / Import / DQ | 每步 glyph + 状态色（`done` good、`warn` warn、`failed` bad、`active` accent、`skipped` / `pending` muted）；不显示百分比；每步带 `aria-label` |
+| `RunResultCell` | `components/Portfolio.tsx` | Run 的 Scanner Severity 计数 | `result_status=not_counted` 显示 `⊘ Not counted`，`pending` 显示 `Pending`，`not_applicable` 显示 `—` |
+| `RunHealthTable` | `components/RunHealth.tsx` | Run health 表（Overview、Findings 分组展开区共用） | 列 `Application｜Workflow｜Run｜Completed｜Progress｜Result｜Conclusion｜DQ Status`；行展开最近 30 天最多 5 条异常 Run，键盘可操作 |
+| `OwnerList` / `OwnerEditor` | `components/Portfolio.tsx` / `components/OwnerEditor.tsx` | Application Owners 显示与编辑 | 显示为姓名列表（缺失显示 `Owners required` 状态徽标）；编辑器仅 Security Admin，多选最多 2 人，达到上限其余选项禁用并标注 `Max 2 owners`，必须点 Save 才提交；409 用 `InlineError` 并刷新 |
+| `OwnerTags` | `components/Portfolio.tsx` | App 卡标题旁的 Owner 全名标签 | Person oid 稳定映射到 token 色槽；不得用随机色或字面颜色；管理员点击进入 `OwnerEditor` |
 
 新增组件的条件：至少两个页面需要，或承载一条铁律（如 `ImportedCell`）。否则写在页面文件内。
 
@@ -83,8 +92,8 @@
 | empty | 请求成功且无记录 | `EmptyState`，标题一句名词短语（`No findings match`），可带一个清除筛选操作 |
 | error | 请求失败 | `ErrorState` 带 Try again；401 / 403 / 404 文案固定 |
 | forbidden / out of scope | 服务端 404 | 等同 Not found，不区分 |
-| **dq blocked** | Run 的 `dq_status` 属于 DQ 异常 | 计数位置显示 `⊘ Not counted`（`ImportedCell`）；详情页顶部 `DqHero`；KPI 与图表剔除该 Run |
-| **not available** | 字段为 `null`、指标未计算、`pending` | 显示 `—`，`title` 说明原因；永不 `?? 0` |
+| **dq blocked** | Run 的 `dq_status` 属于 DQ 异常 | 计数位置显示 `⊘ Not counted`（`ImportedCell`、Run health 的 Result 列 `RunResultCell`）；详情页顶部 `DqHero`；KPI 与图表剔除该 Run |
+| **not available** | 字段为 `null`、指标未计算、`pending`、比率分母为 0（如 `progress_30d.rate`、`sla.rate`）、Overview `kpis = null` | 显示 `—`，`title` 说明原因；永不 `?? 0` |
 
 `count-or-status` 规则：渲染任何数字前先判定上面两态。`?? 0` 只允许用于「集合中确实没有该键 = 0」的场景
 （如热力矩阵某格、某 Priority 在 passed Run 中无记录），并且必须在 DQ 判定之后。
@@ -131,8 +140,10 @@
 |---|---|---|
 | 内联样式 | 120 处（`FindingDetailPage` 24、`ReportsPage` 18、`FindingsPage` 12…） | 0；改为类 |
 | `PageHeader` 的 `subtitle` / `eyebrow` | Overview 已清；其余 7 页仍在用 | 随各页工单删除，最后移除属性与 `.page-sub` |
-| 侧栏「Platform health · Healthy」 | 已删除；同步健康状态在 Overview 徽标与 System 页 | ✓ |
+| 侧栏「Platform health · Healthy」 | 已删除；同步健康状态只在 Overview 页头徽标（不可点击，System 页已按 ADR 0013 删除） | ✓ |
 | `DqHero` 说明段落 | 三句解释 | 保留标题 + DQ 消息列表，解释移到 `title` |
 | `components.css` 两段定义 | 1534 行与 2083 行起各定义一次 `.app-shell` / `.sidebar` 等（后段 "Calm Control Room" 覆盖前段） | 合并为一段 |
 | 侧栏 244px、无折叠 | 已改为 240px 上限，≤ 1280px 图标栏，`.page` 无 max-width | ✓ |
+| System 页、Scan Runs 页 | 已按 ADR 0013 删除（Scan Runs 并入 Findings，Run detail 移到 `/findings/runs/:id`） | ✓ |
+| Overview / Findings / Applications 的副标题与内联样式 | spec 0002 改版时清除；新组件（`Portfolio.tsx`、`OwnerEditor.tsx`、`RunHealth.tsx`）零内联样式（CSS 自定义属性除外，ADR 0012） | 随 spec 0002 |
 | 字面颜色 / 尺寸 | 页面文件约 100 处 | 0 |

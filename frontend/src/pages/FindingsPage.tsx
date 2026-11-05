@@ -1,42 +1,44 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import type { QueryParams } from "../api/client";
 import {
   useApplications,
-  useAssignFromList,
   useBulkAction,
   useCreateSavedView,
   useDeleteSavedView,
+  useFindingGroups,
   useFindings,
+  useRunHealth,
   useSavedViews,
+  useScanRuns,
 } from "../api/hooks";
-import type { BulkResult, FindingOut, PersonOut, Priority } from "../api/types";
-import { PriorityCell, SlaChip, StatusChip, TypeTag } from "../components/Badges";
+import type { BulkResult, FindingGroupOut, FindingOut, Priority } from "../api/types";
+import { ConclusionText, DqBadge, FreshnessBadge, PriorityCell, SlaChip, StatusChip, TypeTag } from "../components/Badges";
 import { ExternalLink, MultiSelect, Pagination, SearchInput, SortHeader } from "../components/Controls";
 import { FormDialog } from "../components/Dialog";
 import { PageHeader } from "../components/Layout";
-import { PersonPicker } from "../components/PersonPicker";
-import { EmptyState, ErrorState, InlineError, TableSkeleton } from "../components/States";
+import { ExpandButton, OwnerList, ProgressMeter, SeverityCount } from "../components/Portfolio";
+import { RunHealthTable } from "../components/RunHealth";
+import { ImportedCell } from "../components/RunCells";
+import { BlockSkeleton, EmptyState, ErrorState, TableSkeleton } from "../components/States";
 import { useToast } from "../components/toastContext";
-import { useAccess } from "../lib/access";
-import { fmtDate, fmtDateTime, fmtRelative, shortSha } from "../lib/format";
+import { fmtDate, fmtDateTime, fmtInt, fmtRelative, shortSha } from "../lib/format";
+import { runLink } from "../lib/links";
 import { nextSort, useUrlFilters } from "../lib/url";
+import { useDismiss } from "../lib/useDismiss";
 import { FINDING_TYPES, PRIORITIES, PRIORITY_META, priorityRailColor, STATUSES, statusMeta, typeMeta } from "../lib/vocab";
 
-const DEFAULT_QUERY = "assignee=me&open_only=true";
-
-const QUICK_VIEWS = [
-  { key: "mine", label: "My open", query: "assignee=me&open_only=true" },
-  { key: "unassigned", label: "Unassigned", query: "assignee=unassigned&open_only=true" },
-  { key: "overdue", label: "Overdue", query: "sla_state=overdue&open_only=true&sort=fix_due_at" },
-  { key: "retest", label: "Ready for retest", query: "status=ready_for_retest" },
-  { key: "all-open", label: "All open", query: "open_only=true" },
-];
+const DEFAULT_QUERY = "open_only=true";
+const FILTER_KEYS = ["q", "priority", "status", "finding_type", "application_id", "sla_state", "scanner", "open_only"] as const;
+const GROUP_PAGE_SIZE = 20;
+const ROWS_PAGE_SIZE = 20;
 
 function sameQuery(a: string, b: string): boolean {
   const norm = (q: string) => {
     const p = new URLSearchParams(q);
     p.delete("page");
+    p.delete("expand");
     p.sort();
     return p.toString();
   };
@@ -45,48 +47,56 @@ function sameQuery(a: string, b: string): boolean {
 
 export default function FindingsPage() {
   const f = useUrlFilters();
-  const navigate = useNavigate();
-  const access = useAccess();
   const apps = useApplications();
   const toast = useToast();
 
-  // Default view: my open findings (plan 12.3). Applies only to a bare /findings URL.
+  // Default view: every open finding in scope, grouped by Application (spec 0002). Bare URL only.
   useEffect(() => {
     if (!f.raw) f.replaceAll(DEFAULT_QUERY, { replace: true });
   }, [f]);
 
   const sort = f.get("sort") || "-priority";
   const page = f.getNumber("page", 1);
-  const pageSize = f.getNumber("page_size", 50);
-  const params = useMemo(() => ({ ...f.asParams, sort, page, page_size: pageSize }), [f.asParams, sort, page, pageSize]);
-  const findings = useFindings(params);
+  const expanded = f.getList("expand");
+
+  const filters = useMemo(() => {
+    const out: QueryParams = {};
+    for (const key of FILTER_KEYS) {
+      const value = f.get(key);
+      if (value) out[key] = value;
+    }
+    return out;
+  }, [f]);
+  const filterKey = JSON.stringify(filters);
+  const groups = useFindingGroups({ ...filters, page, page_size: GROUP_PAGE_SIZE });
 
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [bulk, setBulk] = useState<null | "assign" | "set_priority" | "request_retest">(null);
+  const [bulk, setBulk] = useState<null | "set_priority" | "request_retest">(null);
   const [saveOpen, setSaveOpen] = useState(false);
 
   // Selection never survives a change of filter.
-  useEffect(() => setSelected(new Set()), [f.raw]);
+  useEffect(() => setSelected(new Set()), [filterKey]);
 
-  const onSort = useCallback((key: string) => f.update({ sort: nextSort(sort, key) || null }), [f, sort]);
-  const items = findings.data?.items ?? [];
-  const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
-
-  const toggle = (id: number) =>
+  const onSort = useCallback((key: string) => f.update({ sort: nextSort(sort, key) || null, page }), [f, sort, page]);
+  const toggleExpand = (appId: string) =>
+    f.update({ expand: expanded.includes(appId) ? expanded.filter((e) => e !== appId) : [...expanded, appId], page });
+  const toggleSelect = (ids: number[], on: boolean) =>
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
       return next;
     });
 
   const openOnly = f.get("open_only") === "true";
+  const items = groups.data?.items ?? [];
 
   return (
     <div className="page">
       <PageHeader
         title="Findings"
-        subtitle="Work queue. Business priority leads; scanner severity is kept unchanged alongside it."
         actions={
           <>
             <Link className="btn" to="/reports?tab=approvals">
@@ -97,14 +107,6 @@ export default function FindingsPage() {
         }
       />
 
-      <div className="row-wrap" role="group" aria-label="Quick views">
-        {QUICK_VIEWS.map((v) => (
-          <button key={v.key} type="button" className="btn btn--sm" aria-pressed={sameQuery(f.raw, v.query)} onClick={() => f.replaceAll(v.query)}>
-            {v.label}
-          </button>
-        ))}
-      </div>
-
       <div className="toolbar" role="search" aria-label="Filter findings">
         <SearchInput value={f.get("q")} onCommit={(q) => f.update({ q })} placeholder="Title, key, rule, file, package" label="Search findings" />
         <MultiSelect
@@ -113,7 +115,7 @@ export default function FindingsPage() {
             value: p,
             label: PRIORITY_META[p].label,
             adornment: (
-              <span aria-hidden="true" style={{ color: `var(--sev-${p})`, width: 12, textAlign: "center" }}>
+              <span aria-hidden="true" className={`option__glyph option__glyph--${p}`}>
                 {PRIORITY_META[p].glyph}
               </span>
             ),
@@ -139,19 +141,13 @@ export default function FindingsPage() {
           selected={f.getList("application_id")}
           onChange={(v) => f.update({ application_id: v })}
         />
-        <select className="select" aria-label="Assignee" value={f.get("assignee")} onChange={(e) => f.update({ assignee: e.target.value || null })}>
-          <option value="">Any assignee</option>
-          <option value="me">Assigned to me</option>
-          <option value="unassigned">Unassigned</option>
-        </select>
         <select className="select" aria-label="SLA" value={f.get("sla_state")} onChange={(e) => f.update({ sla_state: e.target.value || null })}>
           <option value="">Any SLA state</option>
           <option value="overdue">Overdue</option>
           <option value="due_soon">Due soon</option>
         </select>
         <input
-          className="input"
-          style={{ width: 130 }}
+          className="input input--scanner"
           aria-label="Scanner"
           placeholder="Scanner"
           key={f.get("scanner")}
@@ -167,90 +163,59 @@ export default function FindingsPage() {
           Open only
         </label>
         <span className="spacer" />
-        <button type="button" className="btn btn--sm btn--ghost" onClick={() => f.replaceAll("open_only=false")}>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={() => f.replaceAll(DEFAULT_QUERY)}>
           Clear filters
         </button>
       </div>
 
-      <section className="card" aria-label="Findings">
-        {findings.isPending ? (
-          <TableSkeleton cols={9} />
-        ) : findings.isError ? (
-          <ErrorState error={findings.error} onRetry={() => void findings.refetch()} />
-        ) : items.length === 0 ? (
-          <EmptyState title={f.get("assignee") === "me" && openOnly ? "Nothing assigned to you is open" : "No findings match these filters"}>
-            {f.get("assignee") === "me" ? (
-              <button type="button" className="link-btn" onClick={() => f.replaceAll("open_only=true")}>
-                Show all open findings in your scope
-              </button>
-            ) : (
-              "Adjust or clear the filters."
-            )}
+      {groups.isPending ? (
+        <section className="card" aria-label="Findings by application">
+          <TableSkeleton cols={6} rows={4} />
+        </section>
+      ) : groups.isError ? (
+        <section className="card" aria-label="Findings by application">
+          <ErrorState error={groups.error} onRetry={() => void groups.refetch()} />
+        </section>
+      ) : items.length === 0 ? (
+        <section className="card" aria-label="Findings by application">
+          <EmptyState title="No findings match">
+            <button type="button" className="link-btn" onClick={() => f.replaceAll(DEFAULT_QUERY)}>
+              Clear filters
+            </button>
           </EmptyState>
-        ) : (
-          <>
-            <div className={`table-wrap${findings.isFetching ? " is-fetching" : ""}`}>
-              <table className="dt">
-                <thead>
-                  <tr>
-                    <th className="col-check">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all on this page"
-                        checked={allSelected}
-                        onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((i) => i.id)))}
-                      />
-                    </th>
-                    <SortHeader label="Priority" sortKey="priority" current={sort} onSort={onSort} />
-                    <SortHeader label="Finding" sortKey="title" current={sort} onSort={onSort} className="col-title" />
-                    <SortHeader label="Application" sortKey="application" current={sort} onSort={onSort} className="col-opt" />
-                    <th className="col-opt-lg">Scanner</th>
-                    <SortHeader label="Status" sortKey="status" current={sort} onSort={onSort} />
-                    <th>Assignee</th>
-                    <SortHeader label="First seen" sortKey="first_seen_at" current={sort} onSort={onSort} className="col-opt-lg" />
-                    <SortHeader label="Last seen" sortKey="last_seen_at" current={sort} onSort={onSort} className="col-opt" />
-                    <SortHeader label="Due / SLA" sortKey="fix_due_at" current={sort} onSort={onSort} />
-                    <th className="col-opt-lg">Latest fix</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <FindingRow
-                      key={item.id}
-                      item={item}
-                      selected={selected.has(item.id)}
-                      onToggle={() => toggle(item.id)}
-                      canAssign={access.canAssignIn(item.application_id)}
-                      onOpen={() => navigate(`/findings/${item.id}`)}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              total={findings.data.total}
-              onPage={(p) => f.update({ page: p })}
-              onPageSize={(size) => f.update({ page_size: size })}
+        </section>
+      ) : (
+        <div className={`stack finding-groups${groups.isFetching ? " is-refreshing" : ""}`} aria-label="Findings by application" role="list">
+          {items.map((group) => (
+            <FindingGroup
+              key={group.application.id}
+              group={group}
+              expanded={expanded.includes(group.application.id)}
+              onToggle={() => toggleExpand(group.application.id)}
+              filters={filters}
+              sort={sort}
+              onSort={onSort}
+              selected={selected}
+              onSelect={toggleSelect}
             />
-          </>
-        )}
-      </section>
+          ))}
+          {groups.data.total > GROUP_PAGE_SIZE && (
+            <div className="card">
+              <Pagination page={page} pageSize={GROUP_PAGE_SIZE} total={groups.data.total} onPage={(p) => f.update({ page: p })} />
+            </div>
+          )}
+        </div>
+      )}
 
       {selected.size > 0 && (
         <div className="bulkbar" role="region" aria-label="Bulk actions">
           <strong className="num">{selected.size} selected</strong>
-          <button type="button" className="btn btn--sm" onClick={() => setBulk("assign")}>
-            Assign…
-          </button>
           <button type="button" className="btn btn--sm" onClick={() => setBulk("set_priority")}>
             Set priority…
           </button>
           <button type="button" className="btn btn--sm" onClick={() => setBulk("request_retest")}>
             Request retest…
           </button>
-          <span className="bulkbar__note">Close, false positive and risk acceptance are per finding only.</span>
           <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSelected(new Set())}>
             Clear
           </button>
@@ -261,7 +226,6 @@ export default function FindingsPage() {
         <BulkDialog
           action={bulk}
           ids={[...selected]}
-          applicationId={items.find((i) => selected.has(i.id))?.application_id ?? null}
           onClose={() => setBulk(null)}
           onDone={(result) => {
             const failed = result.results.filter((r) => !r.ok).length;
@@ -279,19 +243,163 @@ export default function FindingsPage() {
   );
 }
 
-function FindingRow({
-  item,
-  selected,
+// ------------------------------------------------------------------ one Application group
+
+function FindingGroup({
+  group,
+  expanded,
   onToggle,
-  canAssign,
-  onOpen,
+  filters,
+  sort,
+  onSort,
+  selected,
+  onSelect,
 }: {
-  item: FindingOut;
-  selected: boolean;
+  group: FindingGroupOut;
+  expanded: boolean;
   onToggle: () => void;
-  canAssign: boolean;
-  onOpen: () => void;
+  filters: QueryParams;
+  sort: string;
+  onSort: (key: string) => void;
+  selected: Set<number>;
+  onSelect: (ids: number[], on: boolean) => void;
 }) {
+  const app = group.application;
+  const bodyId = useId();
+  const [showRuns, setShowRuns] = useState(false);
+  return (
+    <section className="card finding-group" role="listitem" aria-label={app.name}>
+      <div className="finding-group__summary">
+        <ExpandButton expanded={expanded} onToggle={onToggle} controls={bodyId} label={`${expanded ? "Collapse" : "Expand"} ${app.name}`} />
+        <div className="finding-group__name">
+          <Link to={`/applications/${encodeURIComponent(app.id)}`} className="finding-group__title">
+            {app.name}
+          </Link>
+          {app.tracking_mode === "dry_run" && <span className="tag tag--inline">DRY RUN</span>}
+          <span className="finding-group__owners">
+            <OwnerList owners={app.owners} required={app.owner_migration_required} />
+          </span>
+        </div>
+        <div className="finding-group__metric">
+          <span className="finding-group__label">30 d progress</span>
+          <ProgressMeter progress={app.progress_30d} compact />
+        </div>
+        <div className="finding-group__metric">
+          <span className="finding-group__label">Open</span>
+          <span className="sev-nums">
+            <SeverityCount level="critical" value={app.open_critical} />
+            <SeverityCount level="high" value={app.open_high} />
+            <SeverityCount level="medium" value={app.open_medium} />
+          </span>
+        </div>
+        <div className="finding-group__metric">
+          <span className="finding-group__label">Overdue</span>
+          <span className={`num${app.overdue > 0 ? " mismatch" : ""}`}>{fmtInt(app.overdue)}</span>
+        </div>
+        <div className="finding-group__metric">
+          <span className="finding-group__label">Scans</span>
+          <span className="row">
+            <FreshnessBadge value={app.scans.freshness} />
+            <span className="num muted" title="Healthy required workflows">
+              {fmtInt(app.scans.healthy_required)}/{fmtInt(app.scans.required_total)}
+            </span>
+          </span>
+        </div>
+        <div className="finding-group__metric finding-group__metric--end">
+          <span className="finding-group__label">Matching</span>
+          <strong className="num">{fmtInt(group.matched)}</strong>
+        </div>
+      </div>
+      {expanded && (
+        <div className="finding-group__body" id={bodyId}>
+          <GroupFindings applicationId={app.id} filters={filters} sort={sort} onSort={onSort} selected={selected} onSelect={onSelect} />
+          <div className="finding-group__section">
+            <h3 className="section-title">Run health</h3>
+            <GroupRunHealth applicationId={app.id} />
+          </div>
+          <div className="finding-group__section">
+            <button type="button" className="btn btn--sm" aria-expanded={showRuns} onClick={() => setShowRuns((v) => !v)}>
+              {showRuns ? "Hide runs" : "View all runs"}
+            </button>
+            {showRuns && <GroupRuns applicationId={app.id} />}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function GroupFindings({
+  applicationId,
+  filters,
+  sort,
+  onSort,
+  selected,
+  onSelect,
+}: {
+  applicationId: string;
+  filters: QueryParams;
+  sort: string;
+  onSort: (key: string) => void;
+  selected: Set<number>;
+  onSelect: (ids: number[], on: boolean) => void;
+}) {
+  const navigate = useNavigate();
+  const [page, setPage] = useState(1);
+  const filterKey = JSON.stringify(filters);
+  useEffect(() => setPage(1), [filterKey, sort]);
+  const findings = useFindings({ ...filters, application_id: applicationId, sort, page, page_size: ROWS_PAGE_SIZE });
+  const items = findings.data?.items ?? [];
+  const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
+
+  if (findings.isPending) return <TableSkeleton cols={8} rows={4} />;
+  if (findings.isError) return <ErrorState error={findings.error} onRetry={() => void findings.refetch()} />;
+  if (items.length === 0) return <EmptyState title="No findings match" />;
+  return (
+    <>
+      <div className={`table-wrap table-wrap--auto${findings.isFetching ? " is-fetching" : ""}`}>
+        <table className="dt">
+          <thead>
+            <tr>
+              <th className="col-check">
+                <input
+                  type="checkbox"
+                  aria-label="Select all findings on this page"
+                  checked={allSelected}
+                  onChange={() => onSelect(items.map((i) => i.id), !allSelected)}
+                />
+              </th>
+              <SortHeader label="Priority" sortKey="priority" current={sort} onSort={onSort} />
+              <SortHeader label="Finding" sortKey="title" current={sort} onSort={onSort} className="col-title" />
+              <th className="col-opt-lg">Scanner</th>
+              <SortHeader label="Status" sortKey="status" current={sort} onSort={onSort} />
+              <SortHeader label="First seen" sortKey="first_seen_at" current={sort} onSort={onSort} className="col-opt-lg" />
+              <SortHeader label="Last seen" sortKey="last_seen_at" current={sort} onSort={onSort} className="col-opt" />
+              <SortHeader label="Due / SLA" sortKey="fix_due_at" current={sort} onSort={onSort} />
+              <th className="col-opt-lg">Latest fix</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <FindingRow
+                key={item.id}
+                item={item}
+                selected={selected.has(item.id)}
+                onToggle={() => onSelect([item.id], !selected.has(item.id))}
+                onOpen={() => navigate(`/findings/${item.id}`)}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {findings.data.total > ROWS_PAGE_SIZE && (
+        <Pagination page={page} pageSize={ROWS_PAGE_SIZE} total={findings.data.total} onPage={setPage} />
+      )}
+    </>
+  );
+}
+
+function FindingRow({ item, selected, onToggle, onOpen }: { item: FindingOut; selected: boolean; onToggle: () => void; onOpen: () => void }) {
   return (
     <tr
       className={`is-clickable${selected ? " is-selected" : ""}`}
@@ -303,24 +411,20 @@ function FindingRow({
       <td className="col-check">
         <input type="checkbox" aria-label={`Select ${item.key}`} checked={selected} onChange={onToggle} />
       </td>
-      <td className="priority-rail nowrap" style={{ ["--rail" as string]: priorityRailColor(item.effective_priority) }}>
+      <td className="priority-rail nowrap" style={{ "--rail": priorityRailColor(item.effective_priority) }}>
         <PriorityCell business={item.business_priority} scanner={item.scanner_severity} />
       </td>
       <td className="col-title">
         <Link to={`/findings/${item.id}`} className="cell-title" title={item.title}>
           {item.title}
         </Link>
-        <span className="sub row" style={{ gap: 6 }}>
+        <span className="sub finding-meta">
           <span className="fkey">{item.key}</span>
           <TypeTag value={item.finding_type} />
-          <span className="truncate mono" title={item.location ?? undefined} style={{ minWidth: 0 }}>
+          <span className="truncate mono finding-meta__location" title={item.location ?? undefined}>
             {item.location ?? item.rule_id ?? ""}
           </span>
         </span>
-      </td>
-      <td className="col-opt nowrap">
-        {item.application_name}
-        {item.environment && <span className="sub">{item.environment}</span>}
       </td>
       <td className="col-opt-lg nowrap">
         {item.scanner}
@@ -328,9 +432,6 @@ function FindingRow({
       </td>
       <td>
         <StatusChip value={item.status} />
-      </td>
-      <td className="nowrap">
-        <InlineAssign item={item} canAssign={canAssign} />
       </td>
       <td className="col-opt-lg tabular nowrap" title={`${fmtDateTime(item.first_seen_at)} HKT`}>
         {fmtDate(item.first_seen_at)}
@@ -354,127 +455,140 @@ function FindingRow({
   );
 }
 
-/** Ordinary assignment is inline-editable (plan 12.7); everything else needs a form. */
-function InlineAssign({ item, canAssign }: { item: FindingOut; canAssign: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [person, setPerson] = useState<PersonOut | null>(null);
-  const assign = useAssignFromList();
-  const toast = useToast();
-  const ref = useRef<HTMLDivElement>(null);
+function GroupRunHealth({ applicationId }: { applicationId: string }) {
+  const health = useRunHealth(applicationId);
+  if (health.isPending) return <BlockSkeleton height={80} />;
+  if (health.isError) return <ErrorState error={health.error} onRetry={() => void health.refetch()} />;
+  return <RunHealthTable items={health.data} hideApplication />;
+}
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  const name = item.assignee_name ?? <span className="muted">Unassigned</span>;
-  if (!canAssign) return <span>{name}</span>;
-
+/** Every run of the Application in the last 30 days, paginated independently of the findings. */
+function GroupRuns({ applicationId }: { applicationId: string }) {
+  const navigate = useNavigate();
+  const [page, setPage] = useState(1);
+  const [problemsOnly, setProblemsOnly] = useState(false);
+  const runs = useScanRuns({
+    application_id: applicationId,
+    within_days: 30,
+    problem_only: problemsOnly ? "true" : undefined,
+    sort: "-completed_at",
+    page,
+    page_size: ROWS_PAGE_SIZE,
+  });
   return (
-    <div className="popover-anchor" ref={ref}>
-      <button
-        type="button"
-        className="link-btn row"
-        style={{ gap: 4, color: "var(--ink)" }}
-        aria-expanded={open}
-        aria-label={`Change assignee for ${item.key}`}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {name}
-        <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true" style={{ color: "var(--ink-faint)" }}>
-          <path d="M8.5 1.5l2 2L4 10H2V8z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-        </svg>
-      </button>
-      {open && (
-        <div className="popover popover--right" style={{ width: 300, padding: 10 }} role="dialog" aria-label={`Assign ${item.key}`}>
-          <div className="stack-sm">
-            <PersonPicker applicationId={item.application_id} value={person} onChange={setPerson} autoFocus />
-            {assign.error && <InlineError error={assign.error} />}
-            <div className="row" style={{ justifyContent: "flex-end" }}>
-              <button type="button" className="btn btn--sm" onClick={() => setOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn--sm btn--primary"
-                disabled={!person || assign.isPending}
-                onClick={() =>
-                  person &&
-                  assign.mutate(
-                    { id: item.id, row_version: item.row_version, assignee_oid: person.oid, assignee_name: person.name },
-                    {
-                      onSuccess: () => {
-                        toast(`${item.key} assigned to ${person.name}`);
-                        setOpen(false);
-                      },
-                    },
-                  )
-                }
-              >
-                Assign
-              </button>
-            </div>
+    <div className="stack-sm group-runs">
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={problemsOnly}
+          onChange={(e) => {
+            setProblemsOnly(e.target.checked);
+            setPage(1);
+          }}
+        />
+        Problems only
+      </label>
+      {runs.isPending ? (
+        <TableSkeleton cols={7} rows={3} />
+      ) : runs.isError ? (
+        <ErrorState error={runs.error} onRetry={() => void runs.refetch()} />
+      ) : runs.data.items.length === 0 ? (
+        <EmptyState title="No runs in the last 30 days" />
+      ) : (
+        <>
+          <div className={`table-wrap table-wrap--auto${runs.isFetching ? " is-fetching" : ""}`}>
+            <table className="dt" aria-label="Runs in the last 30 days">
+              <thead>
+                <tr>
+                  <th>Workflow</th>
+                  <th>Run</th>
+                  <th>Branch · commit</th>
+                  <th>Completed</th>
+                  <th>Conclusion</th>
+                  <th className="num">Imported</th>
+                  <th>Data quality</th>
+                </tr>
+              </thead>
+              <tbody>
+                {runs.data.items.map((r) => (
+                  <tr
+                    key={r.id}
+                    className="is-clickable"
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest("a,button")) return;
+                      navigate(runLink(r.id));
+                    }}
+                  >
+                    <td className="run-health__workflow">
+                      <span className="cell-title" title={r.workflow_name}>
+                        {r.workflow_name}
+                      </span>
+                    </td>
+                    <td className="nowrap">
+                      <Link to={runLink(r.id)}>
+                        #{r.run_number ?? r.github_run_id}
+                        {r.run_attempt > 1 ? ` · attempt ${r.run_attempt}` : ""}
+                      </Link>
+                      <span className="sub">
+                        {r.event ?? "—"} · <ExternalLink href={r.html_url}>GitHub</ExternalLink>
+                      </span>
+                    </td>
+                    <td className="nowrap">
+                      <span className="mono">{r.head_branch ?? "—"}</span>
+                      {r.is_default_branch && <span className="tag tag--inline">DEFAULT</span>}
+                      <span className="sub mono">{shortSha(r.head_sha)}</span>
+                    </td>
+                    <td className="tabular nowrap">{fmtDateTime(r.completed_at)}</td>
+                    <td>
+                      <ConclusionText value={r.conclusion} />
+                    </td>
+                    <td className="num nowrap">
+                      <ImportedCell run={r} />
+                    </td>
+                    <td>
+                      <DqBadge value={r.dq_status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
+          {runs.data.total > ROWS_PAGE_SIZE && <Pagination page={page} pageSize={ROWS_PAGE_SIZE} total={runs.data.total} onPage={setPage} />}
+        </>
       )}
     </div>
   );
 }
 
+// ------------------------------------------------------------------ bulk, saved views
+
 function BulkDialog({
   action,
   ids,
-  applicationId,
   onClose,
   onDone,
 }: {
-  action: "assign" | "set_priority" | "request_retest";
+  action: "set_priority" | "request_retest";
   ids: number[];
-  applicationId: string | null;
   onClose: () => void;
   onDone: (result: BulkResult) => void;
 }) {
   const bulk = useBulkAction();
-  const [person, setPerson] = useState<PersonOut | null>(null);
   const [priority, setPriority] = useState<Priority | "">("");
   const [reason, setReason] = useState("");
   const [result, setResult] = useState<BulkResult | null>(null);
 
-  const titles = { assign: "Assign findings", set_priority: "Set business priority", request_retest: "Request retest" };
-  const ready =
-    reason.trim().length >= 5 && (action !== "assign" || person !== null) && (action !== "set_priority" || priority !== "");
+  const titles = { set_priority: "Set business priority", request_retest: "Request retest" };
+  const ready = reason.trim().length >= 5 && (action !== "set_priority" || priority !== "");
 
   return (
     <FormDialog
       open
       title={`${titles[action]} · ${ids.length} selected`}
-      description={
-        action === "request_retest"
-          ? "Each finding must already have fix evidence. Findings that are not eligible are rejected individually."
-          : "Each change is applied and audited per finding."
-      }
       onClose={onClose}
       onSubmit={() =>
         bulk.mutate(
-          {
-            action,
-            finding_ids: ids,
-            reason: reason.trim(),
-            assignee_oid: person?.oid ?? null,
-            assignee_name: person?.name ?? null,
-            priority: priority || null,
-          },
+          { action, finding_ids: ids, reason: reason.trim(), priority: priority || null },
           {
             onSuccess: (r) => {
               setResult(r);
@@ -488,7 +602,6 @@ function BulkDialog({
       busy={bulk.isPending}
       error={bulk.error}
     >
-      {action === "assign" && <PersonPicker applicationId={applicationId} value={person} onChange={setPerson} autoFocus />}
       {action === "set_priority" && (
         <div className="field">
           <label htmlFor="bulk-priority" className="req">
@@ -502,7 +615,6 @@ function BulkDialog({
               </option>
             ))}
           </select>
-          <div className="field__hint">Lowering a priority never extends an existing SLA due date.</div>
         </div>
       )}
       <div className="field">
@@ -538,38 +650,24 @@ function SavedViews({ currentQuery, onApply, onSave }: { currentQuery: string; o
   const views = useSavedViews();
   const remove = useDeleteSavedView();
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  const ref = useDismiss(open, close);
   const list = (views.data ?? []).filter((v) => v.page === "findings");
   return (
     <div className="popover-anchor" ref={ref}>
       <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         Saved views
         {list.length > 0 && <span className="count">{list.length}</span>}
-        <span aria-hidden="true" style={{ fontSize: 9, opacity: 0.7 }}>
+        <span aria-hidden="true" className="btn__caret">
           ▾
         </span>
       </button>
       {open && (
-        <div className="popover popover--right" style={{ width: 280 }}>
+        <div className="popover popover--right saved-views">
           {views.isPending && <div className="option muted">Loading…</div>}
           {!views.isPending && list.length === 0 && <div className="option muted">No saved views yet</div>}
           {list.map((v) => (
-            <div key={v.id} className="row" style={{ gap: 2 }}>
+            <div key={v.id} className="row saved-views__row">
               <button
                 type="button"
                 className="option"
@@ -581,13 +679,7 @@ function SavedViews({ currentQuery, onApply, onSave }: { currentQuery: string; o
               >
                 {v.name}
               </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={`Delete view ${v.name}`}
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(v.id)}
-              >
+              <button type="button" className="icon-btn" aria-label={`Delete view ${v.name}`} disabled={remove.isPending} onClick={() => remove.mutate(v.id)}>
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                   <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
@@ -619,13 +711,13 @@ function SaveViewDialog({ open, query, onClose }: { open: boolean; query: string
   const cleaned = useMemo(() => {
     const p = new URLSearchParams(query);
     p.delete("page");
+    p.delete("expand");
     return p.toString();
   }, [query]);
   return (
     <FormDialog
       open={open}
       title="Save view"
-      description="Saves the current filters and sort for you only."
       onClose={() => {
         create.reset();
         onClose();

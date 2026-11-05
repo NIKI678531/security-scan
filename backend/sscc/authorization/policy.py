@@ -1,9 +1,9 @@
-"""Server-side authorization (plan section 11). The UI only mirrors these answers.
+"""Server-side authorization (plan section 11, ADR 0014). The UI only mirrors these answers.
 
 Rules of thumb:
 * Records outside a principal's Application scope are reported as 404, never 403, so IDs cannot be probed.
-* Security Admin sees and manages everything; Management/Auditor is read-only; Application Owner and
-  Assignee are confined to their Applications, and Assignees may only act on findings assigned to them.
+* Security Admin sees and manages everything; Management/Auditor is read-only; Application Owners (the 1-2
+  people in ``application_owners``) are confined to their Applications and act on every finding there.
 """
 
 from __future__ import annotations
@@ -14,15 +14,13 @@ from fastapi import HTTPException, status
 
 from sscc.domain import AppRole
 from sscc.identity.principal import Principal
-from sscc.models import Finding
 
 
 class Cap(StrEnum):
     VIEW = "view"
     TRIAGE = "triage"  # move to/from Triage, confirm AI findings
     SET_PRIORITY = "set_priority"
-    ASSIGN = "assign"
-    UPDATE_REMEDIATION = "update_remediation"
+    UPDATE_REMEDIATION = "update_remediation"  # start remediation, retest failed
     SUBMIT_EVIDENCE = "submit_evidence"
     REQUEST_RETEST = "request_retest"
     CLOSE = "close"
@@ -33,7 +31,7 @@ class Cap(StrEnum):
     INVALIDATE = "invalidate"
     MERGE_SPLIT = "merge_split"
     MAINTAIN_APP = "maintain_app"
-    CONFIGURE_POLICY = "configure_policy"
+    CONFIGURE_POLICY = "configure_policy"  # includes Application Owners and the people directory
     EXPORT = "export"
     VIEW_AUDIT = "view_audit"
     REPLAY = "replay"
@@ -53,7 +51,6 @@ ADMIN_ONLY = {
 
 OWNER_CAPS = {
     Cap.VIEW,
-    Cap.ASSIGN,
     Cap.UPDATE_REMEDIATION,
     Cap.SUBMIT_EVIDENCE,
     Cap.REQUEST_RETEST,
@@ -63,15 +60,6 @@ OWNER_CAPS = {
     Cap.EXPORT,
     Cap.VIEW_AUDIT,
 }
-
-# Assignee capabilities that additionally require the finding to be assigned to them.
-ASSIGNEE_OWN_FINDING_CAPS = {
-    Cap.UPDATE_REMEDIATION,
-    Cap.SUBMIT_EVIDENCE,
-    Cap.REQUEST_RETEST,
-    Cap.REQUEST_EXCEPTION,
-}
-ASSIGNEE_CAPS = {Cap.VIEW, Cap.EXPORT} | ASSIGNEE_OWN_FINDING_CAPS
 
 AUDITOR_CAPS = {Cap.VIEW, Cap.EXPORT, Cap.VIEW_AUDIT}
 
@@ -88,7 +76,7 @@ def can_view_application(principal: Principal, application_id: str) -> bool:
     return visible is None or application_id in visible
 
 
-def can(principal: Principal, cap: Cap, application_id: str | None, finding: Finding | None = None) -> bool:
+def can(principal: Principal, cap: Cap, application_id: str | None) -> bool:
     if principal.is_security_admin:
         return True
     if cap in ADMIN_ONLY:
@@ -100,13 +88,7 @@ def can(principal: Principal, cap: Cap, application_id: str | None, finding: Fin
     roles = principal.app_roles.get(application_id, frozenset())
     if AppRole.OWNER in roles and cap in OWNER_CAPS:
         return True
-    if AppRole.AUDITOR in roles and cap in AUDITOR_CAPS:
-        return True
-    if AppRole.ASSIGNEE in roles and cap in ASSIGNEE_CAPS:
-        if cap in ASSIGNEE_OWN_FINDING_CAPS:
-            return finding is not None and finding.assignee_oid == principal.oid
-        return True
-    return False
+    return AppRole.AUDITOR in roles and cap in AUDITOR_CAPS
 
 
 def global_capabilities(principal: Principal) -> list[str]:
@@ -131,10 +113,8 @@ def require_view(principal: Principal, application_id: str) -> None:
         raise not_found()
 
 
-def require(
-    principal: Principal, cap: Cap, application_id: str | None, finding: Finding | None = None
-) -> None:
+def require(principal: Principal, cap: Cap, application_id: str | None) -> None:
     if application_id is not None and not can_view_application(principal, application_id):
         raise not_found()
-    if not can(principal, cap, application_id, finding):
+    if not can(principal, cap, application_id):
         raise forbidden(f"missing capability: {cap.value}")

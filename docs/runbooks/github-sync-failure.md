@@ -56,5 +56,5 @@ Both are idempotent. For an outage longer than the lookback window, temporarily 
 ## Verify
 
 * `reconcile.completed` events every 15 minutes; `jobs.backlog.pending` trending to 0; no `dead` jobs.
-* Each required workflow's latest GitHub run is visible in Scan Runs with `dq_status = passed`.
+* Each required workflow's latest GitHub run is visible in Overview → Run health with DQ `Passed`.
 * Stale badges clear on Overview and Applications.

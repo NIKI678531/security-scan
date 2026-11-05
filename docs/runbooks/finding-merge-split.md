@@ -2,7 +2,7 @@
 
 **When:** the fingerprint produced two Findings for one problem (merge) or one Finding for two problems
 (split). Most common for AI Review findings (semantic signatures) and code moved across files.
-**Who:** Security Admin only (`merge_split` capability). Owners/Assignees request it via a comment.
+**Who:** Security Admin only (`merge_split` capability). Application Owners request it via a comment.
 Plan §7.3: the system only *suggests* duplicates; people decide; full history is kept on both sides.
 
 ## Merge (A is a duplicate of primary P)

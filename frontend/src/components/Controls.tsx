@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { safeHttpUrl } from "../lib/format";
 import { sortDirection } from "../lib/url";
+import { useDismiss } from "../lib/useDismiss";
 
 // ------------------------------------------------------------------ links
 
@@ -11,7 +12,7 @@ export function ExternalLink({ href, children, className }: { href: string | nul
   return (
     <a href={safe} target="_blank" rel="noopener noreferrer" className={className}>
       {children}
-      <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true" style={{ marginLeft: 3, verticalAlign: "-1px" }}>
+      <svg className="external-icon" width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
         <path d="M5 2H2v8h8V7M7 2h3v3M10 2L5.5 6.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
       </svg>
       <span className="visually-hidden"> (opens in a new tab)</span>
@@ -72,7 +73,7 @@ export function Pagination({
       </span>
       <span className="spacer" />
       {onPageSize && (
-        <label className="row" style={{ gap: 6 }}>
+        <label className="row pagination__size">
           Rows
           <select className="select" value={pageSize} onChange={(e) => onPageSize(Number(e.target.value))}>
             {[25, 50, 100, 200].map((n) => (
@@ -97,26 +98,6 @@ export function Pagination({
 }
 
 // ------------------------------------------------------------------ popovers
-
-function useDismiss(open: boolean, close: () => void) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) close();
-    };
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open, close]);
-  return ref;
-}
 
 export interface Option {
   value: string;
@@ -163,7 +144,7 @@ export function MultiSelect({
       >
         <span>{label}</span>
         {summary && <span className="value">{summary}</span>}
-        <span aria-hidden="true" style={{ fontSize: 9, opacity: 0.7 }}>
+        <span aria-hidden="true" className="btn__caret">
           ▾
         </span>
       </button>
@@ -177,7 +158,7 @@ export function MultiSelect({
             </label>
           ))}
           <div className="popover__footer">
-            <button type="button" className="link-btn" onClick={() => onChange([])} style={{ fontSize: "var(--fs-xs)" }}>
+            <button type="button" className="link-btn text-xs" onClick={() => onChange([])}>
               Clear
             </button>
             <button type="button" className="btn btn--sm" onClick={() => setOpen(false)}>
@@ -216,7 +197,7 @@ export function Menu({
         onClick={() => setOpen((v) => !v)}
       >
         {label}
-        <span aria-hidden="true" style={{ fontSize: 9, opacity: 0.7 }}>
+        <span aria-hidden="true" className="btn__caret">
           ▾
         </span>
       </button>

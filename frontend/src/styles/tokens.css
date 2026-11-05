@@ -74,8 +74,22 @@
   --bad: #df2438;
   --bad-bg: #fff0f2;
   --bad-ink: #a60f25;
+  --overdue: #7c3aed;
+  --overdue-bg: #f5f3ff;
+  --overdue-ink: #5b21b6;
   --muted-bg: #f0f1f3;
   --muted-ink: #4a505b;
+
+  /* Identity tags (never severity) */
+  --owner-1: #4f46e5;
+  --owner-1-bg: #eef2ff;
+  --owner-1-ink: #3730a3;
+  --owner-2: #0f766e;
+  --owner-2-bg: #ecfdf5;
+  --owner-2-ink: #115e59;
+  --owner-3: #7e22ce;
+  --owner-3-bg: #faf5ff;
+  --owner-3-ink: #6b21a8;
 
   /* Chart series (dataviz reference palette, validated on #ffffff) */
   --series-1: #0875e1;

@@ -24,7 +24,6 @@ export default function ReportsPage() {
     <div className="page">
       <PageHeader
         title="Reports & Audit"
-        subtitle="Management reporting, exception approvals and the append-only audit trail."
         badges={<span className="watermark-note" title="Every export is watermarked and audited">Internal Confidential</span>}
       />
       <section className="card">
@@ -81,7 +80,7 @@ function ReportsTab() {
 
   return (
     <div className="card__body stack">
-      <div className="toolbar" style={{ border: 0, padding: 0 }} role="group" aria-label="Report scope">
+      <div className="toolbar toolbar--plain" role="group" aria-label="Report scope">
         <select className="select" aria-label="Application" value={appId} onChange={(e) => setAppId(e.target.value)}>
           <option value="">All applications in my scope</option>
           {(apps.data ?? []).map((a) => (
@@ -90,22 +89,18 @@ function ReportsTab() {
             </option>
           ))}
         </select>
-        <label className="row" style={{ gap: 6 }}>
-          <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>
+        <label className="row report-date">
+          <span className="muted text-xs">
             From
           </span>
           <input type="date" className="input" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
         </label>
-        <label className="row" style={{ gap: 6 }}>
-          <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>
+        <label className="row report-date">
+          <span className="muted text-xs">
             To
           </span>
           <input type="date" className="input" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
         </label>
-        <span className="spacer" />
-        <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>
-          Exports include generator, time (HKT), filters and data coverage. Sensitive code is excluded. Every export is audited.
-        </span>
       </div>
       {reports.isPending ? (
         <TableSkeleton rows={3} cols={3} />
@@ -118,7 +113,7 @@ function ReportsTab() {
           {reports.data.map((r) => (
             <article key={r.key} className="report-card">
               <div className="report-card__title">{r.title}</div>
-              <p className="muted" style={{ fontSize: "var(--fs-sm)", flex: 1 }}>
+              <p className="muted report-card__desc">
                 {r.description}
               </p>
               <div className="row">
@@ -131,7 +126,7 @@ function ReportsTab() {
                     onClick={() => void download(r.key, format)}
                     aria-label={`Download ${r.title} as ${format.toUpperCase()}`}
                   >
-                    {busy === `${r.key}.${format}` ? <span className="spinner" style={{ width: 11, height: 11 }} aria-hidden="true" /> : "↓"}{" "}
+                    {busy === `${r.key}.${format}` ? <span className="spinner spinner--sm" aria-hidden="true" /> : "↓"}{" "}
                     {format.toUpperCase()}
                   </button>
                 ))}
@@ -152,7 +147,7 @@ function ApprovalsTab() {
 
   return (
     <div>
-      <div className="row" style={{ padding: "8px 12px", borderBottom: "1px solid var(--hairline)" }}>
+      <div className="row tab-toolbar">
         <select className="select" aria-label="Application" value={appId} onChange={(e) => setAppId(e.target.value)}>
           <option value="">All applications</option>
           {(apps.data ?? []).map((a) => (
@@ -161,9 +156,6 @@ function ApprovalsTab() {
             </option>
           ))}
         </select>
-        <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>
-          False positive: Security/IT approval. Risk accepted: Application Owner and Security/IT. Each decision is a separate, confirmed form.
-        </span>
       </div>
       {exceptions.isPending ? (
         <TableSkeleton rows={4} cols={6} />
@@ -187,7 +179,7 @@ function ApprovalsTab() {
             <tbody>
               {exceptions.data.map((x) => (
                 <tr key={x.id}>
-                  <td style={{ maxWidth: 300 }}>
+                  <td className="cell-w-md">
                     <Link to={`/findings/${x.finding_id}`} className="cell-title" title={x.finding_title}>
                       {x.finding_title}
                     </Link>
@@ -200,12 +192,12 @@ function ApprovalsTab() {
                     {x.expires_at && <span className="sub">Until {fmtDate(x.expires_at)}</span>}
                     {x.duplicate_of_key && <span className="sub">Of {x.duplicate_of_key}</span>}
                   </td>
-                  <td style={{ maxWidth: 360 }}>
-                    <span className="pre-wrap" style={{ fontSize: "var(--fs-xs)" }}>
+                  <td className="cell-w-md">
+                    <span className="pre-wrap text-xs">
                       {x.reason}
                     </span>
                   </td>
-                  <td className="nowrap" style={{ fontSize: "var(--fs-xs)" }}>
+                  <td className="nowrap text-xs">
                     <div>Security/IT: {x.security_approved_by ?? <span className="muted">pending</span>}</div>
                     {x.type === "risk_accepted" && <div>Owner: {x.owner_approved_by ?? <span className="muted">pending</span>}</div>}
                   </td>
@@ -219,7 +211,7 @@ function ApprovalsTab() {
                         Decide…
                       </button>
                     ) : (
-                      <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>
+                      <span className="muted text-xs">
                         Awaiting others
                       </span>
                     )}
@@ -254,11 +246,10 @@ function AuditTab() {
   const events = useAuditEvents(params);
   const [expanded, setExpanded] = useState<number | null>(null);
 
-  const textFilter = (key: string, label: string, width = 140) => (
+  const textFilter = (key: string, label: string, narrow = false) => (
     <input
       key={`${key}-${f.get(key)}`}
-      className="input"
-      style={{ width }}
+      className={`input ${narrow ? "input--narrow" : "input--filter"}`}
       aria-label={label}
       placeholder={label}
       defaultValue={f.get(key)}
@@ -272,7 +263,7 @@ function AuditTab() {
 
   return (
     <div>
-      <div className="toolbar" style={{ border: 0, borderBottom: "1px solid var(--hairline)", borderRadius: 0 }} role="search" aria-label="Filter audit events">
+      <div className="toolbar toolbar--tab" role="search" aria-label="Filter audit events">
         <select className="select" aria-label="Application" value={f.get("application_id")} onChange={(e) => f.update({ application_id: e.target.value || null })}>
           <option value="">All applications</option>
           {(apps.data ?? []).map((a) => (
@@ -291,7 +282,7 @@ function AuditTab() {
             </option>
           ))}
         </select>
-        {textFilter("target_id", "Target ID", 110)}
+        {textFilter("target_id", "Target ID", true)}
         <input type="date" className="input input--sm" aria-label="From" value={f.get("date_from")} onChange={(e) => f.update({ date_from: e.target.value || null })} />
         <span className="muted">–</span>
         <input type="date" className="input input--sm" aria-label="To" value={f.get("date_to")} onChange={(e) => f.update({ date_to: e.target.value || null })} />
@@ -336,7 +327,7 @@ function AuditTab() {
                           {e.target_type === "finding" && e.target_id ? (
                             <Link to={`/findings/${e.target_id}`}>F-{e.target_id.padStart(6, "0")}</Link>
                           ) : e.target_type === "scan_run" && e.target_id ? (
-                            <Link to={`/scan-runs/${e.target_id}`}>Run {e.target_id}</Link>
+                            <Link to={`/findings/runs/${e.target_id}`}>Run {e.target_id}</Link>
                           ) : (
                             <>
                               {humanize(e.target_type)} <span className="mono">{e.target_id ?? ""}</span>
@@ -344,7 +335,7 @@ function AuditTab() {
                           )}
                         </td>
                         <td className="col-opt">{e.application_id ?? <span className="muted">—</span>}</td>
-                        <td className="col-opt-lg mono" style={{ fontSize: "var(--fs-2xs)" }}>
+                        <td className="col-opt-lg mono text-2xs">
                           {e.request_id ?? "—"}
                         </td>
                         <td>

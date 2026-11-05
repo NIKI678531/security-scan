@@ -1,6 +1,7 @@
 """Application Registry bootstrap from a JSON document (plan 22 onboarding, steps 1-5).
 
-The loader is idempotent: re-running it updates existing rows and never deletes anything.
+The loader is idempotent: re-running it updates existing rows and never deletes anything. Owners are declared
+as ``owners: [{oid, name, email}]`` (1-2 people, ADR 0014); the people are added to the directory cache.
 """
 
 from __future__ import annotations
@@ -16,6 +17,29 @@ from sscc.audit import service as audit
 from sscc.findings.holidays import HK_GENERAL_HOLIDAYS
 from sscc.identity.principal import SYSTEM
 from sscc.models import Application, Environment, Holiday, Repository, Workflow
+from sscc.ownership.service import OwnerValidationError, set_owners, upsert_person
+
+# Replaced by ``owners`` (ADR 0014); a document still using them is refused rather than silently ignored.
+RETIRED_KEYS = (
+    "business_owner",
+    "business_owner_email",
+    "technical_owner",
+    "technical_owner_email",
+    "owner_group_id",
+    "member_group_id",
+)
+
+
+def _apply_owners(session: Session, app: Application, owner_specs: list[dict[str, Any]]) -> None:
+    if not owner_specs:
+        if not app.owners:
+            app.owner_migration_required = True
+        return
+    oids = [upsert_person(session, o["oid"], o["name"], o.get("email")).entra_oid for o in owner_specs]
+    try:
+        set_owners(session, SYSTEM, app, oids, source="registry")
+    except OwnerValidationError as exc:
+        raise ValueError(f"application {app.id}: {exc}") from exc
 
 
 def _clean(spec: dict[str, Any], *exclude: str) -> dict[str, Any]:
@@ -45,6 +69,8 @@ def validate_document(document: dict[str, Any]) -> None:
                     not isinstance(value, int) or value <= 0
                 ):
                     problems.append(f"{path}.{key} must be the real numeric GitHub ID")
+                if key in RETIRED_KEYS:
+                    problems.append(f"{path}.{key} is retired; declare owners [{{oid, name, email}}]")
                 walk(value, f"{path}.{key}")
         elif isinstance(node, list):
             for i, item in enumerate(node):
@@ -62,7 +88,7 @@ def load_registry(session: Session, document: dict[str, Any]) -> list[str]:
     loaded = []
     for spec in document["applications"]:
         app = session.get(Application, spec["id"])
-        fields = _clean(spec, "id", "repositories", "environments")
+        fields = _clean(spec, "id", "repositories", "environments", "owners")
         if app is None:
             app = Application(id=spec["id"], **fields)
             session.add(app)
@@ -72,6 +98,7 @@ def load_registry(session: Session, document: dict[str, Any]) -> list[str]:
                 setattr(app, key, value)
             action = "application.registry_updated"
         session.flush()
+        _apply_owners(session, app, spec.get("owners") or [])
         envs: dict[str, Environment] = {}
         for env_spec in spec.get("environments", []):
             env = session.scalars(

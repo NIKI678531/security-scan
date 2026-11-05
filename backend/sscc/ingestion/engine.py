@@ -350,7 +350,6 @@ class Engine:
         if SEVERITY_RANK[severity] > SEVERITY_RANK[old] and finding.status in (
             FindingStatus.NEW,
             FindingStatus.TRIAGE,
-            FindingStatus.ASSIGNED,
             FindingStatus.IN_REMEDIATION,
             FindingStatus.READY_FOR_RETEST,
             FindingStatus.REOPENED,

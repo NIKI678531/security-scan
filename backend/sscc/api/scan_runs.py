@@ -1,4 +1,5 @@
-"""Scan Runs (plan 12.2): list, detail with artifacts/parsers/DQ, and idempotent admin replay."""
+"""Scan Runs (plan 12.2, spec 0002): list (shown inside Findings groups), detail with artifacts/parsers/DQ,
+and idempotent admin replay. The UI lives under /findings since ADR 0013; this API path is unchanged."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from sscc.identity.principal import Principal
 from sscc.ingestion import queue
 from sscc.ingestion.engine import active_observation_filter
 from sscc.models import Finding, Observation, Repository, ScanRun, Workflow
-from sscc.overview.metrics import artifact_counts, scan_run_out
+from sscc.overview.metrics import artifact_counts, problem_run_filter, scan_run_out
 from sscc.schemas import (
     ArtifactOut,
     DQMessage,
@@ -29,7 +30,7 @@ from sscc.schemas import (
     ScanRunDetailOut,
     ScanRunOut,
 )
-from sscc.timeutil import HKT
+from sscc.timeutil import HKT, utcnow
 
 router = APIRouter(prefix="/api/scan-runs", tags=["scan-runs"])
 
@@ -56,6 +57,8 @@ def list_runs(
     request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    within_days: int | None = Query(default=None, ge=1, le=365),
+    problem_only: bool = Query(default=False),
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> Page[ScanRunOut]:
@@ -68,6 +71,11 @@ def list_runs(
     visible = visible_application_ids(principal)
     if visible is not None:
         stmt = stmt.where(Repository.application_id.in_(visible or {"-"}))
+    if within_days is not None:
+        since = utcnow() - timedelta(days=within_days)
+        stmt = stmt.where(func.coalesce(ScanRun.gh_completed_at, ScanRun.gh_created_at) >= since)
+    if problem_only:
+        stmt = stmt.where(problem_run_filter())
     if apps := [a for a in p.get("application_id", "").split(",") if a]:
         stmt = stmt.where(Repository.application_id.in_(apps))
     if wf := p.get("workflow_id"):

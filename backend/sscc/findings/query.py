@@ -31,6 +31,7 @@ from sscc.models import (
     StatusHistory,
     Workflow,
 )
+from sscc.ownership.service import owners_of
 from sscc.schemas import (
     AssignmentOut,
     EvidenceOut,
@@ -98,13 +99,6 @@ def finding_query(principal: Principal, params: dict[str, Any], now: datetime | 
         stmt = stmt.where(Finding.finding_type.in_(types))
     if scanner := params.get("scanner"):
         stmt = stmt.where(Finding.scanner == scanner)
-    assignee = params.get("assignee")
-    if assignee == "me":
-        stmt = stmt.where(Finding.assignee_oid == principal.oid)
-    elif assignee == "unassigned":
-        stmt = stmt.where(Finding.assignee_oid.is_(None))
-    elif assignee:
-        stmt = stmt.where(Finding.assignee_oid == assignee)
     sla = params.get("sla_state")
     if sla == "overdue":
         stmt = stmt.where(
@@ -126,6 +120,34 @@ def apply_sort(stmt: Select[Any], sort: str | None) -> Select[Any]:
     column = SORTS.get(sort.lstrip("-"), _priority_rank)
     primary = column.desc() if desc else column.asc()
     return stmt.order_by(primary, Finding.fix_due_at.asc(), Finding.id.desc())
+
+
+def apply_remediation_sort(stmt: Select[Any], lane: str, now: datetime) -> Select[Any]:
+    """Jira-like board order: business importance first, then urgency, then a stable tie-break."""
+    if lane == "done":
+        completed = func.coalesce(Finding.closed_at, Finding.updated_at)
+        return stmt.order_by(_priority_rank.desc(), completed.desc(), Finding.id.desc())
+    overdue = case(
+        (
+            or_(
+                Finding.fix_due_at < now,
+                and_(Finding.triaged_at.is_(None), Finding.ack_due_at < now),
+            ),
+            1,
+        ),
+        else_=0,
+    )
+    active_due = case(
+        (and_(Finding.triaged_at.is_(None), Finding.ack_due_at.is_not(None)), Finding.ack_due_at),
+        else_=Finding.fix_due_at,
+    )
+    return stmt.order_by(
+        _priority_rank.desc(),
+        overdue.desc(),
+        active_due.asc().nulls_last(),
+        Finding.first_seen_at.asc(),
+        Finding.id.desc(),
+    )
 
 
 def lookup_names(session: Session) -> tuple[dict[str, str], dict[int, str]]:
@@ -150,8 +172,6 @@ def to_out(f: Finding, apps: dict[str, str], envs: dict[int, str], now: datetime
         business_priority=f.business_priority,
         scanner_severity=f.scanner_severity,
         effective_priority=effective_priority(f),
-        assignee_oid=f.assignee_oid,
-        assignee_name=f.assignee_name,
         first_seen_at=f.first_seen_at,
         last_seen_at=f.last_seen_at,
         ack_due_at=f.ack_due_at,
@@ -210,16 +230,15 @@ def exception_out(
 def permissions(principal: Principal, f: Finding) -> FindingPermissions:
     app = f.application_id
     return FindingPermissions(
-        triage=can(principal, Cap.TRIAGE, app, f),
-        set_priority=can(principal, Cap.SET_PRIORITY, app, f),
-        assign=can(principal, Cap.ASSIGN, app, f),
-        update_remediation=can(principal, Cap.UPDATE_REMEDIATION, app, f),
-        submit_evidence=can(principal, Cap.SUBMIT_EVIDENCE, app, f),
-        request_retest=can(principal, Cap.REQUEST_RETEST, app, f),
-        close=can(principal, Cap.CLOSE, app, f),
-        request_exception=can(principal, Cap.REQUEST_EXCEPTION, app, f),
-        invalidate=can(principal, Cap.INVALIDATE, app, f),
-        merge_split=can(principal, Cap.MERGE_SPLIT, app, f),
+        triage=can(principal, Cap.TRIAGE, app),
+        set_priority=can(principal, Cap.SET_PRIORITY, app),
+        update_remediation=can(principal, Cap.UPDATE_REMEDIATION, app),
+        submit_evidence=can(principal, Cap.SUBMIT_EVIDENCE, app),
+        request_retest=can(principal, Cap.REQUEST_RETEST, app),
+        close=can(principal, Cap.CLOSE, app),
+        request_exception=can(principal, Cap.REQUEST_EXCEPTION, app),
+        invalidate=can(principal, Cap.INVALIDATE, app),
+        merge_split=can(principal, Cap.MERGE_SPLIT, app),
     )
 
 
@@ -342,6 +361,7 @@ def detail_out(session: Session, principal: Principal, f: Finding) -> FindingDet
         reopen_count=f.reopen_count,
         duplicate_of_key=f"F-{f.duplicate_of_id:06d}" if f.duplicate_of_id else None,
         risk_accepted_until=f.risk_accepted_until,
+        owners=owners_of(session, [f.application_id]).get(f.application_id, []),
         observations=observations,
         history=[StatusHistoryOut.model_validate(h) for h in history],
         priority_changes=[PriorityChangeOut.model_validate(p) for p in prio],

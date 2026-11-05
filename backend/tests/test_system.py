@@ -1,76 +1,47 @@
-"""System / Data Sync (spec 0001): RBAC, status shape, manual sync, dead-letter retry, backup."""
+"""System health after ADR 0013: the manual System endpoints are gone, the health badge and the Worker's
+backup remain."""
 
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sscc.config import get_settings
 from sscc.ingestion import queue
-from sscc.models import AuditEvent, Job
+from sscc.models import Job
 from sscc.system import service as system
 from sscc.timeutil import utcnow
 from tests.conftest import as_user
 
-ADMIN_URLS = ["/api/admin/sync-status", "/api/admin/jobs"]
+REMOVED = [
+    ("get", "/api/admin/sync-status"),
+    ("post", "/api/admin/sync"),
+    ("get", "/api/admin/jobs"),
+    ("post", "/api/admin/jobs/1/retry"),
+    ("post", "/api/admin/backup"),
+    ("get", "/api/admin/audit-chain"),
+    ("get", "/api/admin/holidays"),
+    ("post", "/api/admin/holidays"),
+    ("delete", "/api/admin/holidays/2026-12-25"),
+]
 
 
-@pytest.mark.parametrize("user", ["df2-owner", "df2-dev", "auditor"])
-def test_system_endpoints_require_security_admin(client: TestClient, user: str) -> None:
-    for url in ADMIN_URLS:
-        assert client.get(url, headers=as_user(user)).status_code == 403
-    assert client.post("/api/admin/sync", json={}, headers=as_user(user)).status_code == 403
-    assert client.post("/api/admin/jobs/1/retry", headers=as_user(user)).status_code == 403
-    assert client.post("/api/admin/backup", headers=as_user(user)).status_code == 403
-    # the health badge is for everyone in scope
+@pytest.mark.parametrize(("method", "url"), REMOVED)
+def test_manual_system_endpoints_are_removed(client: TestClient, method: str, url: str) -> None:
+    kwargs = {"json": {}} if method == "post" else {}
+    resp = getattr(client, method)(url, headers=as_user("sec-admin"), **kwargs)
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("user", ["sec-admin", "df2-owner", "df2-dev", "auditor"])
+def test_health_badge_is_for_everyone(client: TestClient, user: str) -> None:
     assert client.get("/api/system/health", headers=as_user(user)).status_code == 200
-
-
-def test_sync_status_never_synced_reports_status_not_zero(client: TestClient) -> None:
-    body = client.get("/api/admin/sync-status", headers=as_user("sec-admin")).json()
-    assert body["github"] == {
-        "credential": "none",
-        "configured": False,
-        "org": "csop-ai",
-        "rate_limit_remaining": None,
-        "last_error": None,
-    }
-    assert body["sync"]["last_reconcile_at"] is None
-    assert body["sync"]["health"] == "never"
-    assert body["sync"]["consecutive_failures"] == 0
-    assert body["storage"]["engine"] == "sqlite"
-    assert body["storage"]["database_path"].endswith("test.db")
-    assert body["storage"]["database_bytes"] > 0
-    assert body["storage"]["last_backup_at"] is None
-
-
-def test_sync_now_requires_github_and_is_idempotent(client: TestClient, session: Session) -> None:
-    resp = client.post("/api/admin/sync", json={"lookback_hours": 48}, headers=as_user("sec-admin"))
-    assert resp.status_code == 409  # GitHub not configured in tests
-    assert session.scalar(select(Job).where(Job.kind == queue.RECONCILE)) is None
-
-    settings = get_settings()
-    settings.github_app_id = "1"
-    settings.github_private_key = SecretStr("not-a-real-key")
-    try:
-        first = client.post("/api/admin/sync", json={"lookback_hours": 168}, headers=as_user("sec-admin"))
-        second = client.post("/api/admin/sync", json={"lookback_hours": 168}, headers=as_user("sec-admin"))
-        assert first.status_code == 202 and second.status_code == 202
-        assert first.json()["id"] == second.json()["id"]
-        job = session.get(Job, first.json()["id"])
-        assert job is not None and job.payload["lookback_hours"] == 168
-        audits = session.scalars(select(AuditEvent).where(AuditEvent.action == "admin.sync_requested")).all()
-        assert len(audits) == 2
-    finally:
-        settings.github_app_id = ""
-        settings.github_private_key = SecretStr("")
 
 
 def test_health_thresholds() -> None:
@@ -83,60 +54,31 @@ def test_health_thresholds() -> None:
 
 
 def test_health_endpoint_reflects_sync_state(client: TestClient, session: Session) -> None:
+    assert client.get("/api/system/health", headers=as_user("auditor")).json()["health"] == "never"
     system.set_state(session, system.KEY_LAST_RECONCILE_AT, (utcnow() - timedelta(minutes=5)).isoformat())
     session.commit()
-    body = client.get("/api/system/health", headers=as_user("df2-dev")).json()
+    body = client.get("/api/system/health", headers=as_user("auditor")).json()
     assert body["health"] == "healthy"
     system.set_state(session, system.KEY_RECONCILE_FAILURES, "3")
     session.commit()
-    assert client.get("/api/system/health", headers=as_user("df2-dev")).json()["health"] == "failing"
+    assert client.get("/api/system/health", headers=as_user("auditor")).json()["health"] == "failing"
 
 
-def test_dead_letter_listing_and_retry(client: TestClient, session: Session) -> None:
-    job = queue.enqueue(session, queue.INGEST_RUN, {"repository_id": 1, "github_run_id": 42}, dedupe_key="x")
-    job.status = "dead"
-    job.attempts = 6
-    job.last_error = "boom"
-    job.finished_at = utcnow()
-    running = queue.enqueue(session, queue.INGEST_RUN, {"repository_id": 1, "github_run_id": 43})
-    session.commit()
-
-    body = client.get("/api/admin/jobs", headers=as_user("sec-admin")).json()
-    assert body["counts"] == {"pending": 1, "running": 0, "done": 0, "dead": 1}
-    assert [d["id"] for d in body["dead"]] == [job.id]
-    assert body["dead"][0]["last_error"] == "boom"
-
-    assert client.post(f"/api/admin/jobs/{running.id}/retry", headers=as_user("sec-admin")).status_code == 409
-    assert client.post("/api/admin/jobs/999999/retry", headers=as_user("sec-admin")).status_code == 404
-    resp = client.post(f"/api/admin/jobs/{job.id}/retry", headers=as_user("sec-admin"))
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "pending" and resp.json()["attempts"] == 0
-    session.expire_all()
-    assert session.get(Job, job.id).status == "pending"  # type: ignore[union-attr]
-    assert session.scalar(select(AuditEvent).where(AuditEvent.action == "admin.job_retried")) is not None
-
-
-def test_backup_is_consistent_and_pruned(client: TestClient, session: Session, tmp_path: Path) -> None:
+def test_backup_is_consistent_and_pruned(registry: Session, tmp_path: Path) -> None:
     settings = get_settings()
     settings.backup_dir = str(tmp_path / "backups")
     settings.backup_keep = 2
     try:
         for i in range(3):
-            result = system.backup_database(session, settings, now=utcnow() + timedelta(seconds=i))
+            result = system.backup_database(registry, settings, now=utcnow() + timedelta(seconds=i))
             assert result.bytes > 0
         files = sorted(p.name for p in Path(settings.backup_dir).glob("sscc-*.db"))
         assert len(files) == 2 and len(result.removed) == 1
-        with sqlite3.connect(f"file:{result.path}?mode=ro", uri=True) as conn:
+        with closing(sqlite3.connect(f"file:{result.path}?mode=ro", uri=True)) as conn:
             assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             assert conn.execute("SELECT count(*) FROM applications").fetchone()[0] == 2
-
-        resp = client.post("/api/admin/backup", headers=as_user("sec-admin"))
-        assert resp.status_code == 200 and Path(resp.json()["path"]).exists()
-        status = client.get("/api/admin/sync-status", headers=as_user("sec-admin")).json()["storage"]
-        assert status["last_backup_path"] == resp.json()["path"]
-        assert status["last_backup_bytes"] == resp.json()["bytes"]
-        audited = select(AuditEvent).where(AuditEvent.action == "admin.backup_requested")
-        assert session.scalar(audited) is not None
+            assert conn.execute("SELECT count(*) FROM application_owners").fetchone()[0] == 3
+        assert system.state(registry, system.KEY_LAST_BACKUP_PATH) == result.path
     finally:
         settings.backup_dir = "./backups"
         settings.backup_keep = 30
@@ -157,5 +99,18 @@ def test_backup_job_kind_is_handled_by_worker(session: Session, tmp_path: Path) 
         assert session.get(Job, job.id).status == "done"  # type: ignore[union-attr]
         assert list(Path(settings.backup_dir).glob("sscc-*.db"))
         assert system.state(session, system.KEY_LAST_BACKUP_AT) is not None
+    finally:
+        settings.backup_dir = "./backups"
+
+
+def test_worker_cli_keeps_backup_and_audit_chain(registry: Session, tmp_path: Path) -> None:
+    from sscc.worker import main
+
+    settings = get_settings()
+    settings.backup_dir = str(tmp_path / "cli")
+    try:
+        assert main(["backup"]) == 0
+        assert main(["verify-audit-chain"]) == 0
+        assert list(Path(settings.backup_dir).glob("sscc-*.db"))
     finally:
         settings.backup_dir = "./backups"

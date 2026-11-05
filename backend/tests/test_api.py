@@ -44,9 +44,11 @@ def test_9_exports_respect_scope_and_exclude_code(client: TestClient, importer: 
     assert "loader.py" in admin.text
     assert "cursor.execute" not in admin.text  # sensitive code excluded by default
     assert admin.text.lstrip("﻿").startswith("# Internal Confidential")
-    # Assignee-only scope: an engineer exports only findings assigned to them.
+    # A former Assignee has no role any more (ADR 0014): nothing to export.
     dev = client.get("/api/reports/findings?format=csv&open_only=false", headers=as_user("df2-dev"))
     assert "loader.py" not in dev.text
+    owners = client.get("/api/reports/findings?format=csv&open_only=false", headers=as_user("df2-coowner"))
+    assert "loader.py" in owners.text and "Daniel Chan + Priya Nair" in owners.text
     pdf = client.get("/api/reports/monthly-management?format=pdf", headers=as_user("sec-admin"))
     assert pdf.content.startswith(b"%PDF")
     audit = client.get("/api/audit-events?action=report.exported", headers=as_user("sec-admin")).json()
@@ -60,23 +62,34 @@ def test_role_capabilities_enforced_server_side(client: TestClient, importer: Im
         client.post(f"/api/findings/{f.id}/priority", json=body, headers=as_user("df2-owner")).status_code
         == 403
     )
+    # Owners cannot triage; Security/IT does, then either Owner may start remediation.
+    triage = {"row_version": f.row_version, "to_status": "triage"}
+    owner_triage = client.post(f"/api/findings/{f.id}/transition", json=triage, headers=as_user("df2-owner"))
+    assert owner_triage.status_code == 403
+    admin = client.post(f"/api/findings/{f.id}/transition", json=triage, headers=as_user("sec-admin")).json()
+    start = {"row_version": admin["row_version"], "to_status": "in_remediation"}
+    assert (
+        client.post(f"/api/findings/{f.id}/transition", json=start, headers=as_user("auditor")).status_code
+        == 403
+    )
+    # Former Assignee / engineer: no role, the finding does not exist for them.
+    assert client.get(f"/api/findings/{f.id}", headers=as_user("df2-dev")).status_code == 404
+    ok = client.post(f"/api/findings/{f.id}/transition", json=start, headers=as_user("df2-coowner"))
+    assert ok.status_code == 200 and ok.json()["status"] == "in_remediation"
+    assert ok.json()["permissions"]["close"] is False
+    assert "assign" not in ok.json()["permissions"]
+    assert [o["name"] for o in ok.json()["owners"]] == ["Daniel Chan", "Priya Nair"]
+    # The Assign endpoint is gone.
     assign = {"row_version": f.row_version, "assignee_oid": "x", "assignee_name": "X"}
     assert (
-        client.post(f"/api/findings/{f.id}/assign", json=assign, headers=as_user("auditor")).status_code
-        == 403
+        client.post(f"/api/findings/{f.id}/assign", json=assign, headers=as_user("sec-admin")).status_code
+        == 404
     )
-    assert (
-        client.post(f"/api/findings/{f.id}/assign", json=assign, headers=as_user("df2-dev")).status_code
-        == 403
-    )
-    ok = client.post(f"/api/findings/{f.id}/assign", json=assign, headers=as_user("df2-owner"))
-    assert ok.status_code == 200 and ok.json()["status"] == "assigned"
-    assert ok.json()["permissions"]["close"] is False
 
 
 def test_bulk_close_and_false_positive_are_impossible(client: TestClient, importer: Importer) -> None:
     f = _finding(importer)
-    for action in ("close", "false_positive", "risk_accepted"):
+    for action in ("close", "false_positive", "risk_accepted", "assign"):
         resp = client.post(
             "/api/findings/bulk",
             json={"action": action, "finding_ids": [f.id], "reason": "bulk try"},
@@ -155,7 +168,13 @@ def test_overview_excludes_dry_run_apps(client: TestClient, importer: Importer) 
     _finding(importer)
     data = client.get("/api/overview", headers=as_user("sec-admin")).json()
     assert data["scope_application_ids"] == ["datafabric2"]
-    assert data["kpis"]["open_total"] == 1 + len(samples.TRIVY_VULNS)
+    assert [a["id"] for a in data["applications"]] == ["datafabric2"]
+    assert data["applications"][0]["backlog"] == 1 + len(samples.TRIVY_VULNS)
+    assert set(data["kpis"]) == {"open_critical", "open_high", "overdue", "due_soon"}
+    # Explicitly selected dry-run application: visible in the matrix, never in the KPIs.
+    dry = client.get("/api/overview?application_id=payments-portal", headers=as_user("sec-admin")).json()
+    assert [a["id"] for a in dry["applications"]] == ["payments-portal"]
+    assert dry["kpis"] is None
 
 
 # --------------------------------------------------------------------------- webhook

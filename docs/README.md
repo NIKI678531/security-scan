@@ -1,7 +1,7 @@
 # SSCC documentation
 
 Security Scan Control Center (SSCC) — internal remediation workbench for Security/IT, Application Owners and
-Assignees. Precedence of sources of truth (see [`../requirements.md`](../requirements.md)): `PRD.md` first,
+management (Application Owners replace per-Finding Assignees, ADR-0014). Precedence of sources of truth (see [`../requirements.md`](../requirements.md)): `PRD.md` first,
 then [`plan/implementation-plan.md`](plan/implementation-plan.md) for anything the PRD does not cover. Any change
 to scope, permissions, closure criteria, retention, GitHub access, deployment mode or the design system needs a
 new ADR (plan §26).
@@ -10,7 +10,7 @@ new ADR (plan §26).
 |---|---|
 | Product requirements (pages, data pipeline, local database) | [`PRD.md`](PRD.md) |
 | Original implementation plan (v1.0, Azure target) | [`plan/implementation-plan.md`](plan/implementation-plan.md) |
-| Architecture decisions | [`adr/`](adr/) — 0001 stack · 0002 job queue · 0003 Finding vs Observation · 0004 fingerprint versioning · 0005 audit hash chain · 0006 HTML not a data source · 0007 AI Review input (Codex Security) · 0008 job-aware artifact contract · 0009 AI Review = Claude Code (datafabric2) · 0010 local single-node mode · 0011 design system · 0012 frontend styling |
+| Architecture decisions | [`adr/`](adr/) — 0001 stack · 0002 job queue · 0003 Finding vs Observation · 0004 fingerprint versioning · 0005 audit hash chain · 0006 HTML not a data source · 0007 AI Review input (Codex Security) · 0008 job-aware artifact contract · 0009 AI Review = Claude Code (datafabric2) · 0010 local single-node mode · 0011 design system · 0012 frontend styling · 0013 management information architecture · 0014 Application Ownership replaces Assignment |
 | Current state vs. target architecture | [`architecture.md`](architecture.md) |
 | Implementation specs (one per requirement) | [`specs/`](specs/) |
 | Design system | [`design/design-system.md`](design/design-system.md) |

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sscc.authorization.policy import Cap, can, visible_application_ids
-from sscc.domain import AppRole, ExceptionStatus, ExceptionType, FindingStatus
+from sscc.domain import ExceptionStatus, ExceptionType, FindingStatus
 from sscc.findings.query import apply_sort, finding_query
 from sscc.findings.sla import effective_priority, sla_state
 from sscc.identity.principal import Principal
@@ -26,6 +26,8 @@ from sscc.models import (
     StatusHistory,
 )
 from sscc.overview.metrics import finding_metrics, scoped_apps, workflow_coverage, worst_freshness
+from sscc.overview.portfolio import progress_30d
+from sscc.ownership.service import owners_of
 from sscc.schemas import ReportDescriptor
 from sscc.timeutil import HKT, utcnow
 
@@ -140,25 +142,13 @@ class ReportBuilder:
         self.apps = scoped_apps(session, visible, requested, official_only=False)
         self.app_ids = [a.id for a in self.apps]
         self.app_names = {a.id: a.name for a in self.apps}
-
-    def _assignee_only_apps(self) -> set[str]:
-        """Applications where the principal is only an Assignee: exports limited to their own findings."""
-        if self.p.is_security_admin or self.p.is_global_auditor:
-            return set()
-        return {
-            app_id
-            for app_id, roles in self.p.app_roles.items()
-            if AppRole.OWNER not in roles and AppRole.AUDITOR not in roles
+        self.owner_names = {
+            app_id: " + ".join(o.name for o in owners)
+            for app_id, owners in owners_of(session, self.app_ids).items()
         }
 
     def _scope_findings(self, findings: list[Finding]) -> list[Finding]:
-        own_only = self._assignee_only_apps()
-        return [
-            f
-            for f in findings
-            if f.application_id in self.app_ids
-            and (f.application_id not in own_only or f.assignee_oid == self.p.oid)
-        ]
+        return [f for f in findings if f.application_id in self.app_ids]
 
     def build(self, key: str) -> Report:
         handler = {
@@ -194,14 +184,18 @@ class ReportBuilder:
 
     def monthly(self) -> tuple[str, list[Table]]:
         metrics = finding_metrics(self.session, self.app_ids)
+        progress = progress_30d(self.session, self.app_ids)
         coverage = workflow_coverage(self.session, self.app_ids)
         table = Table(
             "Application summary",
             [
                 "Application",
                 "Tracking",
+                "Owners",
+                "30d progress",
                 "Open critical",
                 "Open high",
+                "Open medium",
                 "Backlog",
                 "Overdue",
                 "SLA met (90d)",
@@ -213,13 +207,17 @@ class ReportBuilder:
         )
         for app in self.apps:
             m = metrics[app.id]
+            p = progress[app.id]
             repos = {r.full_name for r in app.repositories}
             table.rows.append(
                 [
                     app.name,
                     app.tracking_mode,
+                    self.owner_names.get(app.id, ""),
+                    f"{p.completed}/{p.total}",
                     m.open_critical,
                     m.open_high,
+                    m.open_medium,
                     m.backlog,
                     m.overdue,
                     m.sla_met_rate,
@@ -267,7 +265,7 @@ class ReportBuilder:
                         f.title,
                         effective_priority(f),
                         f.status,
-                        f.assignee_name,
+                        self.owner_names.get(f.application_id, ""),
                         f.ack_due_at,
                         f.fix_due_at,
                         state,
@@ -283,7 +281,7 @@ class ReportBuilder:
                     "Title",
                     "Priority",
                     "Status",
-                    "Assignee",
+                    "Owners",
                     "Ack due",
                     "Fix due",
                     "SLA",
@@ -444,7 +442,7 @@ class ReportBuilder:
             "Business priority",
             "Scanner severity",
             "Status",
-            "Assignee",
+            "Owners",
             "First seen",
             "Last seen",
             "Fix due",
@@ -466,7 +464,7 @@ class ReportBuilder:
                 f.business_priority,
                 f.scanner_severity,
                 f.status,
-                f.assignee_name,
+                self.owner_names.get(f.application_id, ""),
                 f.first_seen_at,
                 f.last_seen_at,
                 f.fix_due_at,

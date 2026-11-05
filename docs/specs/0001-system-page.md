@@ -1,6 +1,7 @@
 # Spec 0001 — System / Data Sync 页
 
 * Status: Done（工单 1–5、7 已实现；工单 6 阻塞于 PAT spec）· 2026-11-04
+* Superseded (UI + /api/admin/*) by ADR 0013 / spec 0002 · 2026-11-04；Worker 备份、一致性检查、审计链校验与 /api/system/health 保留
 * PRD: §6.9、§7.2 备份、§8.5 触发器、§8.7、§11 新增端点、§13 G4–G7、§15.1
 * ADR: 0010 · CONTEXT 新词: Local single-node mode、Workspace
 

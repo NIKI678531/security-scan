@@ -160,6 +160,8 @@ code,
 .row { display: flex; align-items: center; gap: 8px; }
 .row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .spacer { flex: 1 1 auto; }
+.text-xs { font-size: var(--fs-xs); }
+.text-2xs { font-size: var(--fs-2xs); }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

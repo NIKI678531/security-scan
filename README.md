@@ -50,8 +50,9 @@ npm run dev                                                # http://localhost:51
 As an alternative, `docker compose up --build` runs the API, worker and web (http://localhost:8080) with SQLite.
 
 In dev mode the top-bar persona switcher selects the signed-in user. Use it to check role behaviour:
-Security Admin, `datafabric2` Owner, two Assignees, Management/Auditor, and the Owner of a second
-(dry-run) application for cross-application isolation.
+Security Admin, the two `datafabric2` Owners (`df2-owner`, `df2-coowner`), a former Assignee with no SSCC role
+(`df2-dev`), Management/Auditor, and the Owner of a second (dry-run) application for cross-application isolation.
+Application Owners (1–2 per Application) replace per-Finding assignment (ADR-0014).
 
 The demo data is produced by the real parsers, data-quality gate and workflow services. It includes:
 
@@ -91,7 +92,7 @@ The backend suite covers plan §19:
 | 3 GitHub ingestion | Read-only App client, webhook (HMAC check and delivery dedupe), 15-minute reconciliation, daily consistency check, retries, dead-letter queue and replay |
 | 4 Parsers / DQ / Findings | SARIF (Semgrep, Trivy, Gitleaks), Trivy JSON, Gitleaks JSON, ZAP JSON with marker cross-check, Claude Code review and Codex Security AI Review; data-quality gate; versioned fingerprints; branch and environment rules |
 | 5 Workflow / SLA | State machine with guards, evidence, retest, close, reopen, False Positive / Risk Accepted (dual approval) / Duplicate / Invalidated, merge and split, HK calendar |
-| 6 UI | Overview, Scan Runs, Findings, Applications and Reports & Audit pages, plus Finding, Run and Application detail |
+| 6 UI | Overview, Findings (grouped by Application, with Run health and run history), Applications (Owners and Owner workload) and Reports & Audit pages, plus Finding, Run (`/findings/runs/:id`) and Application detail (spec 0002, ADR-0013) |
 | 7 Notifications / reports | Teams and Graph e-mail delivery with dedupe, digest and escalation; seven CSV/PDF reports with watermark, RBAC filtering and audit |
 | 8–9 Hardening / UAT | Threat model, runbooks and UAT script are written. Penetration testing, a restore drill and the two-week UAT need the deployed environment. |
 

@@ -2,7 +2,7 @@
 
 * Acknowledgement deadline: N Hong Kong business days, ending 23:59:59 HKT on the Nth business day after
   the clock start (weekends, HK general holidays and admin-maintained company holidays excluded).
-* Remediation deadline: N calendar days.
+* Remediation deadline: N Hong Kong business days, ending 23:59:59 HKT.
 * Clock starts: acknowledgement from first discovery for every type; remediation from first discovery,
   except AI Review findings, whose remediation clock starts when Security/IT confirms them.
 * Priority raised -> deadlines recomputed with the stricter policy (may become overdue immediately).
@@ -26,14 +26,14 @@ from sscc.timeutil import HKT
 @dataclass(frozen=True)
 class SlaPolicy:
     ack_business_days: int | None
-    fix_calendar_days: int | None
+    fix_business_days: int | None
 
 
 SLA_POLICIES: dict[str, SlaPolicy] = {
-    Severity.CRITICAL: SlaPolicy(1, 7),
-    Severity.HIGH: SlaPolicy(3, 30),
-    Severity.MEDIUM: SlaPolicy(7, 60),
-    Severity.LOW: SlaPolicy(14, 90),
+    Severity.CRITICAL: SlaPolicy(1, 1),
+    Severity.HIGH: SlaPolicy(3, 5),
+    Severity.MEDIUM: SlaPolicy(7, 15),
+    Severity.LOW: SlaPolicy(14, 30),
     Severity.INFO: SlaPolicy(None, None),  # managed as backlog
 }
 
@@ -65,6 +65,8 @@ def effective_priority(finding: Finding) -> str:
 
 
 def fix_clock_start(finding: Finding) -> datetime | None:
+    if finding.fix_clock_started_at is not None:
+        return finding.fix_clock_started_at
     if finding.finding_type == FindingType.AI_REVIEW:
         return finding.confirmed_at
     return finding.first_seen_at
@@ -83,8 +85,8 @@ def compute_deadlines(
     )
     start = clock_start if clock_start and fix_clock_start(finding) else fix_clock_start(finding)
     fix_due = (
-        start + timedelta(days=policy.fix_calendar_days)
-        if policy.fix_calendar_days is not None and start is not None
+        calendar.add_business_days(start, policy.fix_business_days)
+        if policy.fix_business_days is not None and start is not None
         else None
     )
     return ack_due, fix_due
@@ -98,6 +100,10 @@ def apply_deadlines(
     clock_start: datetime | None = None,
 ) -> None:
     """Recompute deadlines; on a priority decrease keep the earlier (stricter) existing deadlines."""
+    policy = SLA_POLICIES[effective_priority(finding)]
+    existing_start = fix_clock_start(finding)
+    if policy.fix_business_days is not None and existing_start is not None:
+        finding.fix_clock_started_at = clock_start or existing_start
     ack_due, fix_due = compute_deadlines(finding, calendar, clock_start)
     lowered = (
         previous_priority is not None

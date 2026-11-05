@@ -7,24 +7,34 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from sscc.config import get_settings
-from sscc.domain import DQ_OK, DQ_PROBLEM, OPEN_STATUSES, DQStatus, ExceptionStatus, FindingStatus
+from sscc.domain import (
+    DQ_OK,
+    DQ_PROBLEM,
+    OPEN_STATUSES,
+    REMEDIATION_DONE,
+    REMEDIATION_IN_PROGRESS,
+    REMEDIATION_TO_DO,
+    DQStatus,
+    FindingStatus,
+    IngestStatus,
+)
 from sscc.findings.sla import effective_priority, sla_state
 from sscc.models import (
     Application,
     Artifact,
     Environment,
-    ExceptionRequest,
     Finding,
     Repository,
     ScanRun,
     StatusHistory,
     Workflow,
 )
-from sscc.schemas import CountItem, ScanRunOut, TrendPoint, WorkflowCoverageOut
+from sscc.schemas import ScanRunOut, TrendPoint, WorkflowCoverageOut
 from sscc.timeutil import HKT, utcnow
 
 FRESHNESS_ORDER = {"missing": 3, "dq_failed": 2, "stale": 1, "fresh": 0}
@@ -72,6 +82,18 @@ def scan_run_out(run: ScanRun, artifact_count: int | None = None) -> ScanRunOut:
         imported_observation_count=run.imported_observation_count,
         dq_status=run.dq_status,
         dq_summary=errors[0]["message"] if errors else None,
+    )
+
+
+def problem_run_filter() -> ColumnElement[bool]:
+    """A Run that needs attention: DQ problem, ingestion error, or a failed run that was not imported."""
+    return or_(
+        ScanRun.dq_status.in_(DQ_PROBLEM),
+        ScanRun.ingest_status == IngestStatus.ERROR,
+        and_(
+            ScanRun.conclusion.in_(("failure", "timed_out")),
+            ScanRun.ingest_status != IngestStatus.IMPORTED,
+        ),
     )
 
 
@@ -164,9 +186,11 @@ def worst_freshness(items: list[WorkflowCoverageOut]) -> str:
 class AppMetrics:
     open_critical: int = 0
     open_high: int = 0
+    open_medium: int = 0
     backlog: int = 0
     overdue: int = 0
     due_soon: int = 0
+    next_due_at: datetime | None = None
     new_30d: int = 0
     closed_30d: int = 0
     sla_met: int = 0
@@ -174,6 +198,9 @@ class AppMetrics:
     mttr_days_sum: float = 0.0
     mttr_n: int = 0
     ready_for_retest: int = 0
+    remediation_to_do: int = 0
+    remediation_in_progress: int = 0
+    remediation_done: int = 0
 
     @property
     def sla_met_rate(self) -> float | None:
@@ -196,6 +223,9 @@ def finding_metrics(
     month_start = now - timedelta(days=30)
     for f in session.scalars(select(Finding).where(Finding.application_id.in_(app_ids))):
         m = metrics[f.application_id]
+        m.remediation_to_do += f.status in REMEDIATION_TO_DO
+        m.remediation_in_progress += f.status in REMEDIATION_IN_PROGRESS
+        m.remediation_done += f.status in REMEDIATION_DONE
         if f.first_seen_at >= month_start:
             m.new_30d += 1
         if f.status in OPEN_STATUSES:
@@ -203,9 +233,13 @@ def finding_metrics(
             prio = effective_priority(f)
             m.open_critical += prio == "critical"
             m.open_high += prio == "high"
+            m.open_medium += prio == "medium"
             state, _ = sla_state(f, now, due_soon_days)
             m.overdue += state == "overdue"
             m.due_soon += state == "due_soon"
+            active_due = f.ack_due_at if f.triaged_at is None and f.ack_due_at else f.fix_due_at
+            if active_due is not None:
+                m.next_due_at = min(m.next_due_at, active_due) if m.next_due_at else active_due
             m.ready_for_retest += f.status == FindingStatus.READY_FOR_RETEST
         elif f.status == FindingStatus.CLOSED and f.closed_at:
             if f.closed_at >= month_start:
@@ -223,34 +257,14 @@ def merge_metrics(items: list[AppMetrics]) -> AppMetrics:
     total = AppMetrics()
     for m in items:
         for field_name in total.__dataclass_fields__:
+            if field_name == "next_due_at":
+                if m.next_due_at is not None:
+                    total.next_due_at = (
+                        min(total.next_due_at, m.next_due_at) if total.next_due_at else m.next_due_at
+                    )
+                continue
             setattr(total, field_name, getattr(total, field_name) + getattr(m, field_name))
     return total
-
-
-def distributions(
-    session: Session, app_ids: list[str]
-) -> tuple[list[CountItem], list[CountItem], list[CountItem]]:
-    if not app_ids:
-        return [], [], []
-    findings = session.execute(
-        select(
-            Finding.business_priority, Finding.scanner_severity, Finding.status, Finding.finding_type
-        ).where(Finding.application_id.in_(app_ids))
-    ).all()
-    prio: dict[str, int] = defaultdict(int)
-    stat: dict[str, int] = defaultdict(int)
-    types: dict[str, int] = defaultdict(int)
-    for bp, sev, status, ftype in findings:
-        stat[status] += 1
-        if status in OPEN_STATUSES:
-            prio[bp or sev] += 1
-            types[ftype] += 1
-    order = ["critical", "high", "medium", "low", "info"]
-    return (
-        [CountItem(key=k, count=prio.get(k, 0)) for k in order],
-        [CountItem(key=k, count=v) for k, v in sorted(stat.items(), key=lambda kv: -kv[1])],
-        [CountItem(key=k, count=v) for k, v in sorted(types.items(), key=lambda kv: -kv[1])],
-    )
 
 
 def priority_status_matrix(session: Session, app_id: str) -> list[dict[str, Any]]:
@@ -328,19 +342,6 @@ def weekly_trend(
             )
         )
     return points
-
-
-def pending_exceptions(session: Session, app_ids: list[str]) -> int:
-    if not app_ids:
-        return 0
-    return (
-        session.scalar(
-            select(func.count(ExceptionRequest.id))
-            .join(Finding, Finding.id == ExceptionRequest.finding_id)
-            .where(Finding.application_id.in_(app_ids), ExceptionRequest.status == ExceptionStatus.PENDING)
-        )
-        or 0
-    )
 
 
 def scoped_apps(

@@ -1,148 +1,196 @@
-import { useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useMemo, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
-import { useApplications } from "../api/hooks";
-import type { ApplicationOut } from "../api/types";
-import { FreshnessBadge } from "../components/Badges";
-import { SearchInput, SortHeader } from "../components/Controls";
+import { useApplications, useRemediationBoard } from "../api/hooks";
+import type {
+  ApplicationRemediationBoardOut,
+  FindingOut,
+  OwnerOut,
+  RemediationLaneOut,
+} from "../api/types";
+import { PriorityBadge, SlaChip, StatusChip, TypeTag } from "../components/Badges";
+import { Pagination, SearchInput } from "../components/Controls";
 import { PageHeader } from "../components/Layout";
-import { EmptyState, ErrorState, TableSkeleton } from "../components/States";
-import { fmtDateTime, fmtInt, fmtPct, fmtRelative } from "../lib/format";
+import { OwnerEditor } from "../components/OwnerEditor";
+import { OwnerTags, SeverityCount } from "../components/Portfolio";
+import { BlockSkeleton, EmptyState, ErrorState } from "../components/States";
+import { useAccess } from "../lib/access";
+import { fmtDate, fmtInt } from "../lib/format";
 import { findingsLink } from "../lib/links";
-import { nextSort, useUrlFilters } from "../lib/url";
-import { humanize } from "../lib/vocab";
+import { useUrlFilters } from "../lib/url";
 
-const FRESH_RANK: Record<string, number> = { dq_failed: 4, missing: 3, stale: 2, fresh: 1 };
+const PAGE_SIZE = 25;
 
-function compare(a: ApplicationOut, b: ApplicationOut, key: string): number {
-  switch (key) {
-    case "name":
-      return a.name.localeCompare(b.name);
-    case "freshness":
-      return (FRESH_RANK[a.freshness] ?? 0) - (FRESH_RANK[b.freshness] ?? 0);
-    case "risk":
-      return a.open_critical - b.open_critical || a.open_high - b.open_high || a.overdue - b.overdue;
-    case "sla":
-      return (a.sla_met_rate ?? -1) - (b.sla_met_rate ?? -1);
-    default: {
-      const av = (a as unknown as Record<string, number | null>)[key] ?? 0;
-      const bv = (b as unknown as Record<string, number | null>)[key] ?? 0;
-      return (av ?? 0) - (bv ?? 0);
-    }
-  }
-}
+const LANES = [
+  { key: "to_do", label: "To do", statuses: "new,triage,reopened" },
+  { key: "in_progress", label: "In progress", statuses: "in_remediation,ready_for_retest" },
+  { key: "done", label: "Done", statuses: "closed,false_positive,risk_accepted,duplicate,invalidated" },
+] as const;
+
+const PRIORITIES = ["critical", "high", "medium", "low", "info"];
+const FINDING_TYPES = [
+  ["sast", "SAST"],
+  ["dependency", "Dependency"],
+  ["secret", "Secret"],
+  ["dast", "DAST"],
+  ["ai_review", "AI review"],
+] as const;
+const SLA_STATES = [
+  ["overdue", "Overdue"],
+  ["due_soon", "Due soon"],
+  ["on_track", "On track"],
+  ["met", "Met"],
+  ["missed", "Missed"],
+] as const;
 
 export default function ApplicationsPage() {
-  const apps = useApplications();
-  const f = useUrlFilters();
-  const navigate = useNavigate();
-  const sort = f.get("sort") || "-risk";
-  const q = f.get("q").toLowerCase();
+  const applications = useApplications();
+  const { isAdmin } = useAccess();
+  const filters = useUrlFilters();
+  const page = filters.getNumber("page", 1);
+  const params = useMemo(
+    () => ({ ...filters.asParams, page, page_size: PAGE_SIZE }),
+    [filters.asParams, page],
+  );
+  const boards = useRemediationBoard(params);
 
-  const rows = useMemo(() => {
-    const list = (apps.data ?? []).filter(
-      (a) => !q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || (a.technical_owner ?? "").toLowerCase().includes(q),
-    );
-    const desc = sort.startsWith("-");
-    const key = sort.replace(/^-/, "");
-    return [...list].sort((a, b) => (desc ? -1 : 1) * compare(a, b, key));
-  }, [apps.data, q, sort]);
+  const owners = useMemo(() => {
+    const unique = new Map<string, OwnerOut>();
+    for (const app of applications.data ?? []) {
+      for (const owner of app.owners) unique.set(owner.oid, owner);
+    }
+    return [...unique.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [applications.data]);
 
-  const onSort = (key: string) => f.update({ sort: nextSort(sort, key) || null });
+  const clearFilters = () =>
+    filters.update({ q: null, application_id: null, owner: null, priority: null, finding_type: null, sla_state: null });
+  const hasFilters = ["q", "application_id", "owner", "priority", "finding_type", "sla_state"].some((key) => filters.get(key));
 
   return (
-    <div className="page">
-      <PageHeader
-        title="Applications"
-        subtitle="Application registry: owners, scan freshness and remediation progress. Retired applications keep their history."
-      />
-      <div className="toolbar" role="search" aria-label="Filter applications">
-        <SearchInput value={f.get("q")} onCommit={(value) => f.update({ q: value })} placeholder="Name, ID or owner" label="Search applications" />
+    <div className="page page--applications">
+      <PageHeader title="Applications" />
+
+      <div className="toolbar remediation-toolbar" role="search" aria-label="Filter remediation board">
+        <SearchInput
+          value={filters.get("q")}
+          onCommit={(value) => filters.update({ q: value })}
+          placeholder="Finding, Application or owner"
+          label="Search remediation board"
+        />
+        <BoardFilter label="Application" value={filters.get("application_id")} onChange={(value) => filters.update({ application_id: value || null })}>
+          {(applications.data ?? []).map((app) => <option key={app.id} value={app.id}>{app.name}</option>)}
+        </BoardFilter>
+        <BoardFilter label="Owner" value={filters.get("owner")} onChange={(value) => filters.update({ owner: value || null })}>
+          {owners.map((owner) => <option key={owner.oid} value={owner.oid}>{owner.name}</option>)}
+          <option value="none">No owner</option>
+        </BoardFilter>
+        <BoardFilter label="Priority" value={filters.get("priority")} onChange={(value) => filters.update({ priority: value || null })}>
+          {PRIORITIES.map((priority) => <option key={priority} value={priority}>{priority.charAt(0).toUpperCase() + priority.slice(1)}</option>)}
+        </BoardFilter>
+        <BoardFilter label="Type" value={filters.get("finding_type")} onChange={(value) => filters.update({ finding_type: value || null })}>
+          {FINDING_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </BoardFilter>
+        <BoardFilter label="SLA" value={filters.get("sla_state")} onChange={(value) => filters.update({ sla_state: value || null })}>
+          {SLA_STATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </BoardFilter>
+        {hasFilters && <button type="button" className="btn btn--sm" onClick={clearFilters}>Clear filters</button>}
       </div>
-      <section className="card" aria-label="Applications">
-        {apps.isPending ? (
-          <TableSkeleton cols={9} rows={5} />
-        ) : apps.isError ? (
-          <ErrorState error={apps.error} onRetry={() => void apps.refetch()} />
-        ) : rows.length === 0 ? (
-          <EmptyState title={q ? "No applications match" : "No applications in your scope"} />
-        ) : (
-          <div className="table-wrap">
-            <table className="dt">
-              <thead>
-                <tr>
-                  <SortHeader label="Application" sortKey="name" current={sort} onSort={onSort} />
-                  <th className="col-opt">Owners</th>
-                  <SortHeader label="Scans" sortKey="freshness" current={sort} onSort={onSort} />
-                  <SortHeader label="Critical / High" sortKey="risk" current={sort} onSort={onSort} numeric />
-                  <SortHeader label="Backlog" sortKey="backlog" current={sort} onSort={onSort} numeric />
-                  <SortHeader label="Overdue" sortKey="overdue" current={sort} onSort={onSort} numeric />
-                  <SortHeader label="SLA met" sortKey="sla" current={sort} onSort={onSort} numeric />
-                  <SortHeader label="New 30 d" sortKey="new_30d" current={sort} onSort={onSort} numeric className="col-opt" />
-                  <SortHeader label="Closed 30 d" sortKey="closed_30d" current={sort} onSort={onSort} numeric className="col-opt" />
-                  <th className="col-opt-lg">Last deploy</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((a) => (
-                  <tr
-                    key={a.id}
-                    className="is-clickable"
-                    onClick={(e) => {
-                      if ((e.target as HTMLElement).closest("a,button")) return;
-                      navigate(`/applications/${encodeURIComponent(a.id)}`);
-                    }}
-                  >
-                    <td>
-                      <Link to={`/applications/${encodeURIComponent(a.id)}`} className="cell-title">
-                        {a.name}
-                      </Link>
-                      <span className="sub">
-                        <span className="mono">{a.id}</span> · {humanize(a.status)}
-                        {a.tracking_mode === "dry_run" && (
-                          <span className="tag" style={{ marginLeft: 5 }} title="Dry run: results are not counted in official KPIs yet">
-                            DRY RUN
-                          </span>
-                        )}
-                      </span>
-                    </td>
-                    <td className="col-opt">
-                      {a.technical_owner ?? "—"}
-                      <span className="sub">Business: {a.business_owner ?? "—"}</span>
-                    </td>
-                    <td className="nowrap">
-                      <FreshnessBadge value={a.freshness} />
-                      <span className="sub num" title={`${fmtDateTime(a.last_scan_at)} HKT`}>
-                        {a.last_scan_at ? fmtRelative(a.last_scan_at) : "never"}
-                      </span>
-                    </td>
-                    <td className="num nowrap">
-                      <Link to={findingsLink({ application_id: a.id, priority: "critical", open_only: true })}>{fmtInt(a.open_critical)}</Link>
-                      <span className="muted"> / </span>
-                      <Link to={findingsLink({ application_id: a.id, priority: "high", open_only: true })}>{fmtInt(a.open_high)}</Link>
-                    </td>
-                    <td className="num">
-                      <Link to={findingsLink({ application_id: a.id, open_only: true })}>{fmtInt(a.backlog)}</Link>
-                    </td>
-                    <td className="num">
-                      <Link
-                        to={findingsLink({ application_id: a.id, sla_state: "overdue", open_only: true })}
-                        className={a.overdue > 0 ? "mismatch" : undefined}
-                      >
-                        {fmtInt(a.overdue)}
-                      </Link>
-                    </td>
-                    <td className="num">{fmtPct(a.sla_met_rate)}</td>
-                    <td className="num col-opt">{fmtInt(a.new_30d)}</td>
-                    <td className="num col-opt">{fmtInt(a.closed_30d)}</td>
-                    <td className="col-opt-lg tabular nowrap">{a.last_deploy_at ? fmtDateTime(a.last_deploy_at) : <span className="muted">—</span>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+      {boards.isPending ? (
+        <BlockSkeleton height={540} />
+      ) : boards.isError ? (
+        <section className="card"><ErrorState error={boards.error} onRetry={() => void boards.refetch()} /></section>
+      ) : !boards.data || boards.data.items.length === 0 ? (
+        <section className="card"><EmptyState title={hasFilters ? "No remediation work matches these filters" : "No applications in your scope"} /></section>
+      ) : (
+        <>
+          <div className="remediation-boards">
+            {boards.data.items.map((board) => <ApplicationBoard key={board.application.id} board={board} canEditOwners={isAdmin} />)}
           </div>
-        )}
-      </section>
+          {boards.data.total > PAGE_SIZE && (
+            <Pagination page={boards.data.page} pageSize={boards.data.page_size} total={boards.data.total} onPage={(next) => filters.update({ page: next })} />
+          )}
+        </>
+      )}
     </div>
+  );
+}
+
+function BoardFilter({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
+  return (
+    <label className="board-filter">
+      <span className="visually-hidden">{label}</span>
+      <select className="select" value={value} aria-label={label} onChange={(event) => onChange(event.target.value)}>
+        <option value="">{label}</option>
+        {children}
+      </select>
+    </label>
+  );
+}
+
+function ApplicationBoard({ board, canEditOwners }: { board: ApplicationRemediationBoardOut; canEditOwners: boolean }) {
+  const app = board.application;
+  return (
+    <section className="remediation-board card" aria-label={`${app.name} remediation board`}>
+      <header className="remediation-board__header">
+        <div className="remediation-board__title-group">
+          <span className="remediation-board__identity">
+            <Link className="remediation-board__title" to={`/applications/${encodeURIComponent(app.id)}`}>{app.name}</Link>
+            {app.tracking_mode === "dry_run" && <span className="tag">Dry-run</span>}
+          </span>
+          {canEditOwners ? <OwnerEditor app={app} /> : <OwnerTags owners={app.owners} required={app.owner_migration_required} />}
+        </div>
+        <div className="remediation-board__summary">
+          <span><strong className="num">{fmtInt(app.progress_30d.completed)}/{fmtInt(app.progress_30d.total)}</strong> closed · 30 d</span>
+          <SeverityCount level="critical" value={app.open_critical} />
+          <SeverityCount level="high" value={app.open_high} />
+          <SeverityCount level="medium" value={app.open_medium} />
+          <span className={app.overdue > 0 ? "overdue-label" : "muted"}>Overdue <strong className="num">{fmtInt(app.overdue)}</strong></span>
+          <span className="muted">Next due <strong className="num">{fmtDate(app.next_due_at)}</strong></span>
+        </div>
+      </header>
+      <div className="remediation-lanes">
+        {LANES.map((definition) => (
+          <RemediationLane
+            key={definition.key}
+            appId={app.id}
+            label={definition.label}
+            statuses={definition.statuses}
+            lane={board[definition.key]}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function RemediationLane({ appId, label, statuses, lane }: { appId: string; label: string; statuses: string; lane: RemediationLaneOut }) {
+  const allLink = findingsLink({ application_id: appId, expand: appId, status: statuses });
+  return (
+    <section className="remediation-lane" aria-label={label}>
+      <h3 className="remediation-lane__title"><span>{label}</span><span className="remediation-lane__count num">{fmtInt(lane.total)}</span></h3>
+      <div className="remediation-lane__cards">
+        {lane.items.length === 0 ? <p className="remediation-lane__empty">No findings</p> : lane.items.map((finding) => <FindingCard key={finding.id} finding={finding} />)}
+      </div>
+      {lane.total > lane.items.length && <Link className="remediation-lane__more" to={allLink}>View all {fmtInt(lane.total)}</Link>}
+    </section>
+  );
+}
+
+function FindingCard({ finding }: { finding: FindingOut }) {
+  return (
+    <article className={`finding-card finding-card--${finding.effective_priority}`}>
+      <div className="finding-card__topline">
+        <PriorityBadge value={finding.effective_priority} untriaged={finding.business_priority === null} />
+        <TypeTag value={finding.finding_type} />
+        <span className="finding-card__key num">{finding.key}</span>
+      </div>
+      <Link className="finding-card__title" to={`/findings/${finding.id}`}>{finding.title}</Link>
+      {finding.location && <span className="finding-card__location" title={finding.location}>{finding.location}</span>}
+      <div className="finding-card__footer">
+        <StatusChip value={finding.status} />
+        <SlaChip state={finding.sla_state} dueAt={finding.fix_due_at} overdueDays={finding.overdue_days} />
+      </div>
+    </article>
   );
 }

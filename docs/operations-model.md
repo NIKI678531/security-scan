@@ -6,22 +6,21 @@ Plan §16 (retention, backup, recovery), §17 (observability), §21 (responsibil
 
 | Party | Responsibilities | Primary tools |
 |---|---|---|
-| Security/IT | Risk policy, triage and Business Priority, closure, exception approval (FP; RA co-approval), SLA policy and HK holiday calendar, audit reviews, parser acceptance | SSCC UI, Reports & Audit |
+| Security/IT | Risk policy, triage and Business Priority, closure, exception approval (FP; RA co-approval), Application Owners, SLA policy and HK holiday calendar, audit reviews, parser acceptance | SSCC UI, Reports & Audit |
 | Platform/IT | Azure runtime, GitHub App and webhook, monitoring and alerts, backup/restore drills, incident handling, releases | Azure Portal, `az`, worker CLI, runbooks |
-| Application Owner | Application Registry data (contacts, repositories, environments), remediation plan, assignees, evidence accuracy, RA co-approval | SSCC UI |
-| Assignee | Fixes, status updates, PR/commit evidence, retest requests | SSCC UI, GitHub |
+| Application Owner (1–2 per Application, set by Security/IT) | Application Registry data (contacts, repositories, environments), remediation plan and progress, starting remediation, PR/commit evidence, retest requests, evidence accuracy, RA co-approval; coordinates engineers outside SSCC | SSCC UI, GitHub |
 | Management/Auditor | Read-only oversight, monthly reports, compliance checks | Overview, Reports & Audit |
 
 Recurring duties:
 
 | Cadence | Task | Owner |
 |---|---|---|
-| Daily | Review Scan Runs page filter `dq_status ≠ passed` and dead-lettered jobs; act per runbook | Platform/IT |
+| Daily | Review Overview **Run health** (DQ / failed runs, Not counted results) and Findings → expanded Application → *View all runs* with *problems only*; check the Worker log for dead-lettered jobs; act per runbook | Platform/IT |
 | Daily (UAT) | GitHub ↔ SSCC reconciliation sheet (`uat/uat-script.md`) | Security/IT + Owner |
 | Weekly | Triage queue at zero "New" older than 1 business day; pending exceptions decided | Security/IT |
-| Monthly | Management report export; overdue review with Owners; access review of Entra groups | Security/IT |
+| Monthly | Management report export; overdue and 30 d progress review with Owners (Applications → Owner remediation workload); access review of Application Owners and Entra groups | Security/IT |
 | Quarterly | Backup restore drill (`runbooks/backup-restore-drill.md`); alert test; GitHub App permission review | Platform/IT |
-| Every November | Load next year's HK holidays (`sla-policy.md` §6) | Security/IT |
+| Every November | Load next year's HK holidays: update `sscc/findings/holidays.py`, release, run `sscc-seed --registry …` (`sla-policy.md` §6; no in-product entry, PRD G14) | Security/IT + Platform/IT |
 | Yearly | Threat model review; retention/destruction job approval | Security/IT + Platform/IT |
 
 ## 2. Retention, backup and recovery (plan §16)
@@ -55,7 +54,8 @@ result (runbook `backup-restore-drill.md`).
 | Raw vs parsed difference | Σ(raw_count − parsed_count) | `parser.count_mismatch` (must be 0) |
 | Duplicate / merge / split ratio | `finding_links` by kind ÷ new Findings | SQL (UAT exit criterion) |
 | Notification success rate | `notifications.status` | SQL |
-| Open, overdue, MTTR, SLA met rate | Overview KPIs | UI / `GET /api/overview` |
+| Open critical/high, overdue, due soon; per-Application 30 d progress, SLA met, scans | Overview KPIs and `Application remediation` matrix; Owner workload on Applications | UI / `GET /api/overview`, `GET /api/applications/owner-workloads` |
+| MTTR | Monthly management report | `GET /api/reports/monthly-management` |
 
 ### 3.2 Technical metrics
 

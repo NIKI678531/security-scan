@@ -1,5 +1,5 @@
 {
-  "_comment": "Application Registry for datafabric2. Workflow/repository facts verified 2026-11-03 against csop-ai/datafabric2 (docs/input-contract.md). Still to fill before loading: GitHub App installation_id, owners/contacts and Entra group IDs. The loader refuses placeholders. Load with: sscc-seed --registry registry/datafabric2.json",
+  "_comment": "Application Registry for datafabric2. Workflow/repository facts verified 2026-11-03 against csop-ai/datafabric2 (docs/input-contract.md). Still to fill before loading: GitHub App installation_id, Application Owners and contacts. The loader refuses placeholders. Load with: sscc-seed --registry registry/datafabric2.json",
   "applications": [
     {
       "id": "datafabric2",
@@ -8,15 +8,17 @@
       "tracking_mode": "dry_run",
       "_verify_tracking": "Switch to official after the dry run and Owner sign-off (plan 22 steps 7-9).",
       "description": "Enterprise data platform (svr + web services).",
-      "business_owner": "<business owner name>",
-      "business_owner_email": "<business.owner@csopasset.com>",
-      "technical_owner": "<technical owner name>",
-      "technical_owner_email": "<technical.owner@csopasset.com>",
+      "owners": [
+        {
+          "oid": "<Entra object ID - application owner>",
+          "name": "<application owner name>",
+          "email": "<owner@csopasset.com>"
+        }
+      ],
+      "_owners_note": "1-2 Application Owners (ADR 0014). They are accountable for remediation and get the Owner role for this application.",
       "escalation_contact": "<escalation contact>",
       "escalation_contact_email": "<escalation@csopasset.com>",
       "sla_tier": "standard",
-      "owner_group_id": "<Entra group object ID - datafabric2 owners>",
-      "member_group_id": "<Entra group object ID - datafabric2 engineers>",
       "notify_emails": [],
       "environments": [
         {

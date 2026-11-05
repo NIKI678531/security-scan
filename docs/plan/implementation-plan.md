@@ -4,6 +4,10 @@
 > 状态：设计共识已确认，待实施  
 > 编制日期：2026-11-03（Asia/Hong_Kong）  
 > 首期范围：`csop-ai/datafabric2`
+>
+> **注意（2026-11-04）**：本计划中的 Assignee 角色、`assigned` 状态、逐条分派与 System / Scan Runs 页面已被
+> [ADR 0013](../adr/0013-management-information-architecture.md)、[ADR 0014](../adr/0014-application-ownership-replaces-assignment.md)
+> 取代（见 [spec 0002](../specs/0002-management-portfolio.md)）；与 PRD 冲突时以 PRD 为准。
 
 ## 1. 项目目标
 

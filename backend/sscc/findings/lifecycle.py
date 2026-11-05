@@ -43,7 +43,7 @@ def snapshot(finding: Finding) -> dict[str, object]:
     return {
         "status": finding.status,
         "business_priority": finding.business_priority,
-        "assignee_oid": finding.assignee_oid,
+        "fix_clock_started_at": finding.fix_clock_started_at,
         "ack_due_at": finding.ack_due_at,
         "fix_due_at": finding.fix_due_at,
         "duplicate_of_id": finding.duplicate_of_id,

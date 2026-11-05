@@ -1,6 +1,6 @@
 // Labels, ordering and glyphs for the domain vocabulary. Every visual state = glyph + label (+ colour).
 
-import type { DQStatus, FindingStatus, FindingType, Freshness, Priority, SlaState, SyncHealth } from "../api/types";
+import type { DQStatus, FindingStatus, FindingType, Freshness, Priority, RunResultStatus, SlaState, StepState, SyncHealth } from "../api/types";
 
 export const PRIORITIES: Priority[] = ["critical", "high", "medium", "low", "info"];
 
@@ -23,7 +23,6 @@ export function priorityRailColor(value: string | null | undefined): string {
 export const STATUSES: FindingStatus[] = [
   "new",
   "triage",
-  "assigned",
   "in_remediation",
   "ready_for_retest",
   "reopened",
@@ -37,7 +36,6 @@ export const STATUSES: FindingStatus[] = [
 export const OPEN_STATUSES: FindingStatus[] = [
   "new",
   "triage",
-  "assigned",
   "in_remediation",
   "ready_for_retest",
   "reopened",
@@ -46,7 +44,6 @@ export const OPEN_STATUSES: FindingStatus[] = [
 export const STATUS_META: Record<FindingStatus, { label: string; glyph: string; tone: string }> = {
   new: { label: "New", glyph: "✦", tone: "new" },
   triage: { label: "Triage", glyph: "◇", tone: "triage" },
-  assigned: { label: "Assigned", glyph: "→", tone: "active" },
   in_remediation: { label: "In remediation", glyph: "⟳", tone: "active" },
   ready_for_retest: { label: "Ready for retest", glyph: "⧗", tone: "retest" },
   closed: { label: "Closed", glyph: "✓", tone: "closed" },
@@ -57,8 +54,15 @@ export const STATUS_META: Record<FindingStatus, { label: string; glyph: string; 
   invalidated: { label: "Invalidated", glyph: "✕", tone: "muted" },
 };
 
+/** Retired statuses that still appear in history (ADR 0014). Never offered as a filter or a target. */
+const LEGACY_STATUS_META: Record<string, { label: string; glyph: string; tone: string }> = {
+  assigned: { label: "Assigned (legacy)", glyph: "→", tone: "muted" },
+};
+
 export function statusMeta(value: string) {
-  return STATUS_META[value as FindingStatus] ?? { label: humanize(value), glyph: "•", tone: "muted" };
+  return (
+    STATUS_META[value as FindingStatus] ?? LEGACY_STATUS_META[value] ?? { label: humanize(value), glyph: "•", tone: "muted" }
+  );
 }
 
 export const DQ_PROBLEM_STATUSES: DQStatus[] = [
@@ -139,7 +143,6 @@ export const ROLE_LABEL: Record<string, string> = {
   security_admin: "Security Admin",
   auditor: "Management / Auditor",
   app_owner: "Application Owner",
-  assignee: "Assignee",
   none: "No global role",
 };
 
@@ -167,10 +170,25 @@ export const SYNC_HEALTH_META: Record<SyncHealth, { label: string; glyph: string
   never: { label: "Never synced", glyph: "○", tone: "muted" },
 };
 
-export const JOB_KIND_LABEL: Record<string, string> = {
-  ingest_run: "Ingest run",
-  process_run: "Process run",
-  reconcile: "Reconcile",
-  consistency_check: "Consistency check",
-  backup: "Backup",
+/** Run health progress: one glyph + state per pipeline stage (spec 0002). */
+export const RUN_STEPS: Array<{ key: "workflow" | "artifact" | "ingest" | "dq"; label: string }> = [
+  { key: "workflow", label: "Workflow" },
+  { key: "artifact", label: "Artifact" },
+  { key: "ingest", label: "Import" },
+  { key: "dq", label: "DQ" },
+];
+
+export const STEP_META: Record<StepState, { label: string; glyph: string }> = {
+  done: { label: "Done", glyph: "✓" },
+  warn: { label: "Done with warnings", glyph: "!" },
+  active: { label: "In progress", glyph: "…" },
+  failed: { label: "Failed", glyph: "✕" },
+  skipped: { label: "Skipped", glyph: "–" },
+  pending: { label: "Pending", glyph: "○" },
+};
+
+export const RESULT_STATUS_LABEL: Record<Exclude<RunResultStatus, "counted">, string> = {
+  not_counted: "Not counted",
+  pending: "Pending",
+  not_applicable: "Not applicable",
 };

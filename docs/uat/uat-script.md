@@ -9,7 +9,7 @@ and the sign-off sheet (§5) is signed (plan §20).
 | Item | Done |
 |---|---|
 | UAT deployed at release tag `______`; alerts active; Teams/e-mail sandbox recipients configured | ☐ |
-| Test personas (Entra accounts in the UAT groups): **SA** Security Admin, **SA2** second Security Admin, **OW** `datafabric2` Owner, **AS** Assignee (`datafabric2` member), **AS2** Assignee of another test Application `uat-other`, **AU** global Auditor | ☐ |
+| Test personas (Entra accounts in the UAT groups): **SA** Security Admin, **SA2** second Security Admin, **OW** and **OW2** the two `datafabric2` Application Owners, **OWX** Owner of another test Application `uat-other`, **EX** engineer with no SSCC role (former Assignee; holds a revoked `assignee` grant), **AU** global Auditor. Owners are set by SA on the Applications page (ADR-0014) | ☐ |
 | `datafabric2` registered (repos, three workflows, expected artifacts, `uat` environment) per `input-contract.md` | ☐ |
 | Test Application `uat-other` with one repository and seeded findings (for isolation tests) | ☐ |
 | Golden samples available (`input-contract.md` §5) for the offline scenarios | ☐ |
@@ -21,7 +21,7 @@ Record evidence (screenshots, request IDs, audit event IDs) for every step in th
 ### E2E-01 New run creates new Findings
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 1 | Trigger (or wait for) a `CI Security Build Pipeline` run on the default branch | Run appears in Scan Runs within 15 min of completion; `artifact_status = present` | |
+| 1 | Trigger (or wait for) a `CI Security Build Pipeline` run on the default branch | Run appears in Overview → Run health and Findings → `datafabric2` → *View all runs* within 15 min of completion; Run progress Artifact = done | |
 | 2 | Open the run | Every result file listed with parser version; raw count = parsed count per file; `dq_status = passed` | |
 | 3 | Findings → filter by this run's first-seen date | New Findings with status **New**, scanner severity, ack/fix due dates in HKT | |
 | 4 | Critical/High present? | `new_critical_high` notification delivered once to Teams/e-mail | |
@@ -36,10 +36,10 @@ Record evidence (screenshots, request IDs, audit event IDs) for every step in th
 ### E2E-03 Fix → retest → close
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 1 | SA triages a Finding, sets Business Priority (reason), assigns to AS | Status Triage → Assigned; priority change recorded with reason | |
-| 2 | AS moves to In Remediation, adds PR evidence (https link) | Evidence listed; audit event | |
-| 3 | AS requests retest (form + confirmation) | Ready for Retest; `ready_for_retest` notification to Security/IT | |
-| 4 | AS tries to close | Not offered in UI; direct API call → 403 | |
+| 1 | SA triages a Finding and sets Business Priority (reason) | Status New → Triage; priority change recorded with reason; no Assign action anywhere | |
+| 2 | OW clicks *Start remediation*, adds PR evidence (https link) | Triage → In Remediation; evidence listed; audit events | |
+| 3 | OW2 requests retest (form + confirmation) | Ready for Retest; `ready_for_retest` notification to Security/IT and the Owners' e-mails | |
+| 4 | OW tries to close | Not offered in UI; direct API call → 403 | |
 | 5 | Next scan run without the issue / SA adds manual verification | Retest evidence present | |
 | 6 | SA closes with reason (confirmation dialog) | Closed; close blockers list empty beforehand; SLA `met` or `missed` shown | |
 
@@ -53,7 +53,7 @@ Record evidence (screenshots, request IDs, audit event IDs) for every step in th
 ### E2E-05 Risk Accepted expires back to Triage
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 1 | AS requests Risk Accepted with expiry = tomorrow | Pending exception; expiry mandatory (try without → rejected) | |
+| 1 | OW2 requests Risk Accepted with expiry = tomorrow | Pending exception; expiry mandatory (try without → rejected) | |
 | 2 | OW approves only | Still pending (needs Security/IT) | |
 | 3 | SA approves | Status Risk Accepted; SLA paused | |
 | 4 | Requester-as-approver check: SA2 requests, SA2 tries Security approval | 403 (four-eyes) | |
@@ -62,7 +62,7 @@ Record evidence (screenshots, request IDs, audit event IDs) for every step in th
 ### E2E-06 Missing artifact is never shown as zero findings
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 1 | Import the "missing artifact" golden sample (or a run whose artifact expired) | Run `dq_status = missing_artifact`, red on Scan Runs and Overview "recent problems" | |
+| 1 | Import the "missing artifact" golden sample (or a run whose artifact expired) | Run `dq_status = missing_artifact`; Overview → Run health shows DQ failed and Result `⊘ Not counted` (never 0) | |
 | 2 | Application page | Freshness not "fresh"; no "0 findings" claim for that workflow | |
 | 3 | Notifications / alerts | Platform/IT notified once; alert `ingestion-data-quality` fires | |
 
@@ -75,16 +75,17 @@ Record evidence (screenshots, request IDs, audit event IDs) for every step in th
 ### E2E-08 Owner cannot read another Application
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 1 | AS2 (uat-other) opens Findings / Scan Runs / Applications / Overview | Only `uat-other` data; aggregates exclude `datafabric2` | |
-| 2 | AS2 opens a `datafabric2` Finding URL / API ID directly | 404 | |
-| 3 | AS2 exports CSV/PDF | Only `uat-other` rows | |
-| 4 | AU (global auditor) | Read everything; every write action → 403 | |
+| 1 | OWX (uat-other) opens Overview / Findings / Applications | Only `uat-other` data; Findings groups, Run health, Owner workload and KPIs exclude `datafabric2` | |
+| 2 | OWX opens a `datafabric2` Finding or Run URL / API ID directly | 404 | |
+| 3 | OWX exports CSV/PDF | Only `uat-other` rows | |
+| 4 | EX (revoked `assignee` grant) opens SSCC | No Application in scope; every Finding URL → 404 | |
+| 5 | AU (global auditor) | Read everything; every write action → 403 | |
 
 ### E2E-09 Sensitive evidence stays out of unauthorised exports
 | # | Step | Expected | Result |
 |---|---|---|---|
 | 1 | Add `restricted` evidence and a Secret finding to `datafabric2` | Secret shown masked only | |
-| 2 | OW, AS, AU export Findings and closure-evidence report | No restricted evidence, no code snippets, no plaintext secrets; watermark `Internal Confidential`, generator, time, filters, coverage present | |
+| 2 | OW, OWX, AU export Findings and closure-evidence report | No restricted evidence, no code snippets, no plaintext secrets; watermark `Internal Confidential`, generator, time, filters, coverage present | |
 | 3 | Open a CSV containing a title starting with `=` | Cell neutralised (`'=`) | |
 | 4 | Audit | Each export recorded with filters and row count | |
 
@@ -102,7 +103,10 @@ Record evidence (screenshots, request IDs, audit event IDs) for every step in th
 | Semgrep regression: SARIF with 13 results whose severity is only in rule defaults | 13 Observations, all with severity (`severity_source = rule.defaultConfiguration.level`) | |
 | Preliminary PR results | PR run observations visible on the run, no official Finding, KPIs unchanged | |
 | DAST environment separation | Same ZAP alert in UAT and production → two Findings | |
-| Bulk actions | Only assign / priority / retest offered; bulk close impossible via API | |
+| Bulk actions | Only priority / retest offered; bulk assign and bulk close impossible via API | |
+| Application Owners | SA sets 1–2 Owners (Applications → Owners → Save); 3rd Owner blocked (`Max 2 owners`); stale page → 409 message; removed Owner loses access on next request; `application.owners_changed` audited | |
+| Owner workload | Two-Owner Application appears once as an Owner-group row; 30 d progress = Σcompleted / Σtotal | |
+| Navigation | Only Overview, Findings, Applications, Reports & Audit; `/scan-runs` and `/scan-runs/:id` redirect; `/system` → Not found | |
 | SLA / holidays | Finding discovered the day before a HK holiday gets the correct business-day deadline | |
 | Saved views and shareable URLs | URL filters reproduce the same list for another authorised user | |
 | Audit chain | `python -m sscc.worker verify-audit-chain` → OK | |

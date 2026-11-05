@@ -6,13 +6,13 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from sscc.authorization.policy import global_capabilities, require_view
+from sscc.authorization.policy import Cap, global_capabilities, require
 from sscc.config import AuthMode, Settings, get_settings
 from sscc.db import get_session
 from sscc.identity.dependencies import get_principal
 from sscc.identity.dev import DEV_PERSONAS
 from sscc.identity.principal import Principal
-from sscc.models import Assignment, Finding, Person
+from sscc.models import Person
 from sscc.schemas import ClientConfigOut, DevPersonaOut, MeOut, PersonOut
 
 router = APIRouter(prefix="/api", tags=["identity"])
@@ -53,25 +53,13 @@ def me(principal: Principal = Depends(get_principal)) -> MeOut:
 @router.get("/people", response_model=list[PersonOut])
 def people(
     q: str = Query(default="", max_length=100),
-    application_id: str | None = Query(default=None, max_length=64),
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> list[PersonOut]:
+    """People directory for the Owner picker - Security Admin only (ADR 0014)."""
+    require(principal, Cap.CONFIGURE_POLICY, None)
     stmt = select(Person).order_by(Person.display_name).limit(25)
     if q:
         like = f"%{q}%"
         stmt = stmt.where(or_(Person.display_name.ilike(like), Person.email.ilike(like)))
-    if application_id:
-        require_view(principal, application_id)
-        # Suggest people already working on this application first.
-        known = (
-            select(Assignment.assignee_oid)
-            .join(Finding, Finding.id == Assignment.finding_id)
-            .where(Finding.application_id == application_id)
-        )
-        prioritised = list(session.scalars(stmt.where(Person.entra_oid.in_(known))))
-        rest = [p for p in session.scalars(stmt) if p not in prioritised]
-        return [
-            PersonOut(oid=p.entra_oid, name=p.display_name, email=p.email) for p in (prioritised + rest)[:25]
-        ]
     return [PersonOut(oid=p.entra_oid, name=p.display_name, email=p.email) for p in session.scalars(stmt)]

@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import { PriorityBadge, PriorityCell, SlaChip } from "../components/Badges";
 import { spreadLabels, niceTicks } from "../components/charts/chartUtils";
+import { ProgressMeter, RunResultCell, SeverityCount } from "../components/Portfolio";
 import { DqHero, ImportedCell } from "../components/RunCells";
+import { STATUSES, statusMeta } from "../lib/vocab";
 
 describe("severity visual system", () => {
   it("pairs every priority colour with a glyph and a text label", () => {
@@ -71,5 +73,37 @@ describe("chart utilities", () => {
     const out = spreadLabels([50, 52, 120], 13, 0, 200);
     expect(out[1]! - out[0]!).toBeGreaterThanOrEqual(13);
     expect(out[2]).toBe(120);
+  });
+});
+
+describe("portfolio building blocks (spec 0002)", () => {
+  it("severity counts always pair the shape with a number", () => {
+    const { container } = render(<SeverityCount level="critical" value={0} />);
+    expect(screen.getByLabelText("Critical: 0")).toHaveTextContent("0");
+    expect(container.querySelector(".sev-icon--critical")).not.toBeNull();
+  });
+
+  it("30 d progress without findings in scope reads — not 0%", () => {
+    render(<ProgressMeter progress={{ completed: 0, total: 0, rate: null }} />);
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText("0%")).toBeNull();
+  });
+
+  it("30 d progress shows rate and completed / total", () => {
+    render(<ProgressMeter progress={{ completed: 3, total: 12, rate: 0.25 }} />);
+    expect(screen.getByText("25%")).toBeInTheDocument();
+    expect(screen.getByText("3/12")).toBeInTheDocument();
+  });
+
+  it("a quarantined run result is not counted, a pending one is pending", () => {
+    const { rerender } = render(<RunResultCell run={{ result: null, result_status: "not_counted" }} />);
+    expect(screen.getByText("Not counted")).toBeInTheDocument();
+    rerender(<RunResultCell run={{ result: null, result_status: "pending" }} />);
+    expect(screen.getByText("Pending")).toBeInTheDocument();
+  });
+
+  it("the legacy Assigned status stays readable in history", () => {
+    expect(statusMeta("assigned").label).toBe("Assigned (legacy)");
+    expect(STATUSES).not.toContain("assigned");
   });
 });

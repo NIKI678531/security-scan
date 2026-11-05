@@ -7,13 +7,14 @@ import type { ExceptionOut, FindingDetailOut } from "../api/types";
 import { PriorityBadge, PriorityCell, SlaChip, StatusChip, TypeTag } from "../components/Badges";
 import { ExternalLink, TabPanel, Tabs } from "../components/Controls";
 import { PageHeader } from "../components/Layout";
+import { OwnerList } from "../components/Portfolio";
 import { BlockSkeleton, EmptyState, ErrorState } from "../components/States";
 import { useToast } from "../components/toastContext";
 import { fmtDate, fmtDateTime, fmtRelative, shortSha } from "../lib/format";
+import { appFindingsLink, runLink } from "../lib/links";
 import { EVIDENCE_LABEL, EXCEPTION_LABEL, humanize, isPriority, PRIORITY_META, statusMeta } from "../lib/vocab";
 import { DecisionDialog } from "./finding/DecisionDialog";
 import {
-  AssignDialog,
   CloseDialog,
   EvidenceDialog,
   ExceptionDialog,
@@ -25,7 +26,6 @@ import {
 } from "./finding/Dialogs";
 
 type DialogState =
-  | { kind: "assign" }
   | { kind: "priority" }
   | { kind: "evidence" }
   | { kind: "retest" }
@@ -98,15 +98,11 @@ export default function FindingDetailPage() {
       <PageHeader
         crumbs={[
           { label: "Findings", to: "/findings" },
-          { label: f.application_name, to: `/findings?application_id=${encodeURIComponent(f.application_id)}&open_only=false` },
+          { label: f.application_name, to: appFindingsLink(f.application_id, { open_only: false }) },
           { label: f.key },
         ]}
         title={
-          <span className="row" style={{ gap: 10 }}>
-            <span className="fkey" style={{ fontSize: "var(--fs-md)" }}>
-              {f.key}
-            </span>
-          </span>
+          <span className="fkey fkey--title">{f.key}</span>
         }
         badges={
           <>
@@ -138,7 +134,7 @@ export default function FindingDetailPage() {
           <section className="card" aria-label="Finding summary">
             <div className="finding-head">
               <h2 className="finding-head__title">{f.title}</h2>
-              <div className="row-wrap" style={{ gap: 14 }}>
+              <div className="row-wrap finding-head__meta">
                 <PriorityCell business={f.business_priority} scanner={f.scanner_severity} />
                 <span className="muted">
                   {f.scanner}
@@ -150,12 +146,12 @@ export default function FindingDetailPage() {
                   ) : null}
                 </span>
                 {f.location && (
-                  <span className="mono truncate" style={{ maxWidth: "100%", fontSize: "var(--fs-xs)" }} title={f.location}>
+                  <span className="mono truncate text-xs" title={f.location}>
                     {f.location}
                   </span>
                 )}
               </div>
-              <div className="muted" style={{ fontSize: "var(--fs-xs)" }}>
+              <div className="muted text-xs">
                 First seen {fmtDateTime(f.first_seen_at)} HKT · last seen {fmtRelative(f.last_seen_at)} · {f.observation_count} observation(s)
               </div>
             </div>
@@ -206,7 +202,6 @@ export default function FindingDetailPage() {
         </aside>
       </div>
 
-      {dialog?.kind === "assign" && <AssignDialog {...common} />}
       {dialog?.kind === "priority" && <PriorityDialog {...common} />}
       {dialog?.kind === "evidence" && <EvidenceDialog {...common} />}
       {dialog?.kind === "retest" && <RetestDialog {...common} />}
@@ -228,7 +223,7 @@ function ActionPanel({ f, open }: { f: FindingDetailOut; open: (d: DialogState) 
   const canClose = p.close && f.allowed_transitions.includes("closed");
   const canRetest = p.request_retest && f.allowed_transitions.includes("ready_for_retest");
   const anything =
-    p.assign || p.set_priority || p.submit_evidence || canRetest || canClose || transitions.length > 0 || p.request_exception || p.invalidate || p.merge_split;
+    p.set_priority || p.submit_evidence || canRetest || canClose || transitions.length > 0 || p.request_exception || p.invalidate || p.merge_split;
 
   return (
     <section className="card side-card" aria-label="Actions">
@@ -238,19 +233,19 @@ function ActionPanel({ f, open }: { f: FindingDetailOut; open: (d: DialogState) 
       <div className="card__body">
         {!anything && <p className="muted">Read-only — you have no actions on this finding.</p>}
         <div className="action-list">
-          {p.assign && (
-            <button type="button" className="btn btn--block" onClick={() => open({ kind: "assign" })}>
-              Assign…
-            </button>
-          )}
           {p.set_priority && (
             <button type="button" className="btn btn--block" onClick={() => open({ kind: "priority" })}>
               Set business priority…
             </button>
           )}
           {transitions.map((t) => (
-            <button key={t} type="button" className="btn btn--block" onClick={() => open({ kind: "transition", to: t })}>
-              Move to {statusMeta(t).label}…
+            <button
+              key={t}
+              type="button"
+              className={`btn btn--block${t === "in_remediation" && f.status === "triage" ? " btn--primary" : ""}`}
+              onClick={() => open({ kind: "transition", to: t })}
+            >
+              {t === "in_remediation" && f.status === "triage" ? "Start remediation…" : `Move to ${statusMeta(t).label}…`}
             </button>
           ))}
           {p.submit_evidence && (
@@ -288,7 +283,7 @@ function ActionPanel({ f, open }: { f: FindingDetailOut; open: (d: DialogState) 
 
         {(p.request_exception || p.invalidate) && (
           <div className="stack-sm">
-            <div className="section-title" style={{ marginTop: 4 }}>
+            <div className="section-title section-title--spaced">
               Exceptions
             </div>
             {p.request_exception && (
@@ -314,15 +309,12 @@ function ActionPanel({ f, open }: { f: FindingDetailOut; open: (d: DialogState) 
 
         {p.merge_split && (
           <div className="stack-sm">
-            <div className="section-title" style={{ marginTop: 4 }}>
+            <div className="section-title section-title--spaced">
               Deduplication
             </div>
             <button type="button" className="btn btn--block" onClick={() => open({ kind: "merge" })}>
               Merge into another finding…
             </button>
-            <p className="muted" style={{ fontSize: "var(--fs-xs)" }}>
-              To split, select observations in the Observations tab.
-            </p>
           </div>
         )}
       </div>
@@ -357,9 +349,6 @@ function SlaCard({ f }: { f: FindingDetailOut }) {
             </>
           )}
         </dl>
-        <p className="muted" style={{ fontSize: "var(--fs-xs)" }}>
-          HKT. Acknowledgement counts Hong Kong working days. Lowering priority never extends a due date.
-        </p>
       </div>
     </section>
   );
@@ -377,8 +366,10 @@ function PeopleCard({ f }: { f: FindingDetailOut }) {
           <dd>
             <Link to={`/applications/${encodeURIComponent(f.application_id)}`}>{f.application_name}</Link>
           </dd>
-          <dt>Assignee</dt>
-          <dd>{f.assignee_name ?? <span className="muted">Unassigned</span>}</dd>
+          <dt>Owners</dt>
+          <dd>
+            <OwnerList owners={f.owners} />
+          </dd>
           <dt>Triaged</dt>
           <dd>{f.triaged_by ? `${f.triaged_by} · ${fmtDate(f.triaged_at)}` : <span className="muted">Not yet</span>}</dd>
           {f.ready_for_retest_by && (
@@ -455,7 +446,7 @@ function Detail({ label, children, mono }: { label: string; children: ReactNode;
   return (
     <div>
       <dt>{label}</dt>
-      <dd className={mono && !empty ? "mono" : undefined} style={mono ? { fontSize: "var(--fs-xs)" } : undefined}>
+      <dd className={mono ? (empty ? "text-xs" : "mono text-xs") : undefined}>
         {empty ? <span className="muted">—</span> : children}
       </dd>
     </div>
@@ -479,10 +470,8 @@ function ObservationsTab({
   return (
     <div>
       {canSplit && (
-        <div className="row" style={{ padding: "8px 12px", borderBottom: "1px solid var(--hairline)" }}>
-          <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>
-            {selected.length ? `${selected.length} selected` : "Select observations to split them into a new finding."}
-          </span>
+        <div className="row tab-toolbar">
+          <span className="muted text-xs">{selected.length ? `${selected.length} selected` : ""}</span>
           <span className="spacer" />
           <button type="button" className="btn btn--sm" disabled={selected.length === 0 || selected.length === f.observations.length} onClick={onSplit}>
             Split selected…
@@ -529,11 +518,11 @@ function ObservationsTab({
                     )}
                     <td className="tabular nowrap">{fmtDateTime(o.observed_at)}</td>
                     <td className="nowrap">
-                      <Link to={`/scan-runs/${o.scan_run_id}`}>{o.workflow_name}</Link>
+                      <Link to={runLink(o.scan_run_id)}>{o.workflow_name}</Link>
                       <span className="sub">
                         <ExternalLink href={o.run_url}>run {o.github_run_id}</ExternalLink>
                         {o.is_preliminary && (
-                          <span className="tag" style={{ marginLeft: 5 }} title="Non-default branch: preliminary, not counted in official metrics">
+                          <span className="tag tag--inline" title="Non-default branch: preliminary, not counted in official metrics">
                             PRELIM
                           </span>
                         )}
@@ -556,8 +545,8 @@ function ObservationsTab({
                         {o.scanner} {o.tool_version ?? ""}
                       </span>
                     </td>
-                    <td style={{ maxWidth: 280 }}>
-                      <span className="mono truncate" style={{ display: "block", fontSize: "var(--fs-xs)" }} title={loc}>
+                    <td className="cell-w-md">
+                      <span className="mono truncate text-xs" title={loc}>
                         {loc}
                       </span>
                       {o.corrections.length > 0 && <span className="sub">Corrections: {o.corrections.join(", ")}</span>}
@@ -584,7 +573,7 @@ function ObservationsTab({
                       <td colSpan={canSplit ? 9 : 8}>
                         <div className="card__body stack-sm">
                           {o.message && <p className="prose">{o.message}</p>}
-                          <div className="muted" style={{ fontSize: "var(--fs-xs)" }}>
+                          <div className="muted text-xs">
                             Source record <code>{o.source_record_key}</code>
                             {o.fixed_version ? ` · fixed in ${o.fixed_version}` : ""}
                           </div>
@@ -647,14 +636,15 @@ function TimelineTab({ f }: { f: FindingDetailOut }) {
         actor: p.actor,
         detail: p.reason,
       });
+    // Assignment history is kept read-only after ADR 0014 retired the Assignee role.
     for (const a of f.assignments)
       out.push({
         at: a.started_at,
         glyph: "→",
         title: (
           <>
-            Assigned to <strong>{a.assignee_name}</strong>
-            {a.ended_at ? <span className="muted"> (until {fmtDate(a.ended_at)})</span> : null}
+            Assigned to <strong>{a.assignee_name}</strong> <span className="muted">(legacy)</span>
+            {a.ended_at ? <span className="muted"> · until {fmtDate(a.ended_at)}</span> : null}
           </>
         ),
         actor: a.assigned_by,
@@ -730,10 +720,7 @@ function EvidenceTab({ f, onAdd }: { f: FindingDetailOut; onAdd?: () => void }) 
   return (
     <div>
       {onAdd && (
-        <div className="row" style={{ padding: "8px 12px", borderBottom: "1px solid var(--hairline)" }}>
-          <span className="muted" style={{ fontSize: "var(--fs-xs)" }}>
-            Evidence is append-only. Restricted items are excluded from exports.
-          </span>
+        <div className="row tab-toolbar">
           <span className="spacer" />
           <button type="button" className="btn btn--sm" onClick={onAdd}>
             Add evidence…
@@ -741,7 +728,7 @@ function EvidenceTab({ f, onAdd }: { f: FindingDetailOut; onAdd?: () => void }) 
         </div>
       )}
       {f.evidence.length === 0 ? (
-        <EmptyState title="No evidence yet">Fix evidence is required before retest and closure.</EmptyState>
+        <EmptyState title="No evidence yet" />
       ) : (
         <div className="table-wrap table-wrap--auto">
           <table className="dt">
@@ -758,9 +745,9 @@ function EvidenceTab({ f, onAdd }: { f: FindingDetailOut; onAdd?: () => void }) 
               {f.evidence.map((e) => (
                 <tr key={e.id}>
                   <td className="nowrap">{EVIDENCE_LABEL[e.type] ?? humanize(e.type)}</td>
-                  <td style={{ maxWidth: 420 }}>
+                  <td className="cell-w-lg">
                     {e.uri && (
-                      <span className="truncate" style={{ display: "block" }}>
+                      <span className="truncate">
                         <ExternalLink href={e.uri}>{e.uri}</ExternalLink>
                       </span>
                     )}
@@ -813,12 +800,12 @@ function ExceptionsTab({ f, onDecide }: { f: FindingDetailOut; onDecide: (x: Exc
                   {humanize(x.status)}
                 </span>
               </td>
-              <td style={{ maxWidth: 360 }}>
-                <span className="pre-wrap" style={{ fontSize: "var(--fs-xs)" }}>
+              <td className="cell-w-md">
+                <span className="pre-wrap text-xs">
                   {x.reason}
                 </span>
               </td>
-              <td className="nowrap" style={{ fontSize: "var(--fs-xs)" }}>
+              <td className="nowrap text-xs">
                 <div>Security/IT: {x.security_approved_by ?? <span className="muted">pending</span>}</div>
                 {x.type === "risk_accepted" && <div>Owner: {x.owner_approved_by ?? <span className="muted">pending</span>}</div>}
               </td>
@@ -843,7 +830,7 @@ function ExceptionsTab({ f, onDecide }: { f: FindingDetailOut; onDecide: (x: Exc
 
 function LinksTab({ f }: { f: FindingDetailOut }) {
   if (f.links.length === 0 && !f.duplicate_of_key)
-    return <EmptyState title="No linked findings">Merges, splits and duplicates appear here.</EmptyState>;
+    return <EmptyState title="No linked findings" />;
   return (
     <div className="table-wrap table-wrap--auto">
       <table className="dt">
@@ -866,8 +853,8 @@ function LinksTab({ f }: { f: FindingDetailOut }) {
                   {l.other_finding_key}
                 </Link>
               </td>
-              <td style={{ maxWidth: 380 }}>
-                <span className="pre-wrap" style={{ fontSize: "var(--fs-xs)" }}>
+              <td className="cell-w-md">
+                <span className="pre-wrap text-xs">
                   {l.reason ?? "—"}
                 </span>
               </td>

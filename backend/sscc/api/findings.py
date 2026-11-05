@@ -1,4 +1,4 @@
-"""Findings work queue, detail and workflow actions (plan 12.3, 12.6, 12.7)."""
+"""Findings grouped by Application, detail and workflow actions (plan 12.3, 12.6, 12.7, spec 0002)."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from sscc.findings.query import apply_sort, detail_out, exception_out, finding_q
 from sscc.findings.service import FindingService
 from sscc.identity.dependencies import get_principal
 from sscc.identity.principal import Principal
-from sscc.models import ExceptionRequest, Finding, SavedView
+from sscc.models import Application, ExceptionRequest, Finding, SavedView
+from sscc.overview.portfolio import build_portfolio, risk_order
 from sscc.schemas import (
-    AssignRequest,
     BulkRequest,
     BulkResult,
     EvidenceRequest,
@@ -22,6 +22,7 @@ from sscc.schemas import (
     ExceptionDecisionRequest,
     ExceptionOut,
     FindingDetailOut,
+    FindingGroupOut,
     FindingOut,
     MergeRequest,
     Page,
@@ -44,11 +45,14 @@ FILTER_KEYS = (
     "application_id",
     "finding_type",
     "scanner",
-    "assignee",
     "sla_state",
     "open_only",
     "sort",
 )
+
+
+def _filters(request: Request) -> dict[str, str]:
+    return {k: v for k in FILTER_KEYS if (v := request.query_params.get(k)) is not None}
 
 
 @router.get("/findings", response_model=Page[FindingOut])
@@ -59,7 +63,7 @@ def list_findings(
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> Page[FindingOut]:
-    params = {k: request.query_params.get(k) for k in FILTER_KEYS if request.query_params.get(k) is not None}
+    params = _filters(request)
     now = utcnow()
     stmt = finding_query(principal, params, now)
     total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
@@ -68,6 +72,40 @@ def list_findings(
     ).all()
     apps, envs = lookup_names(session)
     return Page(items=[to_out(f, apps, envs, now) for f in rows], total=total, page=page, page_size=page_size)
+
+
+@router.get("/findings/groups", response_model=Page[FindingGroupOut])
+def finding_groups(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> Page[FindingGroupOut]:
+    """Findings matching the usual filters, grouped by Application. Lists Applications with at least one
+    match plus any Application named in ``application_id`` (so a drill-down can always expand it)."""
+    params = _filters(request)
+    now = utcnow()
+    matched_q = finding_query(principal, params, now).subquery()
+    matched: dict[str, int] = {
+        app_id: count
+        for app_id, count in session.execute(
+            select(matched_q.c.application_id, func.count()).group_by(matched_q.c.application_id)
+        )
+    }
+    requested = {a for a in (params.get("application_id") or "").split(",") if a}
+    visible = visible_application_ids(principal)
+    ids = set(matched) | requested
+    if visible is not None:
+        ids &= visible
+    apps = list(session.scalars(select(Application).where(Application.id.in_(ids or {"-"}))))
+    items, _ = build_portfolio(session, apps, now)
+    groups = sorted(
+        (FindingGroupOut(application=item, matched=matched.get(item.id, 0)) for item in items),
+        key=lambda g: (*risk_order(g.application)[:3], -g.matched, g.application.name.lower()),
+    )
+    start = (page - 1) * page_size
+    return Page(items=groups[start : start + page_size], total=len(groups), page=page, page_size=page_size)
 
 
 def _detail(session: Session, principal: Principal, finding: Finding) -> FindingDetailOut:
@@ -90,16 +128,6 @@ def bulk(
     result = FindingService(session, principal).bulk(body)
     session.commit()
     return result
-
-
-@router.post("/findings/{finding_id}/assign", response_model=FindingDetailOut)
-def assign(
-    finding_id: int,
-    body: AssignRequest,
-    principal: Principal = Depends(get_principal),
-    session: Session = Depends(get_session),
-) -> FindingDetailOut:
-    return _detail(session, principal, FindingService(session, principal).assign(finding_id, body))
 
 
 @router.post("/findings/{finding_id}/transition", response_model=FindingDetailOut)

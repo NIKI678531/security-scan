@@ -20,17 +20,34 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 | description | text | Free-text description |
 | status | varchar(20) | `onboarding` · `active` · `retired` (retired = history kept, ingestion stopped) |
 | tracking_mode | varchar(20) | `dry_run` (findings visible but excluded from official KPIs, onboarding step 7) · `official` |
-| business_owner / business_owner_email | varchar | Accountable business owner |
-| technical_owner / technical_owner_email | varchar | Technical owner; default notification recipient |
+| owner_migration_required | bool | True when the Application's Owners could not be fully determined (ownership migration or a registry document without `owners`). Security Admin only; cleared by a successful `PUT /api/applications/{id}/owners`. Non-retired `active`/`official` rows with this flag block migration `0004` (ADR 0014) |
 | escalation_contact / escalation_contact_email | varchar | Escalation for overdue Critical/High |
 | sla_tier | varchar(20) | SLA tier (MVP: `standard` = plan §10.2 table) |
-| owner_group_id | varchar(64) | Entra group → Application Owner role for this Application |
-| member_group_id | varchar(64) | Entra group → Assignee role (engineers) for this Application |
 | auditor_group_id | varchar(64) | Entra group → scoped Management/Auditor read-only |
 | notify_emails | json[] | Extra e-mail recipients for Application-level notifications |
 | teams_webhook_secret_name | varchar(127) | Key Vault secret *name* holding the Application's Teams webhook URL (never the URL) |
 | onboarded_at / retired_at | datetime | Official tracking start / retirement |
-| created_at / updated_at / row_version | | Bookkeeping, concurrency |
+| created_at / updated_at / row_version | | Bookkeeping, concurrency. Changing Owners also bumps `row_version` |
+
+Removed by migration `0004` (spec 0002, ADR 0014): `business_owner` / `business_owner_email`, `technical_owner` /
+`technical_owner_email` (replaced by `application_owners`), `owner_group_id` and `member_group_id` (Entra groups no longer
+grant the Owner / Assignee role). The ownership migration CLI preserves their last values in the audit event
+`application.owner_migration_required` when an Application could not be mapped.
+
+### `application_owners` — the 1–2 accountable Owners of an Application. Unique `(application_id, person_oid)`
+
+| Column | Type | Meaning |
+|---|---|---|
+| id | int PK | |
+| application_id | FK applications | Owned Application |
+| person_oid | FK people.entra_oid | Owner (must exist in `people`) |
+| display_order | int | Position in the Owner list (0, 1) |
+| created_at / added_by | | When and by whom the link was created |
+
+Rules: 1–2 rows per Application, no duplicates; written only through the ownership service (API `PUT owners` by a
+Security Admin, registry import, migration CLI, demo seed). Updates replace the whole set; the full before/after oid
+lists are recorded in `audit_events` (`application.owners_changed`), which is the history of record. Owners grant the
+Application Owner role for that Application on the next request.
 
 ### `repositories` — GitHub repositories mapped to an Application. Unique `(installation_id, github_repo_id)`
 
@@ -167,18 +184,21 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 | fingerprint / fingerprint_version | | Identity (ADR 0004) |
 | scanner_severity | varchar(10) | Latest normalised scanner severity |
 | business_priority | varchar(10) | Set at triage by Security/IT; drives SLA. Null until triaged (scanner severity used meanwhile) |
-| status | varchar(20) | `new` · `triage` · `assigned` · `in_remediation` · `ready_for_retest` · `closed` · `reopened` · `false_positive` · `risk_accepted` · `duplicate` · `invalidated` |
-| assignee_oid / assignee_name | | Current assignee (Entra object ID) |
+| status | varchar(20) | `new` · `triage` · `in_remediation` · `ready_for_retest` · `closed` · `reopened` · `false_positive` · `risk_accepted` · `duplicate` · `invalidated`. Legacy `assigned` was converted to `in_remediation` by the ownership migration; it survives only in `status_history` (shown as "Assigned (legacy)") |
 | first_seen_at / last_seen_at / last_observed_run_id / observation_count | | Aggregates over observations |
 | triaged_at / triaged_by | | Triage confirmation |
 | confirmed_at | datetime | Security/IT confirmation — starts the remediation clock for AI Review findings |
 | ack_due_at / fix_due_at | datetime | SLA deadlines (see `sla-policy.md`) |
+| fix_clock_started_at | datetime nullable | Current remediation SLA cycle start; first discovery, AI Review confirmation, reopen or Risk Acceptance expiry |
 | ready_for_retest_at / ready_for_retest_by | | Close precondition (plan §9.3) |
 | closed_at / closed_by / close_reason | | Closure by Security/IT |
 | reopen_count | int | Times auto-reopened by a reappearing fingerprint |
 | duplicate_of_id | FK findings | Primary Finding when status = `duplicate` |
 | risk_accepted_until | datetime | Risk acceptance expiry; on expiry the Finding returns to `triage` |
 | latest_pr_url / latest_commit_sha | | Latest remediation reference |
+
+Removed by migration `0004`: `assignee_oid` / `assignee_name` and index `ix_finding_assignee_status_due`. A Finding's
+accountable people are its Application's Owners (`application_owners`).
 
 ### `finding_links`
 
@@ -188,13 +208,16 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 | source_finding_id / target_finding_id | Direction: source was merged into / split from / relates to target |
 | reason / actor / created_at | Justification and operator |
 
-### `assignments` — assignment history
+### `assignments` — legacy assignment history (read-only, ADR 0014)
+
+No code writes this table any more; the ownership migration CLI set `ended_at` once on every open row. Kept
+permanently so Finding timelines and audits can show who was assigned in the past.
 
 | Column | Meaning |
 |---|---|
 | finding_id / assignee_oid / assignee_name | Who was assigned |
 | assigned_by | Operator |
-| started_at / ended_at | Assignment period (ended when reassigned) |
+| started_at / ended_at | Assignment period (ended when reassigned, or by the ownership migration) |
 
 ### `evidence`
 
@@ -212,7 +235,7 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 
 | Column | Meaning |
 |---|---|
-| from_status / to_status | Transition |
+| from_status / to_status | Transition. Historic rows may contain the retired `assigned` status; they are never rewritten |
 | actor | User display name or `system` (auto New/Reopened/Risk-acceptance expiry) |
 | reason | Mandatory for closure, reopen, exceptions, return-to-triage |
 | request_id | Correlates with `audit_events` and logs |
@@ -241,7 +264,7 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 | Column | Meaning |
 |---|---|
 | exception_id | Request decided |
-| approver / approver_oid / approver_role | `security_admin` or `app_owner` |
+| approver / approver_oid / approver_role | `security_admin` or `app_owner` (an Owner of the Finding's Application) |
 | decision | `approve` · `reject` |
 | comment / created_at | |
 
@@ -265,7 +288,7 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 | Column | Meaning |
 |---|---|
 | entra_oid / display_name / email | Person |
-| role | `security_admin` · `auditor` · `app_owner` · `assignee` |
+| role | `security_admin` · `auditor` (effective). Legacy `assignee` and `app_owner` rows were revoked by the ownership migration and are ignored by authorization; Application Owners come only from `application_owners` |
 | application_id | Null = global role |
 | granted_by / created_at / revoked_at | Revocation instead of deletion |
 
@@ -273,7 +296,7 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 
 | Column | Meaning |
 |---|---|
-| entra_oid / display_name / email / last_seen_at | Populated on sign-in; used by assignee pickers and notifications |
+| entra_oid / display_name / email / last_seen_at | Populated on sign-in and by registry `owners`; used by the Owner picker (`GET /api/people`, Security Admin only), `application_owners` and notification recipients (Owners with an e-mail) |
 
 ### `audit_events` — append-only, hash-chained (ADR 0005)
 
@@ -281,7 +304,7 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 |---|---|
 | created_at | Event time (UTC) |
 | actor_oid / actor_name | Entra identity or `system` |
-| action | e.g. `finding.transition`, `finding.assign`, `exception.decide`, `export.csv`, `evidence.download`, `scan_run.replay`, `application.update` |
+| action | e.g. `finding.transition`, `finding.status_changed`, `exception.decide`, `export.csv`, `evidence.download`, `scan_run.replay`, `application.update`, `application.owners_changed` (before/after Owner oid lists), `application.owner_migration_required`, `finding.assignment_retired` (ownership migration). Historic `finding.assigned` events remain |
 | target_type / target_id / application_id | Subject and scope |
 | before_digest / after_digest | SHA-256 of canonical state before/after |
 | details | Structured context (filters, reason, row counts) |
@@ -292,8 +315,8 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 
 | Table | Columns | Meaning |
 |---|---|---|
-| `holidays` | day PK, name, source (`hk_public` · `company`), created_by, created_at | HK business-day calendar (see `sla-policy.md`) |
+| `holidays` | day PK, name, source (`hk_public` · `company`), created_by, created_at | HK business-day calendar (see `sla-policy.md`). No in-product maintenance since ADR 0013; existing company holidays are kept |
 | `webhook_deliveries` | delivery_id PK, event, action, payload_sha256, outcome (`enqueued` · `ignored`), received_at | Webhook replay protection |
 | `jobs` | id, kind, payload, dedupe_key, status (`pending` · `running` · `done` · `dead`), attempts, available_at, locked_until, last_error, created_at, finished_at | Durable queue (ADR 0002) |
-| `saved_views` | id, owner_oid, page (`findings` · `scan_runs`), name, query, created_at | Personal saved filters |
+| `saved_views` | id, owner_oid, page (`findings`; legacy `scan_runs` rows are unused), name, query, created_at | Personal saved filters. The ownership migration removed `assignee` from queries and rewrote `status=assigned` to `in_remediation` |
 | `sync_state` | key PK, value, updated_at | Scheduler watermarks (`reconcile:last_run`, …) and the audit chain head |

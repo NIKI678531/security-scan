@@ -24,7 +24,7 @@ for that run** (quarantine) and statistics are not updated.
 2. Release per [parser-release-rollback.md](parser-release-rollback.md).
 3. Replay quarantined runs (idempotent per artifact + parser version):
    `python -m sscc.worker replay --scan-run-id <id> --reason "parser <name> <version> supports <tool> <ver>"`.
-   For many runs, filter Scan Runs by `dq_status = unsupported_schema` and replay each (each replay is audited).
+   For many runs, list them with `GET /api/scan-runs?dq_status=unsupported_schema` (or Findings → *View all runs*, problems only) and replay each from the Run detail page (each replay is audited).
 
 ## Verify
 

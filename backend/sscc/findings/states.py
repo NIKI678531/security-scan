@@ -1,4 +1,8 @@
-"""Finding lifecycle (plan section 9): allowed transitions, guards and close conditions."""
+"""Finding lifecycle (plan section 9, ADR 0014): allowed transitions, guards and close conditions.
+
+new -> triage -> in_remediation -> ready_for_retest -> closed. Legacy ``assigned`` (ADR 0014) is no longer a
+current status; it only appears in history written before the ownership migration.
+"""
 
 from __future__ import annotations
 
@@ -23,15 +27,11 @@ class Rule:
     requires_reason: bool = False
 
 
-# Transitions reachable through POST /transition. Assign, retest and exception decisions have their own
-# endpoints (they carry extra data) and are listed in ENDPOINT_TRANSITIONS for documentation/tests.
-MANUAL_TRANSITIONS: dict[FindingStatus, tuple[Rule, ...]] = {
+# Transitions reachable through POST /transition. Retest and exception decisions have their own endpoints
+# (they carry extra data) and are listed in ENDPOINT_TRANSITIONS for documentation/tests.
+MANUAL_TRANSITIONS: dict[str, tuple[Rule, ...]] = {
     S.NEW: (Rule(S.TRIAGE, Cap.TRIAGE),),
-    S.TRIAGE: (),
-    S.ASSIGNED: (
-        Rule(S.IN_REMEDIATION, Cap.UPDATE_REMEDIATION),
-        Rule(S.TRIAGE, Cap.TRIAGE, requires_reason=True),
-    ),
+    S.TRIAGE: (Rule(S.IN_REMEDIATION, Cap.UPDATE_REMEDIATION),),  # "Start remediation": Owner or Admin
     S.IN_REMEDIATION: (Rule(S.TRIAGE, Cap.TRIAGE, requires_reason=True),),
     S.READY_FOR_RETEST: (
         Rule(S.CLOSED, Cap.CLOSE, requires_confirm=True, requires_reason=True),
@@ -46,9 +46,8 @@ MANUAL_TRANSITIONS: dict[FindingStatus, tuple[Rule, ...]] = {
 }
 
 ENDPOINT_TRANSITIONS: dict[str, tuple[set[FindingStatus], FindingStatus]] = {
-    "assign": ({S.NEW, S.TRIAGE, S.REOPENED, S.ASSIGNED, S.IN_REMEDIATION}, S.ASSIGNED),
     "retest": ({S.IN_REMEDIATION}, S.READY_FOR_RETEST),
-    "exception": ({S.NEW, S.TRIAGE, S.ASSIGNED, S.IN_REMEDIATION, S.REOPENED}, S.TRIAGE),
+    "exception": ({S.NEW, S.TRIAGE, S.IN_REMEDIATION, S.REOPENED}, S.TRIAGE),
 }
 
 # Exceptions may be requested while the finding is open; approval moves it to the exception state.
@@ -57,7 +56,7 @@ CLOSE_REASON_MIN = 10
 
 
 def find_rule(current: str, target: str) -> Rule | None:
-    for rule in MANUAL_TRANSITIONS.get(FindingStatus(current), ()):
+    for rule in MANUAL_TRANSITIONS.get(current, ()):
         if rule.to == target:
             return rule
     return None
@@ -66,8 +65,8 @@ def find_rule(current: str, target: str) -> Rule | None:
 def allowed_transitions(principal: Principal, finding: Finding) -> list[str]:
     return [
         rule.to.value
-        for rule in MANUAL_TRANSITIONS.get(FindingStatus(finding.status), ())
-        if can(principal, rule.cap, finding.application_id, finding)
+        for rule in MANUAL_TRANSITIONS.get(finding.status, ())
+        if can(principal, rule.cap, finding.application_id)
     ]
 
 

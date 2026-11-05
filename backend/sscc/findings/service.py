@@ -32,7 +32,6 @@ from sscc.identity.principal import Principal
 from sscc.ingestion.engine import active_observation_filter
 from sscc.models import (
     Application,
-    Assignment,
     Evidence,
     ExceptionDecision,
     ExceptionRequest,
@@ -40,12 +39,10 @@ from sscc.models import (
     FindingLink,
     Observation,
     ObservationCorrection,
-    Person,
     PriorityChange,
 )
 from sscc.notifications import service as notify
 from sscc.schemas import (
-    AssignRequest,
     BulkRequest,
     BulkResult,
     BulkResultItem,
@@ -128,45 +125,6 @@ class FindingService:
             details=details,
         )
 
-    # ------------------------------------------------------------------ assign
-
-    def assign(self, finding_id: int, req: AssignRequest) -> Finding:
-        finding = self._versioned(finding_id, req.row_version)
-        require(self.p, Cap.ASSIGN, finding.application_id, finding)
-        sources, _ = states.ENDPOINT_TRANSITIONS["assign"]
-        if finding.status not in sources:
-            raise unprocessable(f"Cannot assign a finding in status {finding.status}")
-        before = snapshot(finding)
-        now = utcnow()
-        for current in self.session.scalars(
-            select(Assignment).where(Assignment.finding_id == finding.id, Assignment.ended_at.is_(None))
-        ):
-            current.ended_at = now
-        self.session.add(
-            Assignment(
-                finding_id=finding.id,
-                assignee_oid=req.assignee_oid,
-                assignee_name=req.assignee_name,
-                assigned_by=self.p.label(),
-            )
-        )
-        if self.session.get(Person, req.assignee_oid) is None:
-            self.session.add(Person(entra_oid=req.assignee_oid, display_name=req.assignee_name))
-        finding.assignee_oid = req.assignee_oid
-        finding.assignee_name = req.assignee_name
-        if finding.status in (FindingStatus.NEW, FindingStatus.REOPENED):
-            change_status(
-                self.session, finding, FindingStatus.TRIAGE, self.p, "Triaged as part of assignment"
-            )
-        if finding.status == FindingStatus.TRIAGE:
-            change_status(self.session, finding, FindingStatus.ASSIGNED, self.p, req.comment)
-        self._acknowledge(finding)
-        self._confirm_ai(finding)
-        self._audit(
-            finding, "finding.assigned", before, {"assignee": req.assignee_name, "comment": req.comment}
-        )
-        return finding
-
     # ------------------------------------------------------------------ transition
 
     def transition(self, finding_id: int, req: TransitionRequest) -> Finding:
@@ -174,7 +132,7 @@ class FindingService:
         rule = states.find_rule(finding.status, req.to_status)
         if rule is None:
             raise unprocessable(f"Transition {finding.status} -> {req.to_status} is not allowed")
-        require(self.p, rule.cap, finding.application_id, finding)
+        require(self.p, rule.cap, finding.application_id)
         reason = (req.reason or "").strip()
         if rule.requires_reason and len(reason) < 3:
             raise unprocessable("A reason is required for this transition")
@@ -194,8 +152,11 @@ class FindingService:
             finding.close_reason = reason
         elif target == FindingStatus.TRIAGE:
             self._acknowledge(finding)
+            self._confirm_ai(finding)
             if finding.status == FindingStatus.RISK_ACCEPTED:
                 finding.risk_accepted_until = None
+        elif target == FindingStatus.IN_REMEDIATION and finding.status == FindingStatus.TRIAGE:
+            self._confirm_ai(finding)
         elif target == FindingStatus.IN_REMEDIATION and finding.status == FindingStatus.READY_FOR_RETEST:
             finding.ready_for_retest_at = None
             finding.ready_for_retest_by = None
@@ -213,7 +174,7 @@ class FindingService:
 
     def set_priority(self, finding_id: int, req: PriorityRequest) -> Finding:
         finding = self._versioned(finding_id, req.row_version)
-        require(self.p, Cap.SET_PRIORITY, finding.application_id, finding)
+        require(self.p, Cap.SET_PRIORITY, finding.application_id)
         if finding.status not in OPEN_STATUSES:
             raise unprocessable("Business Priority can only be set on open findings")
         if finding.business_priority == req.priority:
@@ -260,11 +221,11 @@ class FindingService:
 
     def add_evidence(self, finding_id: int, req: EvidenceRequest) -> Finding:
         finding = self.load(finding_id)
-        require(self.p, Cap.SUBMIT_EVIDENCE, finding.application_id, finding)
+        require(self.p, Cap.SUBMIT_EVIDENCE, finding.application_id)
         if finding.status == FindingStatus.INVALIDATED:
             raise unprocessable("Invalidated findings do not accept evidence")
         if req.type == EvidenceType.MANUAL_VERIFICATION:
-            if not can(self.p, Cap.CLOSE, finding.application_id, finding):
+            if not can(self.p, Cap.CLOSE, finding.application_id):
                 raise forbidden("Only Security/IT can record manual verification")
             if req.result is None:
                 raise unprocessable("Manual verification requires a result (passed/failed)")
@@ -310,10 +271,10 @@ class FindingService:
 
     def request_retest(self, finding_id: int, req: RetestRequest) -> Finding:
         finding = self._versioned(finding_id, req.row_version)
-        require(self.p, Cap.REQUEST_RETEST, finding.application_id, finding)
+        require(self.p, Cap.REQUEST_RETEST, finding.application_id)
         if not req.confirm:
             raise unprocessable("Retest requests must be explicitly confirmed")
-        if finding.status not in (FindingStatus.ASSIGNED, FindingStatus.IN_REMEDIATION):
+        if finding.status != FindingStatus.IN_REMEDIATION:
             raise unprocessable(f"Cannot request retest from status {finding.status}")
         has_fix = self.session.scalar(
             select(func.count(Evidence.id)).where(
@@ -325,10 +286,6 @@ class FindingService:
                 "Submit fix evidence (PR, commit, deployment or configuration) before requesting retest"
             )
         before = snapshot(finding)
-        if finding.status == FindingStatus.ASSIGNED:
-            change_status(
-                self.session, finding, FindingStatus.IN_REMEDIATION, self.p, "Remediation completed"
-            )
         finding.ready_for_retest_at = utcnow()
         finding.ready_for_retest_by = self.p.label()
         change_status(self.session, finding, FindingStatus.READY_FOR_RETEST, self.p, req.comment)
@@ -351,9 +308,9 @@ class FindingService:
         if not req.confirm:
             raise unprocessable("Exception requests must be explicitly confirmed")
         if req.type == ExceptionType.INVALIDATED:
-            require(self.p, Cap.INVALIDATE, finding.application_id, finding)
+            require(self.p, Cap.INVALIDATE, finding.application_id)
         else:
-            require(self.p, Cap.REQUEST_EXCEPTION, finding.application_id, finding)
+            require(self.p, Cap.REQUEST_EXCEPTION, finding.application_id)
             if finding.status not in states.EXCEPTION_SOURCE_STATUSES:
                 raise unprocessable(f"Exceptions cannot be requested from status {finding.status}")
         pending = self.session.scalar(
@@ -544,7 +501,7 @@ class FindingService:
 
     def merge(self, finding_id: int, req: MergeRequest) -> Finding:
         finding = self._versioned(finding_id, req.row_version)
-        require(self.p, Cap.MERGE_SPLIT, finding.application_id, finding)
+        require(self.p, Cap.MERGE_SPLIT, finding.application_id)
         if finding.status in (FindingStatus.DUPLICATE, FindingStatus.INVALIDATED):
             raise unprocessable(f"Cannot merge a finding in status {finding.status}")
         primary = self._validate_primary(finding, req.primary_finding_id)
@@ -571,7 +528,7 @@ class FindingService:
 
     def split(self, finding_id: int, req: SplitRequest) -> Finding:
         source = self._versioned(finding_id, req.row_version)
-        require(self.p, Cap.MERGE_SPLIT, source.application_id, source)
+        require(self.p, Cap.MERGE_SPLIT, source.application_id)
         observations = self.session.scalars(
             select(Observation).where(
                 Observation.id.in_(req.observation_ids),
@@ -662,19 +619,7 @@ class FindingService:
             savepoint = self.session.begin_nested()
             try:
                 finding = self.load(fid)
-                if req.action == "assign":
-                    if not req.assignee_oid or not req.assignee_name:
-                        raise unprocessable("assignee_oid and assignee_name are required")
-                    self.assign(
-                        fid,
-                        AssignRequest(
-                            row_version=finding.row_version,
-                            assignee_oid=req.assignee_oid,
-                            assignee_name=req.assignee_name,
-                            comment=req.reason,
-                        ),
-                    )
-                elif req.action == "set_priority":
+                if req.action == "set_priority":
                     if not req.priority:
                         raise unprocessable("priority is required")
                     self.set_priority(
