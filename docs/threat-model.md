@@ -3,7 +3,7 @@
 * Version: 1.0 (initial, Phase 0/1) — review at Phase 8 (plan §18) and on every scope/permission change.
 * Method: data-flow decomposition + STRIDE per trust boundary. Severity: H/M/L residual risk after mitigations.
 * Assets: unremediated vulnerability details (attack roadmap for `datafabric2` and future Applications),
-  masked secret findings, raw artifacts (may contain code snippets), approvals/closure records (audit
+  masked secret findings, raw artifacts (may contain code snippets), role / scope changes and security-gate decisions (audit
   evidence), GitHub App private key, Entra tokens, export files.
 
 ## 1. Data flow and trust boundaries
@@ -63,9 +63,9 @@
 | S | Token forgery / wrong tenant / wrong audience | Entra JWT validated: signature (JWKS, cached), `iss` = tenant, `aud` = API audience, `exp/nbf`; dev header auth impossible in uat/prod (settings validation) | L |
 | S | Dev persona header (`X-SSCC-Dev-User`) abused in a deployed environment | `SSCC_AUTH_MODE=dev` rejected at start-up when `SSCC_ENVIRONMENT` is `uat`/`production`; image defaults to `production` so a misconfigured container fails closed | L |
 | T | Lost updates / race on state changes | Optimistic concurrency (`row_version`) → 409 | L |
-| R | User denies an approval/closure | Append-only status history, decisions and audit hash chain (ADR 0005) with request ID and IP | L |
+| R | User denies a role / Scope change, Priority update, security-gate decision or Replay | Append-only audit hash chain (ADR 0005) with request ID, actor and before / after values | L |
 | I | **IDOR / cross-Application read** (Owner reading another Application's findings, runs, portfolio aggregates, exports, evidence) | Server-side scope check on every query (`visible_application_ids`) and object (`require_view` → **404** to avoid existence oracle); list endpoints filter in SQL; negative authorisation tests per role (plan Phase 2) | L |
-| E | Owner closing, approving FP/RA alone, bulk-closing, or making themselves / others Owners | Capability matrix (see `rbac-matrix.md`); Close/FP/Invalidate/Merge/Replay and `PUT /api/applications/{id}/owners` are Security-Admin-only; Risk Accepted requires Owner **and** Security approvals; bulk endpoint only allows priority/retest; legacy `assignee`/`app_owner` grants and Entra member/owner groups no longer grant anything (ADR-0014) | L |
+| E | Owner opening admin pages, changing role / Scope / Owners, replaying Runs, approving a security gate or writing To do / Done | Page bundles and capabilities in `rbac-matrix.md`; only Dashboard Admin manages access, Application / Workflow / Owners, Replay and security gates; To do / Done has no user write path; legacy `assignee` / `app_owner` grants grant nothing | L |
 | E | High-privilege admin endpoints (manual sync, job retry, backup, holidays) abused | Removed from the API (ADR-0013); the equivalent operations exist only as Worker schedules and local CLI | L |
 | E | Mass assignment (e.g. Owner setting `status` / `tracking_mode` on Application) | Pydantic request models; admin-only fields checked server-side | L |
 | D | API abuse | Per-principal rate limit (`SSCC_RATE_LIMIT_PER_MINUTE`), pagination caps, Container Apps scale limits | M |
@@ -92,7 +92,7 @@
 
 | STRIDE | Threat | Mitigation | Residual |
 |---|---|---|---|
-| E | Non-admin triggering re-ingestion | `replay` capability = Security Admin only; reason required; audited | L |
+| E | Non-admin triggering re-ingestion | `replay` capability = Dashboard Admin only; reason required; audited | L |
 | T | Replay duplicating Observations / Findings | Unique `(artifact_id, parser_version, source_record_key)`; re-parse with the same parser version must reproduce identical counts or the run is flagged; new parser versions supersede via corrections | L |
 | D | Replay storms | Job `dedupe_key`; one active replay per run | L |
 
@@ -110,7 +110,7 @@
 
 IDOR and cross-Application access · export/evidence bypass · webhook forgery and replay · malicious
 SARIF/JSON, zip bomb and path traversal · stored XSS, CSV injection, Markdown/HTML injection · secret leakage
-and log redaction · privilege escalation (owner → close/approve/change owners; legacy assignee grant → any capability) · GitHub App permission check.
+and log redaction · privilege escalation (Owner → another page / App / admin capability; legacy assignee grant → any capability) · GitHub App permission check.
 
 ## 4. Open items
 

@@ -4,25 +4,27 @@
 > [实施计划](plan/implementation-plan.md) §4；当前运行形态来自 [ADR-0010](adr/0010-local-single-node-mode.md)。
 > 架构大改（Azure 上线、前端样式迁移完成）后重新生成本文件。
 > 2026-11-04 按 [spec 0002](specs/0002-management-portfolio.md) / ADR 0013 / 0014 更新：四个导航页、Application Owners、System 页删除。
+> 2026-11-17 目标页面与权限按 [spec 0010](specs/0010-v2-functional-scope-and-page-access.md) / ADR 0022 更新：
+> 四角色、角色专属导航、Overview 无 Run health / Pipeline 状态，Findings 同时包含 Finding 管理和 Scan Runs。
 
 ## 1. 逐层映射
 
 | 层 | 目标（ADR-0001） | 现状代码 | 缺口 | 迁移顺序 |
 |---|---|---|---|---|
-| 前端 | React + TS + Vite，单源经 nginx 代理 `/api` | `frontend/src/`：四个导航页（Overview、Findings〔含 Run detail `/findings/runs/:id`〕、Applications、Reports & Audit）+ 详情页；手写 `types.ts`；strict TS；`/scan-runs*` 重定向，System 页已删除（ADR 0013） | 类型未从 OpenAPI 生成；设计系统存量迁移（design-system.md §11） | ① 契约类型生成 ② 碰到即改样式 |
-| API | FastAPI，服务端授权，审计 | `sscc/api/*.py` router + webhook + health；`authorization/policy.py`；`audit/service.py`；`/api/admin/*` 已删除，仅保留 `/api/system/health`（ADR 0013）；新增 `/api/run-health`、`/api/findings/groups`、`/api/applications/owner-workloads`、`PUT /api/applications/{id}/owners` | `AUTH_MODE=none` 未限制环境 | 先补守卫 |
-| 身份 | Entra JWT + 组映射 + Application scope | `identity/entra.py` `dev.py` `dependencies.py`；`AuthMode = none / dev / entra`；Application Owner 由 `application_owners` 解析（ADR 0014），`owner_group_id` / `member_group_id` / Assignee 不再授权 | `none` 只应在 dev / test 允许（PRD G3）；Entra 未对真实租户验证 | 先补守卫，Azure 时再验 |
+| 前端 | React + TS + Vite，单源经 nginx 代理 `/api` | `frontend/src/`：四个导航页 + 详情页；当前 Overview 仍有 Run health，Findings 仍偏纯 Run Monitoring | 缺 Spec 0010 的角色专属导航、Overview 收敛、Findings 列表、Applications 整改包 / 完成反馈与最新范围；类型未从 OpenAPI 生成 | ① Spec 0010 页面闭环 ② 契约类型生成 |
+| API | FastAPI，服务端授权，审计 | `sscc/api/*.py`；现有 `/api/run-health`、`/api/findings/groups`、`/api/applications/owner-workloads`、`PUT owners` | Overview 契约需移除 `run_health`；缺 Application-scoped 整改包与四角色页面包；`AUTH_MODE=none` 未限制环境 | Spec 0010 工单 1–6 |
+| 身份 | Entra JWT + Auth Gateway + 四角色页面包 + Application Scope | `identity/entra.py` `dev.py` `dependencies.py`；当前主要是 Security Admin / Owner / Auditor，Owner 由 `application_owners` 解析 | 缺 Dashboard Admin、IT Head、页面组合、视角切换与门户管理；`none` 只应在 dev / test | Spec 0010 工单 1、7 |
 | 采集 | Webhook + 15 分钟轮询 → 队列 → 下载 → 解析 | `github/client.py`（App 令牌）、`github/webhook.py`、`worker.py` 调度、`ingestion/pipeline.py` | PAT 凭据缺（PRD G1）；reconcile 回看固定 48h（G9）；本地无 Webhook | ① PAT ② 回看窗口「自上次成功，上限 7 天」 |
 | 队列 | `jobs` 表 + Storage Queue 唤醒 | `ingestion/queue.py`：claim / retry / dead-letter | dead-letter 无 UI、无产品内重试（System 页按 ADR 0013 删除，PRD G15） | 需要时另开受控 CLI |
 | 存储 | 私有 Blob，内容寻址 | `blobstore.py`：`LocalBlobStore` / `AzureBlobStore` 同一 Protocol | Artifact 目录无增量备份 | 备份 CLI 扩展 |
 | 解析 / DQ | 版本化 Parser，fail-closed | `ingestion/parsers/`（SARIF、Trivy、Gitleaks、ZAP、Claude、Codex）、`quality.py`、`contract.py` | ZAP / Claude 真实样本尚未入 fixtures | 下次 PRD 发布后补样本 |
 | Finding 引擎 | 指纹 + Observation 不可改 + 状态机 | `ingestion/engine.py` `fingerprint.py`；`findings/states.py`（`new → triage → in_remediation → ready_for_retest → closed`，无 `assigned`）`lifecycle.py` `sla.py` `sweeps.py` | — | 稳定 |
-| Ownership | Application Owners 1–2 人，唯一责任与授权来源（ADR 0014） | `sscc/ownership/service.py`（校验、整组替换、审计）、`sscc/ownership/migration.py`（`worker migrate-ownership`） | 存量库需按 PRD 附录 B 顺序迁移 | spec 0002 |
-| 组合统计 | 每个 Application 一行，分子分母可累加 | `sscc/overview/portfolio.py`（ApplicationPortfolioItem、30 d progress、Owner 工作量）、`sscc/overview/run_health.py`（Run progress / Result）、`sscc/overview/metrics.py` | — | spec 0002 |
+| Ownership | Application Owners 1–2 人，唯一责任与授权来源（ADR 0014） | `sscc/ownership/service.py`、`sscc/ownership/migration.py` | Owner 配置权限需从 Security Admin 收敛到 Dashboard Admin；存量库仍按附录 B 迁移 | spec 0010 |
+| 组合统计 | Overview 指标 / 趋势 / Application List / 热点 / 异常；Applications Owner 视图 | `sscc/overview/portfolio.py`、`run_health.py`、`metrics.py` | 旧 Run health 仅兼容，Overview 不再消费；缺 Spec 0010 指标和异常契约 | spec 0010 |
 | 数据库 | Azure SQL + 只追加触发器 | SQLAlchemy 2 + Alembic（head `0004`：`0003` `application_owners`，`0004` 带守卫的旧字段清理）；`db.py` 用 `with_variant` 处理方言 | SQLite 无触发器（G5）；忙等待超时未配置（G11）；URL 相对路径（G8）；compose 卷与本地库不一致（G10） | 一张「SQLite 加固」工单 |
 | 通知 | Teams + Graph，去重 | `notifications/service.py` `dispatch.py`；`log` / `live` | 未对真实 Teams / Graph 验证 | Azure 时 |
 | 报表 | 7 份 CSV / PDF，水印，审计 | `reports/service.py` | — | 稳定 |
-| 运维可观测 | App Insights + Azure Monitor | `telemetry.py`；本地：`sscc/system/service.py`（健康摘要、备份）+ Overview 同步徽标 + Run health；System 页已删除（ADR 0013） | dead-letter / 备份无产品内可视化；GitHub 实时连接测试（待 PAT） | PAT spec |
+| 运维可观测 | App Insights + Azure Monitor | `telemetry.py`；本地健康检查、备份、Worker 日志与 CLI；System 页已删除 | Overview 只提示业务运行异常，不承担 Run health 控制台；dead-letter / 备份无产品内可视化 | Spec 0010 + PAT spec |
 | 基础设施 | Bicep + Container Apps | `infra/`（编译通过，未部署） | 未部署 | 取决于 PRD D4 |
 
 ## 2. 关键接缝

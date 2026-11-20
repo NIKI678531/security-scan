@@ -31,7 +31,7 @@ Application Owner role in SSCC; there is no per-Finding assignment.
 - [ ] Recorded in the Application Registry (`backend/registry/<application>.json`) as
       `"owners": [{"oid": "<Entra object ID>", "name": "...", "email": "..."}]` (1–2 entries), loaded with
       `sscc-seed --registry ...` (idempotent and audited). Without `owners` the Application is flagged
-      `owner_migration_required` until a Security Admin sets Owners on the Applications page.
+      `owner_migration_required` until a Dashboard Admin sets Owners on the Applications page.
 
 ## Step 3 — Repositories, default branch, environments
 
@@ -55,12 +55,12 @@ Application Owner role in SSCC; there is no per-Finding assignment.
 - [ ] Input contract recorded (copy the structure of `input-contract.md`)
 - [ ] Failed security gates still upload artifacts (`if: always()`), or the gap is accepted in writing
 
-## Step 5 — SLA tier, notifications, Entra groups
+## Step 5 — SLA tier, notifications and page access
 
 - [ ] SLA tier: `standard` (plan §10.2) / other: ______ (requires ADR)
-- [ ] Scoped auditor group (optional): `________________`
 - [ ] Teams channel webhook stored in Key Vault as secret `________________`; extra e-mail recipients: ______
-- [ ] Owners and auditor group can sign in to the SSCC enterprise application
+- [ ] Dashboard Admin assigned the required page bundle and Application Scope in Auth Gateway
+- [ ] Owners can sign in and see Applications only; IT Head / Security Admin can see their approved pages
 
 ## Step 6 — Historical samples and parser validation
 
@@ -74,11 +74,10 @@ Application Owner role in SSCC; there is no per-Finding assignment.
 - [ ] No unresolved `missing_artifact` / `unsupported_schema` / `failed` runs (or each explained)
 - [ ] Backfill start date: `__________`; backfilled runs: `____`
 
-## Step 8 — Owner confirmation of mapping and de-duplication
+## Step 8 — Owner confirmation of mapping
 
 - [ ] Owner reviewed a sample of ≥ 20 Findings (or all, if fewer) across scanner types
-- [ ] Duplicates/merges/splits performed by Security/IT and recorded
-- [ ] Fingerprint behaviour accepted (no excessive duplicates for AI Review)
+- [ ] Fingerprint behaviour accepted for sampled Rule + Finding + Location identities
 
 Owner signature / date: ______________________
 

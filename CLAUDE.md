@@ -3,6 +3,8 @@
 内部安全整改工作台。它**不扫描**：从 GitHub Actions 拉取安全 workflow 的原始 SARIF / JSON，
 变成有责任人（Application Owners）、有期限、有证据、可审计的 Finding。四个页面：Overview / Findings /
 Applications / Reports & Audit，外加详情页（Run 详情在 `/findings/runs/:id`）。
+当前功能边界见 ADR-0022 / ADR-0023 / spec 0010：Overview 不放 Run health 或 CI / CD / UAT Pipeline 状态；Findings 同时包含
+Finding 管理和 Scan Runs，但不放整改包；整改包与整改完成反馈只在 Dashboard Admin / Application Owner 的 Applications。
 
 本文件只放每次开工都必须生效的内容；细节全部在 `docs/`，用链接。保持 200 行以内。
 
@@ -12,7 +14,7 @@ Applications / Reports & Audit，外加详情页（Run 详情在 `/findings/runs
 # backend（Python 3.12 + uv）
 cd backend && uv sync --extra dev
 uv run alembic upgrade head && uv run sscc-seed --demo
-uv run uvicorn sscc.main:app --host 127.0.0.1 --port 8000     # API，dev 下 /api/docs
+uv run sscc-api                                             # API 127.0.0.1:8001，dev 下 /api/docs
 uv run python -m sscc.worker run                              # 常驻 Worker（可选）
 uv run ruff check sscc tests migrations && uv run mypy sscc && uv run pytest
 
@@ -58,6 +60,8 @@ npm run typecheck && npm run lint && npm run test && npm run build
     （布局临时值也不行，加类）；severity 色只表达严重度。页面不加副标题、不加解释性小字，
     工作区宽度 ≥ 80%（ADR-0011）。
 11. Secret 只存脱敏值和带密钥 hash；日志不含 token；`.env`、`*.db`、`.sscc-blobs/` 永不提交。
+12. 页面权限按 Dashboard Admin / IT Head / Security Admin / Application Owner 四角色执行。不得把 Run health 或三条
+    Pipeline 状态加回 Overview，也不得把 Findings 收敛成纯 Run Monitoring（ADR-0022 / spec 0010）。
 
 ## 工作流（每个新需求）
 
@@ -69,11 +73,11 @@ npm run typecheck && npm run lint && npm run test && npm run build
 
 ## 干活前先读
 
-- 改页面 → `docs/PRD.md` §6 对应小节 + `docs/design/design-system.md`
+- 改页面 → `docs/PRD.md` §6 对应小节 + ADR-0022 / 0023 + spec 0010 + `docs/design/design-system.md`
 - 改 API / 表 → `docs/PRD.md` §7–§11、`docs/field-dictionary.md`、`docs/rbac-matrix.md`
-- 改 Parser / DQ → `docs/input-contract.md`、ADR-0004 / 0008 / 0009、`docs/runbooks/parser-release-rollback.md`
-- 改 SLA / 状态机 → `docs/sla-policy.md`、`backend/sscc/findings/states.py`
-- 改 Owner / 责任人 / 统计口径 → ADR-0014、spec 0002
+- 改 Parser / DQ / Fingerprint → `docs/input-contract.md`、`docs/fingerprint-generation-rules.md`、ADR-0008 / 0021、spec 0009、`docs/runbooks/parser-release-rollback.md`
+- 改 SLA / 状态机 → `docs/sla-policy.md`、ADR-0020 / 0021、spec 0009、`backend/sscc/findings/states.py`
+- 改 Owner / 责任人 / 页面权限 → ADR-0014 / 0022、spec 0010、`docs/rbac-matrix.md`
 - 本地模式 / 部署 → ADR-0010、`docs/architecture.md`
 - 不认识的术语 → `CONTEXT.md`
 

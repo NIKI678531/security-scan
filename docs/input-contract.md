@@ -57,6 +57,23 @@ SSCC matches runs by **workflow ID**. Registry document: `backend/registry/dataf
 | History | 20 runs since 2026-09-23, all `schedule`, all `success` (most gated) | verified |
 | Expected cadence | 24 h — gated (Not Applicable) runs count as "schedule fired" for freshness | decided |
 
+### 2.4 Basic / Deep 执行关系与重复扫描风险
+
+2026-11-03 核验快照显示，CI 同时接受 PR、`push main` 与 `workflow_dispatch`，而 CD 的 `ci_security`
+会 dispatch `ci-security-build.yml@main`。所以同一代码进入 release 时可能经历 PR Basic、合并后 main Basic，
+以及 CD 再次 dispatch 的 Basic。前两者分别代表候选反馈与正式 main 基线；若第三次与 main CI 的
+`source_sha + scan profile` 相同，则是冗余计算，不应作为新的 CD Finding 集合。
+
+SSCC 当前已通过 Artifact contract 阻止结果重复计数：CI source Artifact 被解析；CD 的
+`ci-static-security-reports` 与 Daily 的转存 Artifact 是 copy，只存档不解析。目标规则与 Fingerprint / Coverage
+边界见 [CI / CD 扫描分层、指纹与状态判定标准](scan-classification-and-fingerprint.md)。在取得两个具体重复
+Run ID 前，本文只能证明 workflow 存在重复执行路径，不能声称某一个 PR 已由同一 event 实际触发两次。
+
+ADR 0021 后，Pipeline / Workflow / scanner Source 不进入 Fingerprint；同一 Asset Scope 内规范化
+`Rule + Finding + Location` 完全相同的独立 source scan 只增加 Observation，不增加 Finding。copy / reference
+仍不解析。状态则按各 Scan Series 的有效快照聚合，不能用一个 Pipeline 的空结果关闭另一个已绑定 Series
+仍在报告的 Finding。
+
 ## 3. Artifacts and contract
 
 **Retention is 7 days** (`expires_at = created_at + 7 d`). Artifacts older than that are gone; SSCC must store

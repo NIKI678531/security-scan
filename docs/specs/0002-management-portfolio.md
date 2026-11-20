@@ -1,6 +1,8 @@
 # Spec 0002 — 管理者视角改版（Management portfolio）
 
 * Status: Done（2026-11-04；Approved 依据产品负责人提供的「SSCC 管理者视角改版计划」，工单 1–9 全部完成）
+* Current scope: 历史实现记录。Overview Run health、统一导航、Security Admin 配置 Owners 与 Findings 页面结构已由
+  [Spec 0010](0010-v2-functional-scope-and-page-access.md) / [ADR 0022](../adr/0022-v2-page-boundaries-and-access.md) 取代；不得据本文恢复这些旧功能。
 * PRD: §1.1、§1.3、§3、§4、§5、§6.1–§6.9、§8.3、§10.1、§10.4、§11、§13、§15 · ADR: [0013](../adr/0013-management-information-architecture.md)、
   [0014](../adr/0014-application-ownership-replaces-assignment.md)
 * CONTEXT 新词: Application Owners、Owner group（Owner 组合）、30 d progress、Portfolio item、Run health、Run progress、

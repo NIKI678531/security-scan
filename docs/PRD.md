@@ -1,14 +1,47 @@
 # Security Scan Control Center（SSCC）产品需求文档（PRD）
 
-> 版本：1.2（管理者视角改版）
-> 日期：2026-11-04（Asia/Hong_Kong）
-> 状态：草稿，待 Security/IT Product Owner 与 `datafabric2` Owner 确认
-> 依据：[实施计划](plan/implementation-plan.md)、[GitHub 输入契约](input-contract.md)、
-> 当前代码（`a3db0d6` 及工作区中“本地免登录”改动）、本地数据库 `backend/sscc-dev.db` 的实际内容。
+> 版本：1.10（Reports & Audit 删除快照库并开放给 Application Owner、Applications 看板按应用分节）
+> 日期：2026-11-20（Asia/Hong_Kong）
+> 状态：已确认；功能范围以本 PRD、已批准 spec 与 ADR 为准
+> 依据：最新确认的 v2 功能需求、[GitHub 输入契约](input-contract.md)、已批准的
+> [Spec 0009](specs/0009-source-independent-fingerprint-and-series-state.md) 与当前代码。
 >
 > 每项需求标注与当前代码的对应关系：**已实现** / **部分实现** / **待实现**。
 >
 > 变更记录：
+> - 1.10（2026-11-20，ADR 0024 第六轮与 ADR 0027，Proposed）：Reports & Audit 报告视图只保留周期对比与整改效率，已保存快照、快照对比与报告快照的
+>   按日期重新下载移出范围，导出只写审计、不生成快照；Reports & Audit 开放给 Application Owner，只含本人负责的 Application 与本人执行的事件；
+>   Applications 的 Application 多选改为勾选后点「应用」生效，指标带为所应用 Application 的合计，整改看板按 Application 分节（每节自己的整改包下载），
+>   不再有看板自己的应用选择器。见 [ADR 0024](adr/0024-v2-ui-redesign-zh-default-and-owner-first.md) D7、D10、D14，
+>   [ADR 0027](adr/0027-owner-access-to-reports-and-audit.md)，[Spec 0011](specs/0011-v2-ui-redesign-and-i18n.md)。
+> - 1.9（2026-11-20，ADR 0024 第五轮，Proposed）：Findings 页面顶部只有一张筛选卡（页面筛选 + SLA 状态 + 搜索、快捷视图、更多筛选、批量调整 SLA），
+>   集中问题卡片的修复方式移入提示；应用 SLA 只从「批量调整 SLA」修改，分组头只读显示「SLA 已调整」；Applications 页面筛选的 Application 字段可多选，
+>   整改看板两个 lane 默认折叠；Reports & Audit 分报告 / 审计两个视图（周期对比、整改效率、已保存快照、快照对比；审计事件与审计活动），导出时另存「导出」快照。
+>   见 [ADR 0024](adr/0024-v2-ui-redesign-zh-default-and-owner-first.md) D6、D7、D10、D13、D14，[Spec 0011](specs/0011-v2-ui-redesign-and-i18n.md)。
+> - 1.8（2026-11-19）：取消「全局筛选」，四个业务页面各有一条相同字段的页面筛选，互不同步，钻取只写入目标页的初始值；
+>   Overview / Applications 指标带只突出严重、高危、中危三格，Applications 指标带跟随整改看板所选 Application，Reports & Audit
+>   删除指标带并把「生成报告」并入页面筛选；Findings 集中问题恢复为卡片；应用 SLA 设置开放给 IT Head 与 Security Admin，并可在
+>   Findings 列表顶端批量调整（Proposed）；侧栏与标题采用 DESIGN (2) 品牌蓝。见 [ADR 0024](adr/0024-v2-ui-redesign-zh-default-and-owner-first.md)
+>   D6、D10、D13–D15，[Spec 0011](specs/0011-v2-ui-redesign-and-i18n.md)。
+> - 1.7（2026-11-18）：整改包生成与下载、整改完成反馈统一归入 Applications / Application Detail；Findings 与
+>   Finding Detail 不再提供整改包入口。Owner 无需上传完成材料，Finding 仍只由后续有效扫描判定 To do / Done；数据缺失、
+>   扫描失败或解析异常不能作为完成依据。见 [ADR 0023](adr/0023-application-remediation-actions.md)、
+>   [Spec 0010](specs/0010-v2-functional-scope-and-page-access.md)。
+> - 1.6（2026-11-17）：采用 Dashboard Admin、IT Head、Security Admin、Application Owner 四角色与页面级权限包；
+>   权限管理门户独立于四个业务页面。Overview 删除 Run health 表和 CI / CD / UAT 三条 Pipeline 运行状态，只保留
+>   运行异常提示；Findings 恢复 Finding 管理并承载 Scan Runs 总览、Run 状态与 Replay；Applications 成为 Owner
+>   唯一业务入口。首期 Application 为 Datafabric2、Intelligence Hub、Gold Bar management system。见
+>   [ADR 0022](adr/0022-v2-page-boundaries-and-access.md)、[Spec 0010](specs/0010-v2-functional-scope-and-page-access.md)。
+> - 1.5（2026-11-13）：Fingerprint 收敛为单一、位置级 `Rule + Finding + Location` 三元组，Source / Pipeline
+>   不参与；不同规范化 Location 是不同 Finding。To do / Done 改为聚合所有 active、曾发现该 Fingerprint 的
+>   Scan Series，并按事件时间处理乱序 Run。当前预生产 v1 直接替换并重建，不保留旧 mapping。见
+>   [ADR 0021](adr/0021-source-independent-occurrence-fingerprint-and-series-state.md)、
+>   [spec 0009](specs/0009-source-independent-fingerprint-and-series-state.md)。
+> - 1.4（2026-11-10）：Finding 生命周期收敛为 `To do / Done` 两态；有效扫描中出现即 To do、后续有效扫描
+>   不再出现即 Done，不判断 PR / commit / Work Item 是否在修复该问题；响应时间统一为本轮首次出现到首次消失。
+>   见 [ADR 0020](adr/0020-scan-presence-two-state-lifecycle.md)、[spec 0008](specs/0008-scan-presence-two-state-lifecycle.md)。
+> - 1.3（2026-11-10）：按“角色与需求 → 能力与页面 → Scope / 数据 → 状态流转”重整阅读路径；
+>   补充角色价值主张、需求追踪、页面总数和 Scope 判定；状态流转只保留一张确认图。
 > - 1.2（2026-11-04）：管理者视角改版——导航收敛为四页、Scan Runs 并入 Findings、删除 System 页（[ADR 0013](adr/0013-management-information-architecture.md)）；
 >   Application Owners（1–2 人）取代 Assignee 与 `assigned` 状态（[ADR 0014](adr/0014-application-ownership-replaces-assignment.md)）；
 >   统一 Portfolio 统计与 30 天进度口径。实施见 [spec 0002](specs/0002-management-portfolio.md)。
@@ -23,8 +56,8 @@
 SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 GitHub Actions 下载安全扫描 workflow 的原始结果
 （Artifact 中的 SARIF / JSON），存进本地数据库，再把它们变成有责任人、有期限、有证据、可审计的 Finding。
 
-使用者是管理者：按 Application 看「谁负责、风险多少、过去 30 天推进了多少、扫描是否可信」。
-责任人是 **Application Owners**（每个 Application 1–2 人），不再逐条分派 Finding（ADR 0014）。
+使用者包括 Security/IT、Application Owners、管理层与审计。大家按 Application 看「谁负责、风险如何流入与消化、
+当前应先处理什么、扫描是否可信」。责任人是 **Application Owners**（每个 Application 1–2 人），不再逐条分派 Finding（ADR 0014）。
 
 工作分三段：
 
@@ -32,7 +65,7 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 |---|---|---|
 | Scan（采集） | 定时拉取 Workflow Run 和 Artifact，原始文件落盘 | `scan_runs`、`artifacts`、`backend/.sscc-blobs/` |
 | Identify（识别） | 版本化 Parser 解析、数据质量校验、指纹去重 | `artifact_parses`、`observations`、`findings` |
-| Track（追踪） | Application Owner 负责制、SLA、证据、复测、例外审批、关闭、重开、组合统计、报表、审计 | `application_owners`、`evidence`、`status_history`、`exception_*`、`audit_events`（`assignments` 只读保留历史） |
+| Track（追踪） | Application Owner 负责制、SLA、扫描驱动的 To do / Done、工作说明、整改包、安全门禁审批、报表和审计 | `application_owners`、`finding_response_cycles`、`evidence`、`status_history`、`audit_events`（`assignments` 只读保留历史） |
 
 ### 1.2 要解决的问题
 
@@ -41,7 +74,7 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 2. **Artifact 只保留 7 天。** 过期后扫描结果永久丢失，必须在过期前下载并本地留存。
 3. **扫描结果没有人负责。** 结果散落在 GitHub Actions 页面里，没有责任人、期限、证据和关闭记录；
    旧设计中责任人有三个互不一致的来源（联系字段、Entra 组、分派记录），双人负责会被重复统计。
-4. **看不到全局。** 管理层无法跨 Application 查看风险、逾期、SLA 达标情况、近 30 天整改进度与扫描健康。
+4. **看不到全局。** 管理层无法跨 Application 查看风险、逾期、SLA 达标情况、近 30 天整改进度与需要调查的扫描异常。
 5. **无法审计。** 没有办法还原“某次扫描发现了什么、谁在何时如何处理”。
 
 ### 1.3 目标与成功指标
@@ -50,8 +83,8 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 |---|---|
 | 扫描不漏 | 已登记 workflow 的 Run 100% 入库；Artifact 在过期前 100% 落盘 |
 | 结果不丢 | 每个 Run 的原始记录数 = 导入 Observation 数；异常时显示数据质量状态，**绝不显示为 0** |
-| 问题有人管 | 每个 active / official Application 有 1–2 位 Owner；未关闭 Finding 均有状态、Business Priority 和 SLA 到期日 |
-| 整改在推进 | 每个 Application 的 30 d progress（`completed / total`，口径见 §6.1）可见；组合汇总累加分子分母，不平均百分比 |
+| 问题有人管 | 每个 active / official Application 有 1–2 位 Owner；每个 Finding 明确为 To do 或 Done，并有 Business Priority 和 SLA 到期日 |
+| 整改在推进 | 每个 Reporting window 的 New、Done、Reappeared、To do at period end 与当前行动可见；组合汇总不重复计算共同 Owner |
 | 时效 | Run 完成到 Finding 可见 ≤ 15 分钟（轮询周期）+ 处理时间 |
 | 可审计 | 所有状态变更、审批、导出、重放都有追加式审计记录，哈希链校验通过 |
 
@@ -61,12 +94,81 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 - 不在 GitHub 上创建或修改 Issue、PR、Check（GitHub 权限全程只读）；
 - 不自动修复漏洞，不提供单一综合安全分数；
 - 不以 HTML 报告作为统计来源；
-- 不在 SSCC 中展示完整 GitHub Job 日志；
-- 手机端只读关键告警，不支持复杂编辑。
+- 不在 SSCC 中展示完整 GitHub Job 日志。
 
 ---
 
-## 2. 部署形态
+## 2. 用户角色与权限
+
+### 2.1 角色与需求
+
+| 角色 | 要完成的工作 | 页面范围 |
+|---|---|---|
+| Dashboard Admin | 管理角色和 Application 范围；维护 Application、Owner、Repository、Workflow、通知和扫描周期；执行 Priority 调整、Replay Run 与安全门禁审批 | 四个业务页面 + 独立权限管理门户；全部 Application |
+| IT Head | 查看组合风险、整改趋势、热点、运行异常、周期报告和审计记录 | Overview、Findings、Reports & Audit；全部获授权 Application |
+| Security Admin | 管理 Finding、核对扫描证据、查看 Run、调整 Priority、执行安全运维和审计 | Overview、Findings、Reports & Audit；全部获授权 Application |
+| Application Owner | 处理自己负责 Application 的 Finding，查看整改进度、扫描摘要并下载整改包；导出本人 Application 的周期报告并核对相关审计记录（ADR 0027，Proposed） | Applications、Reports & Audit（ADR 0027，Proposed）；仅自己负责的 Application |
+
+### 2.2 页面级权限包
+
+| 页面或独立入口 | Dashboard Admin | IT Head | Security Admin | Application Owner |
+|---|:---:|:---:|:---:|:---:|
+| Overview | 是 | 是 | 是 | 否 |
+| Findings | 是 | 是 | 是 | 否 |
+| Applications | 是 | 否 | 否 | 是 |
+| Reports & Audit | 是 | 是 | 是 | 是（仅本人 Application；ADR 0027，Proposed） |
+| 权限管理门户（Auth Gateway 管理入口） | 是 | 否 | 否 | 否 |
+
+- 登录后只显示当前角色可以访问的业务导航；Dashboard Admin、IT Head、Security Admin 默认进入 Overview，Application Owner 默认进入 Applications。
+- Application Owner 的 Reports & Audit（ADR 0027，Proposed）：报告视图的选项、数字与 CSV / PDF 只来自本人负责的 Application；审计视图只显示
+  `application_id` 属于本人范围的事件与本人执行的事件，不显示其他 Application 或其他人无 Application 的登录与权限事件；服务端过滤，范围外的
+  `application_id` 返回 404；Owner 在该页只能筛选、查看与导出。
+- 具有多个角色的用户可切换视角，并按当前视角重新计算导航与 Application Scope。
+- 页面、API、下载和导出使用同一套服务端授权。直接输入地址或修改查询参数不能扩大 Scope；越权不返回业务数据。
+- 权限按页面打包，不再为页面内单项功能建立第二套访问角色。Dashboard Admin 的管理操作仍按功能校验并写审计。
+- Assignee 角色继续退役；责任人是 Application Owners。Dashboard Admin 负责 Owner 与 Application 范围配置。
+- 本地免登录模式仅用于开发；该模式按 Dashboard Admin 处理且只能监听本机地址。
+
+### 2.3 权限验证门户
+
+权限验证门户是业务页面之前的独立入口。它通过公司 SSO 读取企业账号、部门和用户标识，识别四类角色并确定可见 Application。
+Dashboard Admin 在门户管理入口搜索用户、分配或撤销角色、配置页面访问组合、维护 SSO 与角色映射。登录、角色切换、
+角色或 Application Scope 变化、导出和权限变更均写审计；会话过期后必须重新登录。
+
+登录页与测试账号（ADR 0026 / Spec 0012，Proposed）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限。
+
+---
+
+## 3. 核心概念
+
+| 术语 | 含义 |
+|---|---|
+| Auth Gateway | 业务页面之外的 SSO 与权限验证门户；识别角色、页面访问组合和 Application Scope |
+| Page access bundle | Overview、Findings、Applications、Reports & Audit 四个页面级权限包；页面内功能不再拆成独立访问角色 |
+| Application | 被管理的业务系统，稳定 ID（如 `datafabric2`）。`tracking_mode=dry_run` 时结果不计入正式 KPI |
+| Application Owners | 每个 Application 1–2 位责任人（`application_owners`），是责任与权限的唯一来源 |
+| Owner group（Owner 组合） | 按 Owner 有序组合分组的统计单位；双 Owner 的 Application 作为一个组合行，不拆分重复计数 |
+| Repository / Environment / Workflow | Application 下登记的 GitHub 仓库、环境（如 UAT）和必需的扫描 workflow（带预期频率和 Artifact 契约） |
+| Scan Tier / Stage / Profile | Basic / Deep 覆盖深度、PR / main / release / post-release 阶段，以及可版本化的 scanner + ruleset + target scope 契约；三者属于来源与覆盖，不是 Finding type |
+| Scan Run | 一次 GitHub Workflow Run |
+| Artifact | Run 上传的产物 zip；首次下载即按 SHA-256 落盘，之后不可改 |
+| Observation | 某次 Run 对某个问题的一次观测，**事实字段不可改写** |
+| Fingerprint | 同一 Asset Scope 内一个具体漏洞位置的身份证：规范化 `Rule + Finding + Location`；Source、Pipeline、Run 与时间不参与 |
+| Finding | 一个 Fingerprint 对应的一张漏洞卡；不同规范化 Location 是不同 Finding，不建立父级漏洞标识 |
+| Scan Series | 持续产生某一资产 / target coverage 完整快照的登记扫描序列；只作 provenance 和状态聚合，不进入 Fingerprint |
+| Finding State | 只有 `To do / Done`：任一 active Series Binding 仍出现即 To do；所有 active bindings 都有更新且有效的缺失快照才 Done |
+| Response time | 本轮任一 active Binding 首次出现到所有 active bindings 首次 all-clear；未 Done 时只显示 Age，不记 0 |
+| Scanner Severity / Business Priority | 扫描器原始严重度（不可改）/ Triage 后的业务优先级（改动需留痕） |
+| 30 d progress | 兼容指标：期初仍 To do 与期间新出现的 Finding 中，当前已 Done 的比例（口径见 §6.1） |
+| Run anomaly | 扫描失败、长时间未运行、SARIF / JSON 解析失败或结果不完整；Overview 只显示异常提示，不显示 Run health 表或三条 Pipeline 状态 |
+| Scan run summary | Findings 中按 Application / Workflow 查看 CI、CD、UAT 最近 Run、处理阶段、结果数量和失败原因；Applications 只显示 Owner Scope 的扫描摘要 |
+| DQ Status | 数据质量状态：Passed、Passed with warnings、Missing Artifact、Unsupported Schema、Partial Import、Data Quality Failed、Not Applicable |
+| Preliminary | PR candidate 等尚未成为正式交付基线的 Observation scope；不是 Finding type，不进入正式指标，不能只凭 branch 名推断 |
+| Security gate decision | Dashboard Admin 在 Findings 中作出的门禁审批决定；理由和前后值写审计，不改变 Finding State |
+
+---
+
+## 4. 部署形态
 
 本期以**本地单机模式**运行，代码与目标 Azure 生产形态共用，通过环境变量切换。
 
@@ -77,65 +179,76 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 | 任务队列 | 数据库 `jobs` 表 | `jobs` 表 + Storage Queue 唤醒 | 已实现 |
 | 同步触发 | **定时轮询**（本机无公网入口，Webhook 不可达） | Webhook + 定时轮询兜底 | 已实现（轮询） |
 | GitHub 凭据 | Fine-grained PAT（推荐）或 GitHub App | GitHub App（私钥在 Key Vault） | PAT **待实现**，App 已实现但未安装 |
-| 身份 | 免登录，匿名用户视为 Security Admin | Microsoft Entra ID SSO | 已实现（工作区改动） |
+| 身份 | 免登录，匿名用户视为 Dashboard Admin（仅开发、本机） | Microsoft Entra ID SSO + Auth Gateway | 本地已实现；四角色与门户待实现 |
 | 通知 | `log` 模式：写入 `notifications` 表，不外发 | Teams + Graph 邮件 | 已实现 |
 | 进程 | API（uvicorn）+ Worker + 前端（Vite / nginx） | 三个 Container App | 已实现 |
 
 ---
 
-## 3. 用户与角色
-
-| 角色 | 典型用户 | 核心诉求 |
-|---|---|---|
-| Security Admin | Security/IT | Triage、定 Business Priority、关闭、审批例外、指定 Application Owners、重放导入、审计 |
-| Application Owner | 应用负责人（每个 Application 1–2 人，来自 `application_owners`） | 看本应用风险与 30 天进度，开始整改、提交证据、申请复测、申请例外，作为 Owner 共同审批 Risk Acceptance，维护应用信息 |
-| Management / Auditor | 管理层、审计 | 只读看组合统计、报表和审计记录 |
-
-- **Assignee 角色已退役**（ADR 0014）：不再逐条分派 Finding；`assignee` / `app_owner` 旧授权、Entra `owner_group_id` /
-  `member_group_id` 不再授予任何能力。历史 Assignment 只读保留。（已实现，spec 0002）
-- Application Owners 由 Security Admin 在 Applications 页指定（1–2 人，Person 必须已存在）；新增立即生效，移除立即失效。（已实现，spec 0002）
-- 权限矩阵详见 [rbac-matrix.md](rbac-matrix.md)。所有授权在服务端执行，越权访问返回 404。（已实现）
-- **本地模式**下没有登录，所有访问者都是匿名 Security Admin。因此本地模式只能在本机使用（见 §12 安全要求）。
-
----
-
-## 4. 核心概念
-
-| 术语 | 含义 |
-|---|---|
-| Application | 被管理的业务系统，稳定 ID（如 `datafabric2`）。`tracking_mode=dry_run` 时结果不计入正式 KPI |
-| Application Owners | 每个 Application 1–2 位责任人（`application_owners`），是责任与权限的唯一来源 |
-| Owner group（Owner 组合） | 按 Owner 有序组合分组的统计单位；双 Owner 的 Application 作为一个组合行，不拆分重复计数 |
-| Repository / Environment / Workflow | Application 下登记的 GitHub 仓库、环境（如 UAT）和必需的扫描 workflow（带预期频率和 Artifact 契约） |
-| Scan Run | 一次 GitHub Workflow Run |
-| Artifact | Run 上传的产物 zip；首次下载即按 SHA-256 落盘，之后不可改 |
-| Observation | 某次 Run 对某个问题的一次观测，**事实字段不可改写** |
-| Finding | 跨 Run 去重后的“一个持续存在、需要管理的问题”，携带当前状态、优先级、SLA；责任人为所属 Application 的 Owners |
-| Scanner Severity / Business Priority | 扫描器原始严重度（不可改）/ Triage 后的业务优先级（改动需留痕） |
-| 30 d progress | 30 天整改进度：期初仍 Open 与期间新出现的 Finding 中，当前已 Closed 的比例（口径见 §6.1） |
-| Run health | 每条必需 workflow 最新默认分支 Run 的 Workflow / Artifact / Import / DQ 四步进度与结果 |
-| DQ Status | 数据质量状态：Passed、Passed with warnings、Missing Artifact、Unsupported Schema、Partial Import、Data Quality Failed、Not Applicable |
-| Preliminary | 非默认分支（PR / feature）的观测，不进入正式指标 |
-| Exception | False Positive、Risk Accepted、Duplicate、Invalidated 四类例外，需审批 |
-
----
-
 ## 5. 信息架构
 
+### 5.1 需求到能力与页面的追踪
+
+| 需求 ID | 角色需求 | 首版能力 | 承载页面 | 关键数据 |
+|---|---|---|---|---|
+| N1 | Dashboard Admin、IT Head、Security Admin 看组合风险与整改情况 | 页面筛选（本页独立）、核心指标、整改率、人均整改耗时、趋势、Application List、热点、AI 风险总结、运行异常提示 | Overview | Finding、SLA、Application、异常 Run |
+| N2 | Security/IT 集中处理问题并核对扫描证据 | Finding 列表、筛选排序、Priority / 工作说明、批量更新、Scan Runs 总览、Run 详情与 Replay | Findings、Finding Detail、Run Detail | Finding、Observation、Run、Artifact、审计 |
+| N3 | Application Owner 处理责任范围内的问题 | Owner 当前工作概览、Application 列表、To do / Done 看板、集中整改机会、扫描摘要、整改包、扫描驱动的整改完成反馈 | Applications、Application Detail、Finding Detail | Owner Scope、Finding、SLA、Run 摘要 |
+| N4 | 管理者复核周期结果和操作历史；Application Owner 复核本人 Application（ADR 0027，Proposed） | 周期报告（周期对比、整改效率）、CSV / PDF 导出、审计记录；报告快照库按 ADR 0024 第六轮移出范围（Proposed） | Reports & Audit | `audit_events`、导出记录 |
+| N5 | 所有角色只看到获授权页面与 Application | SSO、角色识别、视角切换、页面访问组合、服务端 Scope 校验 | Auth Gateway、全部业务页面 | Principal、Role、Page bundle、Application Scope |
+
+### 5.2 页面数量
+
+首版共有 4 个业务导航页、1 个独立权限验证门户和 3 个详情页。旧地址重定向不算新页面。
+
+| 类型 | 页面 | 路由 | 主要角色 |
+|---|---|---|---|
+| 独立入口 | 权限验证门户 | 由公司 SSO / Auth Gateway 提供；登录页见 ADR 0026 / Spec 0012（Proposed） | 全部用户；管理入口仅 Dashboard Admin |
+| 主导航 | Overview | `/` | Dashboard Admin、IT Head、Security Admin |
+| 主导航 | Findings | `/findings` | Dashboard Admin、IT Head、Security Admin |
+| 主导航 | Applications | `/applications` | Dashboard Admin、Application Owner |
+| 主导航 | Reports & Audit | `/reports` | Dashboard Admin、IT Head、Security Admin；Application Owner（仅本人 Application，ADR 0027，Proposed） |
+| 详情 | Finding Detail | `/findings/:id` | 从 Findings 进入，或 Owner 从 Applications 进入同一详情；仍受 Application Scope 限制 |
+| 详情 | Run Detail | `/findings/runs/:id` | Dashboard Admin、IT Head、Security Admin；Owner 仅可查看自己 Application 的授权入口 |
+| 详情 | Application Detail | `/applications/:id` | Dashboard Admin、该 Application 的 Owner |
+
+### 5.3 导航与层级
+
 ```text
-左侧导航（Workspace，所有角色相同）
-├── Overview          /                     Portfolio posture
-├── Findings          /findings             按 Application 分组的 Findings + Run health + Runs 历史
+Auth Gateway
+└── 识别角色与 Application Scope；Dashboard Admin 可进入权限管理
+
+Dashboard Admin / IT Head / Security Admin（按上表显示）
+├── Overview          /                     组合风险与运行异常提示
+├── Findings          /findings             Finding 管理 + Scan Runs 监测
 │   ├── Finding Detail    /findings/:id
 │   └── Run Detail        /findings/runs/:id
-├── Applications      /applications         Owners、Owner 工作量、整改进度
-│   └── Application Detail /applications/:id
-└── Reports & Audit   /reports              Evidence and approvals
+└── Reports & Audit   /reports              周期报告与审计
+
+Dashboard Admin / Application Owner（按上表显示）
+└── Applications      /applications         Owner 工作概览、Application 与整改看板
+    └── Application Detail /applications/:id
+
+Application Owner 另有 Reports & Audit（/reports，仅本人 Application；ADR 0027，Proposed）
 
 重定向：/scan-runs → /findings；/scan-runs/:id → /findings/runs/:id；/system → Not found
 ```
 
-Scan Runs 已并入 Findings，System 页已删除（ADR 0013，spec 0002，已实现）。
+`/findings` 的页面名称保持 Findings。Scan Runs 是该页内的运行监测模块，不取代 Finding 列表。Overview 不显示
+Run health 表或 CI / CD / UAT 三条 Pipeline 状态。System 页保持删除。
+
+### 5.4 Scope 如何确定
+
+本 PRD 中的 `Scope` 有四种，不可混用：
+
+| Scope | 判定方式 | 结果 |
+|---|---|---|
+| 产品 Scope | 只做 Scan 结果采集、Identify 与整改 Track；不执行扫描、不写 GitHub、不自动修代码 | 决定系统做什么和不做什么 |
+| 访问 Scope | Dashboard Admin 为全部 Application；IT Head / Security Admin 按角色授权；Owner 来自 `application_owners` 且只进入 Applications | 决定用户能读取、写入和导出的页面与 Application 集合；越权不返回业务数据 |
+| 统计 Scope | 用户访问 Scope ∩ 页面选择的 Application ∩ `official` Application ∩ Reporting window；只有正式、DQ 合格、可计数的 Observation 进入 KPI | 决定 KPI、图表、报表的分子分母；异常显示状态，不伪装成 0 |
+| 状态自动化 Scope | 有效 Run 已完整导入、DQ 合格并归属一个已登记 Scan Series；Finding 只绑定曾发现它的 Series | 任一 active binding present 即 To do；全部 active bindings 更新且 absent 才 Done；Pipeline / scanner 不进入 Fingerprint，但 stale / DQ / 未更新 Series 会阻止误关 |
+
+数据存储边界：业务事实和状态事件进入 SQL 数据库；原始 Artifact 进入只写一次的 Blob / 本地文件存储；Secret 只保存脱敏值与带密钥 hash；HTML 报告不是数据源。详细表归属见 §8，字段见 [field-dictionary.md](field-dictionary.md)。
 
 全局约定（已实现，除特别说明）：
 
@@ -152,147 +265,135 @@ Scan Runs 已并入 Findings，System 页已删除（ADR 0013，spec 0002，已�
 
 所有页面遵守 [design-system.md](design/design-system.md)：无副标题、无解释性小字、count-or-status。
 
-### 6.1 Overview（`/`）— 已实现（spec 0002）
+**页面筛选（ADR 0024 D14）。** Overview、Findings（问题列表）、Applications、Reports & Audit（报告）页头下方都有同一组筛选：时间（本月、
+近 14 天、本周、自选）、Application、负责人、严重程度、Finding State。每页的筛选只作用于本页，互不同步，从导航切换页面不带走筛选；
+跨页钻取把来源页条件与钻取条件写入目标页 URL 作为初始值，之后两页各自变化。Findings 的 Finding State 默认 To do，其余页默认 To do 和 Done。
+Scan Runs 与 Audit 视图不显示页面筛选。Findings 的页面筛选与列表筛选合并为页面顶部一张筛选卡，第一行另加 SLA 状态；Applications 的 Application
+字段可多选，其余三页为单选；从 Applications 钻取到 Findings 时，只选了一个 Application 则带入该 Application，否则为全部（ADR 0024 第五轮，Proposed）。
+Applications 的多选先勾选草稿、点「应用」后才生效；「取消」、Esc 或点击弹层外丢弃草稿（ADR 0024 第六轮，Proposed）。
 
-**目的**：一屏看清组合风险、每个 Application 的整改进度和扫描是否正常。只保留下面三个模块。
+### 6.1 Overview（`/`）— spec 0010
+
+**角色**：Dashboard Admin、IT Head、Security Admin。Application Owner 不显示该导航，也不能直接访问。
+
+**目的**：在选定周期内查看组合风险、整改变化、重点 Application、热点问题和需要调查的运行异常。
 
 | 模块 | 内容 | 交互 |
 |---|---|---|
-| 页头 | Application 范围选择（默认 “All applications in my scope”）+ 不可点击徽标 `Last refreshed HH:MM HKT · Healthy / Delayed / Failing / Never synced` | 范围写入 URL |
-| ① KPI（4 个） | Open critical、Open high、Overdue、Due soon | 点击进入带筛选的 Applications 看板并展开对应 Application |
-| ② `Application remediation` 进度图 | 每个 Application 一张 30 d progress 环形图卡片，同时显示 Owners、lane 数与 Critical / High / Medium / Overdue | 默认 Critical↓ High↓ Overdue↓；指标进入 `/applications?application_id=X&expand=X&…` |
-| ③ `Run health` | `Application｜Workflow｜Run｜Completed｜Progress｜Result｜Conclusion｜DQ Status`，每条必需 workflow 一行，显示最新默认分支 Run | 行可展开：最近 30 天最多 5 条异常 Run；Run 进入 `/findings/runs/:id` |
+| 页面筛选 | 时间、Application、负责人、严重程度、Finding State | 只作用于本页的问题统计、趋势、Application List、热点、AI 风险总结和运行异常；钻取时作为目标页的初始条件，不与其他页面同步 |
+| 核心指标 | Critical、High、Medium 三格在前并按严重度突出；其后依次为 Low、当前 To do、Overdue、本期 Done、整改率、人均整改耗时，不突出（ADR 0024 D10） | 支持本月、14 天、本周和自选时间；每项显示环比，点击进入 Findings |
+| 整改率 | `本期 Done ÷（期初 To do + 本期首次出现 + 本期再次出现）`，同时显示已整改数 / 应整改数 | 分母为 0 显示 `—`；支持总体、Application 和负责人视角 |
+| 人均整改耗时 | 单个 Finding 的整改耗时为本轮首次发现到有效扫描确认 Done 的天数；每位负责人的整改耗时 = 其负责 Application 本期 Done Finding 的整改耗时之和（双负责人各计一次）；人均整改耗时 = 各负责人整改耗时之和 ÷ 本期有 Done Finding 的负责人人数；未 Done 显示 Age，不以 0 计入 | 只对本期 Done 汇总，例外关闭不计；没有 Done 显示 `—`；环比不标好坏（ADR 0024） |
+| 趋势分析 | 按周或月展示新增、Done、To do 和 Overdue 变化，可切换严重程度 | 图表钻取到对应 Finding 集合 |
+| Application List | 显示 Application 重要等级、To do、Critical / High / Medium / Low、Overdue、最早到期日 | 先按 Application 重要程度，再按风险和到期情况排序；提供对应筛选 |
+| 热点问题 | 按 Rule、CVE、组件或问题类型汇总重复 Finding，显示受影响 Application 数量和近几期变化 | 钻取对应 Finding 集合 |
+| AI 风险总结 | 基于当前筛选生成本期变化、需关注 Application、集中问题和下一步建议 | 每条结论引用对应 Finding 或 Run；AI 不写业务字段 |
+| 运行异常提示 | 最近扫描失败、长时间未运行、SARIF / JSON 解析失败或结果不完整的 Application | 直接进入相关 Run 详情 |
 
-规则：
+Overview **不显示** Run health 表，也不显示 CI、CD、UAT 三条 Pipeline 的最近运行时间、状态、结果数量或失败原因。
+这些运行明细属于 Findings；Application Owner 的精简扫描摘要属于 Applications。
 
-- 只统计 `official` 应用；显式选择 dry-run 应用时可在矩阵与 Run health 中查看，但 KPI 只累加选择中的 official 应用；
-  选择中没有 official 应用时 KPI 显示 `—`。默认分支以外的观测（Preliminary）不计入。
-- Critical / High / Medium 使用当前 Business Priority（未 Triage 时用 Scanner Severity 暂代，与 Findings `priority` 筛选同口径），
-  并始终配图标：Critical 八边形、High 三角形、Medium 圆形。
-- **30 d progress**：`t0 = now − 30 天`。分母 = t0 时仍为 Open 的 Finding（按 `status_history` 回放；历史 `assigned` 视为 Open）
-  ＋ `first_seen_at` 在 `(t0, now]` 的 Finding；分子 = 上述集合中**当前**为 `closed` 的数量。重开未关、例外状态
-  （False Positive、Risk Accepted、Duplicate、Invalidated）不计完成。分母为 0 时 `rate=null`，显示 `—`。
-- **SLA met**：90 天窗口内关闭且有修复到期日的 Finding，`met / total`；**Closed 30 d**：30 天内关闭数。
-- **Scans**：必需 workflow 中 `fresh` 的数量 / 必需总数、30 天内 Run 数（不分分支）、最差新鲜度。
-- **Run health 进度**由 Workflow、Artifact、Import、DQ 四组状态映射（done / warn / active / failed / skipped / pending），
-  不伪造百分比；**Result** 为该 Run 有效 Observation 的 Scanner Severity 计数，仅在已导入且 DQ 正常时显示，
-  DQ 异常显示 `⊘ Not counted`，未导入显示 `Pending`。
-- 30 天窗口按请求时刻滚动；组合汇总一律累加分子分母，不平均百分比。
+### 6.2 Findings（`/findings`）— spec 0010；运行监测细节见 spec 0004
 
-### 6.2 Findings（`/findings`）— spec 0004
+**角色**：Dashboard Admin、IT Head、Security Admin。Application Owner 不显示该导航；Owner 从 Applications 打开自己 Scope 内的同一 Finding 详情。
 
-**目的**：按 Application 与必需 workflow 监测采集健康、结果状态和逐次 Run；Finding 整改浏览迁往 Applications 看板。
+| 模块 | 内容与规则 |
+|---|---|
+| Findings 列表 | 标题、Application、Rule / CVE、严重程度、Finding State、负责人、发现时间、到期日、剩余工作日和来源 Run。默认优先显示 Critical / High / Medium / Low、Overdue 与 Due soon |
+| 页面筛选 | 时间、Application、负责人、严重程度、Finding State（默认 To do），只作用于本页；时间按所选期间内曾处于 To do 过滤。与 SLA 状态同在页面顶部筛选卡的第一行（ADR 0024 第五轮，Proposed） |
+| 集中问题与隐患 | 集中问题按 Rule / CVE 以卡片展示：中文名、Rule / CVE、Application 数、To do 数、Overdue 数和涉及的 Application，点击即筛选列表；修复方式与全部涉及 Application 在悬停 / 键盘聚焦的提示中（ADR 0024 D6 第五轮，Proposed）；隐患列出未接入、超期未运行与结果未计入的范围（ADR 0024 D6） |
+| 筛选与排序 | 筛选卡第二行为搜索、快捷视图（全部、严重和高危、已逾期、即将到期、最近完成）、清除筛选、更多筛选（扫描类型、Workflow、发现时间）与批量调整 SLA；摘要下方的问题列表标题行显示结果计数、排序、全部展开 / 收起和当前结果导出。原摘要与分组之间的列表卡删除，功能不变（ADR 0024 第五轮，Proposed） |
+| 应用 SLA 设置 | Dashboard Admin、IT Head、Security Admin 只从筛选卡的「批量调整 SLA」调整一个或多个 Application 的各严重度到期天数与逾期起算日（只改一个即只勾选一个）；原因必填，按 Application 写审计；Application 分组头不再有设置按钮，只在偏离公司默认时显示只读「SLA 已调整」，所有角色可见；Owner 只读。待 ADR 0024 D13 批准后替代 §10.3 的相关条款（Proposed；入口按第五轮评审） |
+| 人工处理 | 可记录 Priority、预计完成时间、工作说明和处理中信号；To do / Done 只由有效扫描决定，不能人工标记 Done |
+| 批量更新 | 对同一 Application 或 Rule 下的 Finding 批量更新负责人、Priority、工作说明和非生命周期处理信号；操作前显示范围并写审计；不提供整改包操作 |
+| Scan Runs 总览 | 每个 Application 最近一次 CI、CD、UAT Workflow 的运行时间、状态、结果数量和失败原因；可按 Workflow 或 Application 查看历史 |
+| Run 处理状态 | 按接收报告、格式解析、规则处理、结果写入四个阶段展示；失败时显示失败阶段、错误信息和受影响范围 |
+| Run 详情与 Replay | 查看仓库、Workflow、Run ID、触发时间、Artifact、解析日志、数据数量和错误摘要；Dashboard Admin 可用已保存原件重新解析，并记录原因和结果 |
+| 安全门禁审批 | Dashboard Admin 在 Findings 内处理；审批决定与前后值写审计 |
 
-- **默认**最近 30 天（`within_days=30`）。筛选为关键词（workflow / run / branch / commit）、Application、Result、
-  起止日期、Imported、Data quality；筛选写 URL。
-- **分组**：`GET /api/scan-runs/groups` 只统计 active required workflow 的匹配 Runs。零命中 Application 隐藏，
-  URL 显式选择的 Application 即使 0 命中也保留；未展开摘要沿用 Portfolio 布局，Application 名称与 Applications
-  卡片同级、优先突出，`Matching runs` 显示命中数。宽屏摘要的状态图标、数字与 `Matching runs` 使用放大层级，窄屏回落以避免挤压。
-- **Application 展开**（`expand=a,b`）：显示该应用全部 active required workflow。每行 health 始终取最新默认分支 Run，
-  不受历史筛选影响，列为 Workflow、Run、Completed、Progress、Result、Conclusion、DQ Status。
-- **Workflow 展开**（`expand_workflow=1,2`）：显示当前筛选下该 workflow 所有分支的 Run，按完成时间倒序独立分页；
-  列为 Run、Branch · commit、Completed、Conclusion、Imported、Data quality。
-- Saved View 使用 `page=scan_runs`，不保存分页与展开状态；旧 Finding View 保留但标为不兼容。
-- 页面不显示 Finding 表或批量操作；单项 Finding 操作仍在详情页，写 API 保留兼容。Overview Run health 不变。
-
-### 6.3 Run Detail（`/findings/runs/:id`）— 已实现（spec 0002 改路由）
+### 6.3 Run Detail（`/findings/runs/:id`）— spec 0010
 
 面包屑 Findings › Application › Run。旧地址 `/scan-runs/:id` 重定向到此。
 
-| 模块 | 内容 |
+页面显示 GitHub Repository、Workflow、Run ID、触发时间、分支与 commit、Artifact 信息、接收报告 / 格式解析 /
+规则处理 / 结果写入四阶段状态、解析日志、原始与导入数据数量、DQ 状态和错误摘要。Dashboard Admin 可在不重新运行
+GitHub Actions 的情况下 Replay 已保存原件；Replay 必须填写原因、保持幂等并写审计。页面不展示完整 GitHub Job 日志。
+
+### 6.4 Finding Detail（`/findings/:id`）— spec 0010
+
+详情显示标题、Application、负责人、Finding State、Priority、Scanner Severity、首次和最近发现时间、到期日、剩余工作日、
+Response time 或 Age、来源 Run、问题含义、风险说明、代码或配置证据、位置、Rule、CVE 链接和修复建议。Observation 与
+来源 Run 可追溯，证据按纯文本和脱敏规则展示。
+
+Dashboard Admin、IT Head、Security Admin 从 Findings 进入；Application Owner 从 Applications 进入同一详情且只能访问自己负责的
+Application。允许的人工修改是 Priority、预计完成时间、工作说明和处理中信号；任何角色都不能人工把 Finding 改为 Done。
+状态、人工修改和安全门禁审批均记录操作人、时间与前后值；所有写操作使用 `row_version` 乐观锁。本页不提供整改包入口。
+
+### 6.5 Applications（`/applications`）— spec 0010
+
+**角色**：Application Owner 与 Dashboard Admin。IT Head、Security Admin 不显示该导航。Owner 只看到自己负责的 Application；
+Dashboard Admin 查看全部 Application 并维护配置。
+
+| 模块 | 内容与规则 |
 |---|---|
-| Run | workflow、run number / attempt、event、branch、commit、关联 PR、actor、display title（如 `target=PRD`）、environment、各时间点、Job 结果、GitHub 链接 |
-| Results | 原始记录数 vs 导入 Observation 数、DQ 状态、DQ 消息列表（code、级别、文件、说明） |
-| Artifacts and parsers | 每个 Artifact / 文件：Parser 名称与版本、Schema · 工具版本、Raw、Parsed、状态、SHA-256；“copy” 类 Artifact 标明来源且不重复计数；过期 Artifact 标记 expired |
-| Replay import | 仅 Security Admin。必须填写理由（≥ 5 字符），异步执行，幂等，写审计 |
+| 页面筛选 | 时间、Application、负责人、严重程度、Finding State，只作用于本页；Owner 的选项只含自己负责的 Application。Application 字段可多选（全部 / 1–2 个名称 / 已选 n 个），勾选后点「应用」生效，没有勾选时不能应用，应用全部等同不筛选；所应用的范围决定指标带、看板分节、Application 列表与集中整改机会（ADR 0024 第五、六轮，Proposed） |
+| 指标带 | 统计所应用的全部 Application 的合计（与下方看板列出的 Application 相同；ADR 0024 D10 第六轮，Proposed，取代「只统计整改看板当前选中的 Application」）：Critical、High、Medium 三格在前并突出，其后为 Low、To do、Due soon、Overdue、本期 Done、整改率、人均整改耗时；所应用的 Application 都未接入时显示 `—`（ADR 0024 D10）；点击严重度、To do 或 Overdue 格筛选看板的全部分节；最近到期和最需要处理的问题由整改看板 To do lane 按风险与到期排序给出 |
+| Application 列表 | 名称、负责人、最近扫描时间、CI / CD / UAT 状态、To do、各严重级别、Overdue、整改率和人均整改耗时（口径同 §6.1，范围为单个 Application）；点击行展开并滚动到该 Application 的看板分节 |
+| 整改看板 | 按所应用的 Application 分节（已接入按风险从高到低，未接入置底且没有 lane），不再有看板自己的 Application 选择器；每节头部为名称、负责人、To do / Overdue / Done 计数与本节的整改包下载，展开后为该 Application 的 AI 一句话与 To do、Done 两个 lane；所应用 ≤ 3 个时全部分节展开，否则只展开第一节（ADR 0024 D7 第六轮，Proposed）。Due soon、Overdue 和处理中仅作为标签或工作信号；可按严重程度或负责人分组。两个 lane 默认折叠，各只显示第一张卡（To do 最紧急一张、Done 最近一张），可按分节展开全部；从指标带严重度格钻取时展开每个分节的 To do lane；Application Detail 为同一组件的一个始终展开的分节（ADR 0024 D7 第五、六轮，Proposed） |
+| Finding 操作 | 打开完整详情、更新工作说明、填写预计完成时间；可对单个 Finding 或同一 Application 内选中的 Finding 生成并下载整改包；不得拖拽或手工改 To do / Done |
+| 整改完成判定 | Owner 修改代码后无需在 SSCC 重复上传材料；系统用后续有效扫描反馈结果。问题仍出现时保持 To do，确认消失后进入 Done；数据缺失、扫描失败、解析异常或 DQ 异常不能作为完成依据 |
+| 集中整改机会 | 识别多个 Application 中重复的 Rule、CVE 或组件，展示可能统一升级依赖、模板或公共配置的影响范围；具体整改由 Owner 确认 |
+| Application 详情 | 基本信息、重要程度、负责人、Repository、Workflow、最近扫描、问题分布、整改趋势、Overdue 和历史 Run |
+| Application 注册与配置 | 仅 Dashboard Admin 维护名称、重要程度、负责人、GitHub Repository、CI / CD / UAT Workflow、通知对象和扫描周期；保存前校验格式与重复，保存后写审计 |
 
-只读页面，不展示 Job 日志。
+首期接入 Datafabric2、Intelligence Hub、Gold Bar management system。Pipeline 状态只在本页 Owner / Dashboard Admin 的
+Application 列表和详情中作为扫描摘要展示，不上移到 Overview。
 
-### 6.4 Finding Detail（`/findings/:id`）— 已实现（spec 0002 调整）
+整改包入口只在 Applications 和 Application Detail 提供。Dashboard Admin 可为任意 Application 生成；Application Owner 只能为
+自己负责的 Application 生成。系统以一个 Application 为授权边界，支持单个 Finding 或同一 Application 内选中的一组 Finding，
+生成时重新校验 Application Scope，并记录下载人、生成时间、筛选范围和文件校验值。整改包固定包括：
 
-**头部**：编号、标题、Business Priority、Scanner Severity、状态、类型、Application。
-
-**主区（Tab）**：
-
-| Tab | 内容 |
+| 文件 | 内容 |
 |---|---|
-| Overview | Description、Recommendation、Details（位置、组件、仓库、环境、CWE、类别、规则、Scanner severity、Business priority、Security/IT 确认人、Duplicate of、关闭原因） |
-| Observations | 全部观测：时间、所属 Run（链接 `/findings/runs/:id`）、分支（Preliminary 标记）、严重度来源（如 rule default）、Suppressed in source 标记、脱敏后的受控证据；可勾选观测用于 Split |
-| Timeline | 状态变化、优先级变化、证据、例外，新到旧；历史 `assigned` 显示为 `Assigned (legacy)`，历史 Assignment 记录照常显示 |
-| Evidence | 证据类型（PR、commit、部署、配置、扫描复测、人工验证、备注）、URI、hash、复测结果、可见性、提交人 |
-| Exceptions | 例外申请与各审批人的决定 |
-| Links | Merge、Split、Related、疑似重复建议 |
+| `README.md` | Application、Repository、Workflow、Run、生成时间、问题数量和建议处理顺序 |
+| `findings.json`、`findings.csv` | Finding ID、标题、严重程度、Priority、Rule / CVE、位置、首次及最近发现时间、SLA 和来源 Run |
+| `report-evidence/` | 经过脱敏的 SARIF / JSON 原始片段、相关日志摘要、Artifact 引用和校验信息 |
+| `remediation-guide.md` | 逐项风险、修复建议、可能受影响范围、验收标准和建议执行的安全回归测试 |
+| `AI_PROMPT.md` | 要求 AI 先核对 Finding 与位置、只修改必要代码、补充或更新测试、说明安全影响，并在上下文不足时请求最少量相关代码 |
+| `manifest.json` | 包内文件、版本、来源 Run、生成参数和 SHA-256 校验值 |
 
-**侧栏**：
+整改包不包含完整代码仓库、Secret、访问令牌或未经脱敏的敏感信息，也不会自动把内容发送给外部 AI。用户应在公司批准的
+AI 环境中使用，并人工复核 AI 生成的修改、测试结果和安全影响。系统保持 GitHub 只读，不写代码、不创建 PR、不 Push，
+也不自动标记问题已修复。
 
-| 模块 | 内容 |
-|---|---|
-| Actions | 按状态机给出可执行动作：Triage、设 Priority、Start remediation（Triage → In remediation，Owner / Admin）、提交证据、请求复测、关闭、申请例外、Merge、Split。复测、例外、Invalidated、Closed 必须用表单并二次确认。**无分派操作** |
-| Closure blockers | 列出关闭前仍缺的条件（修复证据、复测结果、Ready for Retest 提交记录） |
-| SLA | 确认到期、修复到期、SLA 状态、逾期天数 |
-| People | Application、Application Owners、Triage 人、复测申请人、关闭人 |
+### 6.6 Application Detail（`/applications/:id`）— spec 0010
 
-所有写操作带 `row_version` 乐观锁，冲突时提示刷新。
+Application Detail 复用 §6.5 的数据范围，展示基本信息、重要程度、Owners、Repository、CI / CD / UAT Workflow、
+最近扫描、问题分布、整改趋势、Overdue、历史 Run、To do / Done Finding、整改包入口和后续扫描给出的整改完成反馈。
+Application Owner 只读配置摘要并处理自己 Application 的 Finding；Dashboard Admin 可维护 §6.5 列出的注册与配置字段。
+所有配置写入使用乐观锁并记录前后值。
 
-### 6.5 Applications（`/applications`）— spec 0003 / 0004
+### 6.7 Reports & Audit（`/reports`）— spec 0010
 
-- 删除重复的 `Owner remediation workload` 与 Portfolio 总表。每个 Application 是一张独立大卡片，头部显示名称、
-  Owners 彩色全名标签、30 d progress、风险、最早 Due 与扫描健康。
-- 卡片默认收起，头部用三个大圆形数字显示筛选后的 `To do / In progress / Done` totals；`expand` 写 URL。
-  展开后是三个 Finding lane；lane 由真实 Finding Status 映射，不可拖拽或手工修改。
-  小卡显示编号、标题、Priority、具体 Status、Fix due 与 SLA 标签；Priority 高、Overdue、Due 早的项目排在前面。
-- 卡片内 Application 名称是首要标题；宽屏摘要中的 Critical / High / Medium 图标与数字放大，移动端使用紧凑层级。
-- 每 lane 首屏最多 20 条与真实总数；更多项目在 lane 内用 `Load more` 每次加载 20 条，保持风险排序且不重复。
-- **Owners 编辑**（仅 Security Admin）：点击 App 名旁的 Owner 标签或 `+ Add owner` 打开多选，最多 2 人，显式 Save；
-  409 提示「Application changed. Reload and retry.」并刷新。Owner 标签颜色按 Person oid 稳定映射。
-- 筛选：关键词、Application、Owner、Priority、Status、Finding Type、SLA；全部写 URL，头部圆形计数与 lane 同口径。
-  退役应用保留历史，停止采集。
-- 新增应用（待实现）：当前只能用 CLI `sscc-seed --registry <json>` 导入 Registry 文档（含 `owners`），页面需提供
-  “Register application” 向导，字段与 [onboarding-template.md](onboarding-template.md) 一致。
+**角色**：Dashboard Admin、IT Head、Security Admin；Application Owner 也可访问，只含本人负责的 Application（ADR 0027，Proposed，取代「Application Owner 不显示该导航」）。
 
-### 6.6 Application Detail（`/applications/:id`）— 已实现（spec 0002 调整）
-
-| 模块 | 内容 |
-|---|---|
-| 关键指标 | 与 Portfolio 同口径：30 d progress、Open critical、Open high、Open medium、Backlog、Overdue、SLA met、Closed 30 d |
-| Risk trend | 风险趋势图 |
-| Priority × status | 热力矩阵，点击跳转 Applications 对应看板筛选 |
-| Workflow coverage | 每条 workflow：仓库、是否必需、预期频率、最近 Run、最近导入、DQ、新鲜度 |
-| People | Application Owners（Security Admin 可编辑，同 §6.5 编辑器）、升级联系人 |
-| Repositories & environments | 登记的仓库（默认分支）和环境 |
-| Notifications & policy | SLA tier、通知邮箱、Teams 配置 |
-| Recent activity | 本应用的近期审计事件 |
-| Edit… | 维护名称、描述、升级联系人、通知邮箱；Security Admin 另可改 status、tracking mode（dry_run → official）、SLA tier。写审计，带乐观锁 |
-
-已删除：Current assignees、Business / Technical owner、Owner / Member Entra group、New 30 d、Last deploy。
-
-待实现：在页面上维护 Repository、Environment 和 Workflow（预期频率、是否必需、Artifact 契约），目前只能通过 Registry JSON。
-
-### 6.7 Reports & Audit（`/reports`）— 已实现
-
-三个 Tab：
-
-**Reports**：按 Application 范围生成，CSV / PDF 导出；每份导出带生成人、时间、筛选条件、数据覆盖范围和 `Internal Confidential` 水印，敏感代码默认排除，导出本身写审计。
-
-| 报表 key | 名称 |
-|---|---|
-| `monthly-management` | 管理月报 |
-| `sla-overdue` | SLA 与逾期（Owners 列替代 Assignee） |
-| `risk-acceptance` | Risk Acceptance 清单 |
-| `status-changes` | Finding 状态变化 |
-| `closure-evidence` | 关闭证据 |
-| `findings` | Finding 明细（Owners 列替代 Assignee） |
-| `audit-events` | 审计事件（历史 Assignment 事件照常可见） |
-
-**Approvals**：待审批例外列表（Finding、申请类型、理由、已有审批、申请时间），在此批准 / 驳回。Risk Accepted 需 Application Owner + Security/IT 双人审批，有效期 ≤ 365 天。
-
-**Audit log**：按 Application、Target type、时间范围筛选；列为时间、操作人、动作、对象、Application、Request ID，可展开详情。Scan Run 目标链接到 `/findings/runs/:id`。
+- 页头以「报告 / 审计」切换两个视图；两个视图都用 12 列网格、每行 8 : 4 分栏，卡片边缘对齐（ADR 0024 D10 第五轮，Proposed）。
+- 报告视图顶部为页面筛选（时间、Application、负责人、严重程度、Finding State），CSV / PDF 在页头，按本页筛选导出；导出写审计，记录导出人、时间、筛选条件、角色范围和数据口径。
+- 报告视图只有一行：周期对比（本期 / 上期按严重度的 To do 构成；To do、Overdue、本期新增、本期 Done 的变化）与整改效率（整改率与人均整改耗时的本期 / 上期），
+  不显示指标带（ADR 0024 D10，布局按第五、六轮，Proposed）；导出的周期报告包含当前 To do、Critical / High / Medium / Low、Overdue、本期 Done、整改率、人均整改耗时、Application 重要程度、主要变化和待跟进事项。
+- 报告快照库移出范围（ADR 0024 D10 第六轮，Proposed，取代「每次生成报告时保存数据快照和统计口径，可按日期重新下载和比较」与第五轮的已保存快照、快照对比和「导出」快照）：
+  不保存、不按日期重新下载报告快照；周期之间的比较由周期对比的本期 / 上期给出；导出不生成快照，提示「导出内容与当前筛选一致，已写入审计」。
+- 审计记录覆盖登录、角色切换、角色与 Application Scope 变更、Priority / 工作说明修改、整改包下载、负责人调整、报告导出、提醒发送、安全门禁审批和 Run Replay。
+- 审计视图不显示页面筛选，有自己的时间（近 7 / 14 / 30 天）、操作人、事件类型与内容筛选；事件按登录与权限、问题处理、整改包、导出、提醒、门禁与重放六类显示，
+  扫描导入结果在 Run 记录中查看；右侧「审计活动」显示每日事件数与按类型分布（ADR 0024 第五轮，Proposed）。
+- Application Owner（ADR 0027，Proposed）：报告视图的 Application / 负责人选项、数字与导出只来自本人负责的 Application；审计视图只显示 `application_id`
+  属于本人范围的事件与本人执行的事件；只能筛选、查看与导出。
 
 ### 6.8 System 页（已删除，ADR 0013）
 
 System / Data Sync 页及其手动管理端点（sync-status、sync、jobs、retry、backup、audit-chain、holidays）已删除。
-保留 `GET /api/system/health` 供 Overview 徽标；Worker 的自动 reconcile、一致性检查、每日备份、审计链校验及对应 CLI
-全部保留（见 §7.2、附录 B）。公司假期数据与内置香港日历保留，不提供产品内维护入口（见 §13 G14）。
+Worker 的自动 reconcile、一致性检查、每日备份、审计链校验、健康检查 API 和对应 CLI 全部保留（见 §7.2、附录 B），
+但不形成第五个业务页面，也不在 Overview 增加 Run health 或 Pipeline 状态模块。
 
 ---
 
@@ -300,35 +401,16 @@ System / Data Sync 页及其手动管理端点（sync-status、sync、jobs、ret
 
 ### 7.1 总体流程
 
-```mermaid
-flowchart LR
-    subgraph GitHub
-        WF[3 条安全 workflow] --> RUN[Workflow Run]
-        RUN --> ART[Artifact zip<br/>保留 7 天]
-    end
-    subgraph Worker[本地 Worker 进程]
-        SCH[调度器] -->|每 15 分钟| REC[Reconcile]
-        REC -->|INGEST_RUN 任务| Q[(jobs 表)]
-        Q --> ING[Ingest：取 Run / Jobs / Artifact 列表]
-        ING --> DL[下载 Artifact<br/>流式, ≤200MB, SHA-256]
-        DL --> BLOB[(.sscc-blobs/<br/>内容寻址, 只写一次)]
-        BLOB --> EX[安全解压]
-        EX --> PS[版本化 Parser]
-        PS --> DQ{数据质量闸门}
-        DQ -->|通过| ENG[指纹去重<br/>Finding / Observation]
-        DQ -->|异常| QR[隔离 + 通知<br/>不计入统计]
-        SCH -->|每小时| SLA[SLA / 例外到期 / Stale 扫描]
-        SCH -->|每分钟| NT[通知分发]
-        SCH -->|每日 02:00 HKT| CC[一致性检查 + 审计链校验]
-    end
-    REC -.GitHub REST API 只读.-> RUN
-    ING -.-> ART
-    ENG --> DB[(sscc-dev.db)]
-    QR --> DB
-    SLA --> DB
-    DB --> API[FastAPI] --> UI[React 页面]
-    UI -->|用户操作| API --> DB
-```
+| 顺序 | 边界 | 输入 → 输出 | 失败时 |
+|---:|---|---|---|
+| 1 | GitHub（只读） | 已登记 workflow → Run、Jobs、Artifact 列表 | 重试；连续失败通知；不创建或修改 GitHub 对象 |
+| 2 | Reconcile / Queue | 新 Run 或状态变化 → `INGEST_RUN` 任务 | 指数退避，超过上限进入 dead-letter |
+| 3 | Artifact archive | Artifact zip → SHA-256 内容寻址的 Blob / 本地文件 | 过期或缺失标 DQ 异常，不显示为 0 |
+| 4 | Parser / DQ | 原始 SARIF / JSON → 版本化解析结果与 DQ 状态 | 整个 Run 隔离，不写正式 Observation / KPI |
+| 5 | Finding engine | 合格 Observation → 三元组 Fingerprint Finding；更新所属 Scan Series 完整快照并聚合全部 active bindings 判定 To do / Done | DQ、身份或 Series 范围条件不足时不执行状态判定，保留原状态并记录 blocker |
+| 6 | SQL / API / UI | 业务事实与追加式事件 → 页面、报表、通知与审计 | 服务端按 Application Scope 授权；写入冲突返回 409 |
+
+Worker 另行执行 SLA / Stale sweep、通知分发、每日一致性检查和审计链校验。状态流转只在 §10.1 用一张图表达。
 
 ### 7.2 调度
 
@@ -338,7 +420,7 @@ Worker（`python -m sscc.worker run`）是常驻进程，每 2 秒检查一次�
 |---|---|---|---|
 | Reconcile | 每 15 分钟（`SSCC_RECONCILE_INTERVAL_MINUTES`） | 对每条已登记 workflow 列出最近 48 小时（`SSCC_RECONCILE_LOOKBACK_HOURS`）的 Run，发现新 Run / 未完成 / 重试次数增加 / 之前出错的 Run 即入队 | 已实现 |
 | 一致性检查 | 每日 02:00 HKT 后一次 | 回看 7 天 reconcile；对最近 7 天 DQ 通过的 Run 重新计数 Observation，不一致则标 DQ Failed；校验审计哈希链 | 已实现 |
-| SLA sweep | 每小时 | 计算临近到期 / 逾期，触发提醒与升级；Risk Accepted 到期自动回 Triage；必需 workflow 超期未见新 Run 标 Stale | 已实现 |
+| SLA sweep | 每小时 | 计算临近到期 / 逾期，触发提醒与升级；必需 workflow 超期未见新 Run 标 Stale | 已实现 |
 | 通知分发 | 每 60 秒 | 发送 pending 通知（本地为 log 模式） | 已实现 |
 | 队列积压指标 | 每 5 分钟 | 统计 jobs 各状态数量 | 已实现 |
 | 数据库备份 | 每日 03:00 HKT | `VACUUM INTO` 到 `SSCC_BACKUP_DIR`，保留 30 份（Artifact 目录增量复制仍待实现）；手动备份只走 CLI `worker backup`，无产品内入口（ADR 0013） | 已实现（数据库） |
@@ -379,6 +461,10 @@ Worker（`python -m sscc.worker run`）是常驻进程，每 2 秒检查一次�
 
 Daily workflow 在过去 24 小时没有成功的 PRD 发布时会跳过全部 Job，记为 **Not Applicable**（算作“按时触发”，不算 Missing、不算 0）。
 
+CI / CD 的规范边界见 [扫描分层、指纹与状态判定标准](scan-classification-and-fingerprint.md)：CD 发布证据
+应引用 exact Source SHA 的 Basic source Artifact，再加本次 Deep Observations；copy 不重复解析。仅 scanner 名称
+相同不足以证明复测覆盖可比，自动完成必须匹配 Scan Profile / Coverage Manifest（ADR 0018，spec 0006）。
+
 ### 7.6 Parser 与数据质量
 
 | Parser | 输入 | 状态 |
@@ -402,21 +488,35 @@ Daily workflow 在过去 24 小时没有成功的 PRD 发布时会跳过全部 J
 
 ### 7.7 Finding 引擎
 
-- **指纹**（带 `fingerprint_version`，升级算法不改旧 ID）：
+Fingerprint 的精确字段、标准化、哈希公式、Parser 回退和示例见 [Fingerprint 生成规则](fingerprint-generation-rules.md)。
 
-  | 类型 | 指纹组成 |
-  |---|---|
-  | SAST | 仓库、规则 / CWE、标准化文件路径、symbol、代码片段 hash |
-  | Secret | 仓库、Secret 类型、文件、**带密钥的不可逆 hash**（不存明文） |
-  | Dependency | 仓库、生态、包、CVE / advisory、manifest |
-  | DAST | 应用、环境、标准化 endpoint、方法、参数、规则 / CWE |
-  | AI Review | 仓库、类别 / CWE、组件、位置、语义签名 |
+- **单一位置级指纹**：
 
-- 默认分支观测进入正式 Backlog；PR / feature 分支观测标 Preliminary，不计入正式指标；
+  | 类型 | Rule | Finding | Location |
+  |---|---|---|---|
+  | SAST | CWE / stable Rule ID | 稳定内容摘要或 snippet hash | repo-relative 文件 + symbol |
+  | Secret | Secret class / Rule ID | **带密钥的不可逆 HMAC** | repo-relative 文件 + symbol |
+  | Dependency | CVE / GHSA / advisory | ecosystem + package | manifest / lockfile |
+  | DAST | CWE / stable alert Rule | alert 语义签名 | 标准化 endpoint + method + parameter |
+  | AI Review | CWE / category | stable ID 或 root-cause / title hash | 文件 + component / symbol |
+
+- 精确公式为 `sha256(["v1", canonical_rule, canonical_finding, canonical_location])`；Source、scanner、Pipeline、
+  Workflow、Run、Artifact、Source SHA、时间、Severity 和行列号均不进入；资产隔离由 `(asset_scope_key, fingerprint)` 完成；
+- 不建立父级漏洞标识；不同规范化 Location 生成不同 Finding。完全相同三元组跨 Pipeline / scanner 只增加 Observation；
+- 本次在首个真实生产导入前直接替换旧 v1 并重建合成数据，不生成旧 mapping，也不允许旧新算法混用；
+- PR candidate Observation 标 Preliminary；main integration 与有 exact Source SHA / Release Manifest 的 release / post-release source scan 可进入正式 Backlog；branch 名本身不是充分条件；
 - DAST Finding 绑定环境，UAT 与 Production 不合并；
-- 已关闭 Finding 再次出现 → 自动 Reopened，保留历史；
-- In-source suppression（如 `nosemgrep`）仍作为 Finding 追踪，直到 Security/IT 批准 False Positive（策略待确认，见 §14）；
-- Observation 事实不可改写；Merge / Split / Parser 升级重放只追加 `observation_corrections`。
+- Done Finding 再次出现 → 自动回到 To do 并开始新的 Response cycle，历史 cycle 保留；
+- In-source suppression（如 `nosemgrep`）仍按原始扫描事实导入，不产生 v2 之外的例外状态或审批功能；
+- Observation 事实不可改写；Parser 升级重放或归属纠错只追加 `observation_corrections`。
+- 状态按 Scan Series 的完整 Fingerprint 快照聚合：任一 active binding 的最新有效快照出现即 To do；所有 active、
+  曾发现该 Fingerprint 的 Series 都有晚于各自最后出现的有效缺失快照才 Done；不判断哪次修改、PR、commit、Work Item、合并或部署解决了问题。
+- SAST、Secret、Dependency、DAST 与 AI Review 使用相同规则；没有连续两次、人工确认、Release Manifest、Source SHA、Profile 或 Coverage 前置条件。
+- 只有完整导入且 `dq_status=passed / passed_with_warnings` 的 source snapshot 可以更新 Series presence。DQ 异常、
+  copy / reference、Not Applicable、Skipped、Missing Artifact、范围未知或身份歧义均不改变状态，也不结束 Response cycle。
+- Series 只能由 Registry 明确 retired / replaced 后解除阻塞，不能因长期无 Run 自动忽略；
+- Run 按 `completed_at + run identity` 排序。迟到事实改变历史投影时追加 `projection_corrected`，旧事件不删除；
+- Response time = 本轮首次聚合 present 到所有 active bindings 首次 all-clear；Done 后再次出现时开始新一轮。
 
 ### 7.8 失败、重试与重放
 
@@ -469,21 +569,25 @@ Daily workflow 在过去 24 小时没有成功的 PRD 发布时会跳过全部 J
 | 分组 | 表 | 谁写入 | 写入规则 |
 |---|---|---|---|
 | 注册配置 | `applications`、`repositories`、`environments`、`workflows` | CLI `sscc-seed --registry`；API（编辑 Application） | 可更新；`applications` 带乐观锁；退役不删除 |
-| | `application_owners` | API（`PUT /api/applications/{id}/owners`，仅 Security Admin）；CLI（Registry、迁移、种子） | 每个 Application 1–2 人，整组替换；完整前后列表写审计 `application.owners_changed`，同时刷新 Application `row_version` |
+| | `application_owners` | API（`PUT /api/applications/{id}/owners`，仅 Dashboard Admin）；CLI（Registry、迁移、种子） | 每个 Application 1–2 人，整组替换；完整前后列表写审计 `application.owners_changed`，同时刷新 Application `row_version` |
 | 采集 | `scan_runs`、`artifacts`、`artifact_parses`、`webhook_deliveries` | Worker | 按唯一键 upsert（repo+run、run+artifact、artifact+file+parser version），可重复执行 |
 | 识别 | `observations` | Worker | 只插入；事实字段不可改，只有 `finding_id` 可随 Merge / Split 变化 |
 | | `observation_corrections` | Worker / API | **只追加** |
-| | `findings`、`finding_links` | Worker（新建、Last seen、Reopen）；API（用户操作） | 可更新，带乐观锁；不硬删除，错误数据走 Invalidated |
-| 整改流程 | `evidence`、`exception_requests` | API | 可更新（审批状态），不删除 |
+| | `findings`、`finding_links` | Worker（新建、Last seen、To do / Done / Reappeared）；API（Priority、预计完成时间、工作说明、处理中信号等非状态操作） | 可更新，带乐观锁；不硬删除；任何 API 都不能手工写 To do / Done |
+| 状态投影 | `scan_series`、`scan_snapshots` | Registry / Worker | Series 只能显式 retired / replaced；Snapshot 按 source Run 幂等并以完成时间排序 |
+| | `finding_scan_bindings` | Worker | 只为曾在该 Series 出现的 Fingerprint 建立；保存最新 present / absent 与 watermark |
+| | `finding_response_cycles` | Worker | projection revision 只追加；乱序纠错标记旧 revision superseded，不删除 |
+| 整改流程 | `evidence` | API | 保存 Finding 详情与整改包引用；不驱动 To do / Done |
+| 历史兼容 | `exception_requests`、`exception_decisions` | 无 v2 产品写入 | 仅保留旧数据与审计回放，不形成 v2 页面、API 能力或通知 |
 | | `assignments` | 无（迁移 CLI 写一次 `ended_at`） | **只读保留**的分派历史（ADR 0014） |
-| | `status_history`、`priority_changes`、`exception_decisions` | API / Worker | **只追加** |
+| | `status_history`、`priority_changes` | API / Worker | **只追加** |
 | 审计 | `audit_events` | API / Worker / CLI | **只追加**，哈希链（`prev_hash` → `hash`） |
 | 通知 | `notifications` | Worker / API | 按 `dedupe_key` 唯一；记录发送状态 |
 | 身份 | `people` | API（登录时缓存）；CLI（Registry owners） | Owner 选择与通知收件人的目录缓存 |
-| | `user_roles` | API / CLI | 仅 `security_admin`、`auditor` 生效；`assignee` / `app_owner` 由迁移 CLI 写 `revoked_at`，不删除 |
+| | `user_roles` | Auth Gateway / CLI | v2 生效角色为 `dashboard_admin`、`it_head`、`security_admin`；Application Owner 由 `application_owners` 推导；旧 `auditor`、`assignee`、`app_owner` 仅迁移兼容 |
 | 平台 | `holidays` | Registry 加载（香港公众假期） | 现有公司假期保留；产品内无维护入口（ADR 0013，见 §13 G14） |
 | | `jobs`、`sync_state` | Worker | 队列和同步状态 |
-| | `saved_views` | API；迁移 CLI（去掉 `assignee`、`status=assigned` → `in_remediation`） | 个人视图 |
+| 历史兼容 | `saved_views` | 无 v2 产品写入；迁移 CLI 可修正旧记录 | 最新确认需求未包含 Saved View，不形成 v2 页面或 API 能力 |
 
 ### 8.4 读取方式
 
@@ -499,7 +603,7 @@ Daily workflow 在过去 24 小时没有成功的 PRD 发布时会跳过全部 J
 合法写入路径只有三条：**Worker**（采集与自动规则）、**API**（用户操作）、**CLI**（Registry 导入、重放、离线导入、种子数据、Ownership 迁移）。
 
 - **禁止用 SQL 直接改业务表。** 直接写会绕过审计、哈希链、乐观锁和 SLA 重算，审计链校验会失败。确需修数据时走 [runbook](runbooks/finding-merge-split.md) 或新增受控 CLI 命令，事后执行 `verify-audit-chain`。
-- **只追加约束在 SQLite 上尚未落到数据库层**（待实现）：Azure SQL 已有触发器，SQLite 没有。需为 `audit_events`、`status_history`、`priority_changes`、`exception_decisions`、`observation_corrections` 增加 `BEFORE UPDATE / DELETE … RAISE(ABORT)` 触发器，并为 `observations` 的事实字段增加不可改触发器。
+- **只追加约束在 SQLite 上尚未落到数据库层**（待实现）：Azure SQL 已有触发器，SQLite 没有。需为 `audit_events`、`status_history`、`priority_changes`、`observation_corrections` 及保留的历史兼容表增加 `BEFORE UPDATE / DELETE … RAISE(ABORT)` 触发器，并为 `observations` 的事实字段增加不可改触发器。
 
 ### 8.6 并发与可靠性
 
@@ -541,7 +645,7 @@ Daily workflow 在过去 24 小时没有成功的 PRD 发布时会跳过全部 J
 
 | 方式 | 适用 | 所需权限 | 状态 |
 |---|---|---|---|
-| GitHub App | 生产 | Metadata: Read、Actions: Read（Checks / Pull requests: Read 可选） | 已实现，**App 尚未安装**，`installation_id` 未知 |
+| GitHub App | 生产 | Metadata: Read、Actions: Read；全部只读 | Actions client 已实现；**App 尚未安装**，`installation_id` 未知 |
 | Fine-grained PAT | 本地模式 | 资源归属 `csop-ai`，仅 `datafabric2` 仓库；Actions: Read、Metadata: Read；有效期 ≤ 90 天 | **待实现**：新增 `SSCC_GITHUB_TOKEN`，设置后不再需要 `installation_id`；组织可能需要审批 PAT |
 
 凭据只放 `.env`（已 gitignore）或系统凭据管理器，不写进数据库和日志。PAT 到期前 14 天由 Worker 写日志并发通知（System 页已删除，ADR 0013；待随 PAT 实现）。
@@ -555,99 +659,102 @@ Daily workflow 在过去 24 小时没有成功的 PRD 发布时会跳过全部 J
 
 ## 10. 业务规则
 
-### 10.1 Finding 生命周期（spec 0002，ADR 0014）
+### 10.1 Finding 两态生命周期（spec 0009，ADR 0021）
 
 ```mermaid
-stateDiagram-v2
-    [*] --> New
-    New --> Triage: Security Admin
-    Triage --> InRemediation: Start remediation（Owner / Admin）
-    InRemediation --> ReadyForRetest: Request retest（Owner / Admin，需修复证据）
-    ReadyForRetest --> Closed: Security Admin（关闭条件满足）
-    ReadyForRetest --> InRemediation: 复测失败（Owner / Admin，理由必填）
-    InRemediation --> Triage: Security Admin（理由必填）
-    Closed --> Reopened: 同一指纹再次出现 / Security Admin
-    Reopened --> Triage
-    Triage --> FalsePositive
-    Triage --> RiskAccepted
-    Triage --> Duplicate
-    RiskAccepted --> Triage: 到期
+flowchart TD
+    A[Run / replay 导入] --> B{Source snapshot 完整、<br/>DQ 合格、Series 范围明确?}
+    B -- 否 --> C[隔离或记录 blocker<br/>不改变 Finding 状态]
+    B -- 是 --> D[规范化 Rule + Finding + Location<br/>每个位置生成一个 Fingerprint]
+    D --> E{身份完整且无歧义?}
+    E -- 否 --> C
+    E -- 是 --> F[按完成时间更新对应 Scan Series 快照]
+    F --> G{任一 active binding 的<br/>最新有效快照仍出现?}
+    G -- 是 --> H[To do<br/>开始或继续计时]
+    G -- 否 --> I{所有 active、曾发现它的 Series<br/>都有更新且有效的缺失快照?}
+    I -- 否 --> J[保持原状态<br/>显示等待 / DQ blocker]
+    I -- 是 --> K[Done<br/>all-clear 时停止计时]
+    K --> L{以后任一 active Series<br/>再次出现?}
+    L -- 是 --> H
+    L -- 否 --> K
 ```
 
-- `assigned` 状态已退役：迁移 CLI 把现存 `assigned` Finding 转为 `in_remediation`；`status_history` 中的历史 `assigned`
-  不改写，Timeline 显示 `Assigned (legacy)`。（已实现，spec 0002）
-- 例外申请来源：New、Triage、In remediation、Reopened；复测申请来源：In remediation。
-- 系统自动：创建 New、更新 First / Last seen、Reopen、计算 SLA、Risk Accepted 到期回 Triage。
-- 系统**不会**自动：设 False Positive、批准 Risk Accepted、关闭、降低 Business Priority、删除审计。
-- 关闭前必须有：修复证据（PR / commit / 部署 / 配置）、扫描器复测或人工验证记录、Ready for Retest 的提交人与时间、Security/IT 关闭人与理由。
+- Finding 只有 To do / Done 两个当前状态；Priority、工作说明、处理中信号和安全门禁审批不是另一条状态轴。
+- Fingerprint 只由规范化 Rule、Finding 和 Location 生成；不同 Location 是不同 Finding，Source / Pipeline 不参与。
+- “有效快照”必须是 source 报告完整、系统成功读入、身份无歧义且 DQ 合格；失败或没结果的 Run 不能证明消失。
+- 单个 Pipeline 未出现不等于 Done；必须等待所有 active、曾发现该 Fingerprint 的 Series 完成各自的更新缺失快照。
+- Series 长期无 Run 只形成 blocker；只有 Registry 明确 retired / replaced 才退出聚合。
+- 乱序导入按 Run 完成时间重算；必要时追加 Projection Correction，不按导入先后翻转状态。
+- PR、commit、工作说明、部署和修改意图不参与状态判断；它们只作上下文。
+- 安全门禁审批不改变状态：扫描仍出现就是 To do，所有 active bindings 有有效缺失快照才是 Done。
+- 每次状态变化与 Response cycle 都追加记录触发 Run / Series、旧值、新值、事件时间和算法 revision；旧历史不改写。
+- Fingerprint 的详细生成规则见 [Fingerprint 生成规则](fingerprint-generation-rules.md)。
 
-### 10.2 例外
+Application Owner 完成代码修改后无需在 SSCC 重复上传材料。Applications / Application Detail 展示上述状态投影：后续有效扫描
+仍出现该 Finding 时保持 To do；所有 active bindings 都以更新且有效的 absent 快照确认消失后进入 Done。数据缺失、扫描失败、
+解析异常、DQ 异常或尚未更新的 Series 都不能作为整改完成依据。
 
-| 类型 | 规则 |
-|---|---|
-| False Positive | Security/IT 审批，理由必填 |
-| Risk Accepted | 该 Application 的一位 Owner + Security/IT 双人审批（同一人不能同时充当两方），到期日必填（≤ 365 天），到期前 14 天和 3 天提醒 |
-| Duplicate | 必须关联主 Finding |
-| Invalidated | 仅用于数据错误，管理员填写理由 |
+### 10.2 安全门禁审批
 
-### 10.3 SLA
+安全门禁审批只在 Findings 提供给 Dashboard Admin。每次决定必须包含原因并记录操作人、时间和前后值；审批结果不允许
+直接把 Finding 改为 Done，也不改变 §10.1 的扫描事实判定。
 
-| Priority | 确认时限 | 修复时限 |
-|---|---:|---:|
-| Critical | 1 个香港工作日 | 1 个香港工作日 |
-| High | 3 个香港工作日 | 5 个香港工作日 |
-| Medium | 7 个香港工作日 | 15 个香港工作日 |
-| Low | 14 个香港工作日 | 30 个香港工作日 |
-| Info | 按 Backlog 管理 | 无 |
+### 10.3 SLA 与 Response time
 
-AI Review 的修复时限从 Security/IT 确认开始计算；严重度升高重新通知，降低不延长原 SLA。详见 [sla-policy.md](sla-policy.md)。
+| Priority | 从本轮出现到 Done 的时限 |
+|---|---:|
+| Critical | 1 个香港工作日 |
+| High | 5 个香港工作日 |
+| Medium | 15 个香港工作日 |
+| Low | 30 个香港工作日 |
+| Info | 按 Backlog 管理，无强制时限 |
+
+每轮时钟从聚合状态首次 present 开始，到所有 active Series Bindings 首次 all-clear 时结束；
+`Response time = done_at - response_started_at`，其中 `done_at` 是最后一个必要 absent 快照的完成时间。
+未 Done 只显示 Age，不计为 0。所有 Finding 类型同口径；严重度升高重新通知，降低不延长原 SLA。详见 [sla-policy.md](sla-policy.md)。
 
 ### 10.4 通知事件
 
-新 Critical / High、Priority 升高、临近 SLA、逾期（Medium / Low 逾期 7 天升级）、Ready for Retest、Reopened、
-Risk Acceptance 即将到期 / 已到期、Workflow Stale、Missing Artifact、DQ Failed、GitHub 同步连续失败、待审批例外。
-按“事件 + 对象 + 收件人 + 时间窗”去重。本地模式只记录不外发。
-
-收件人（spec 0002）：该 Application 的 Owners 中有 email 的人（去重），按事件另加 Security/IT 邮箱与 Teams 频道；
-不再发给 Assignee 或 Technical Owner 联系邮箱。
+Critical / High 新问题立即提醒。Due soon 定义为到期前 3 个香港工作日，每日向 Application Owner 发送摘要；Overdue
+当天提醒 Application Owner 和 Security Admin。提醒通过 Teams 或邮件发送，并记录发送结果。打开提醒或页面不结束
+Response time，只有有效扫描确认 Done 才停止计时。
 
 ---
 
-## 11. 接口清单（spec 0002 后）
+## 11. 接口清单（v2 功能范围）
 
 | 方法 / 路径 | 用途 |
 |---|---|
-| `GET /api/config`、`GET /api/me` | 客户端配置、当前用户（`app_roles` 只含 `app_owner` / `auditor`） |
-| `GET /api/people?q=` | 人员选择（仅 Security Admin，用于指定 Owners；非管理员 403） |
-| `GET /api/overview?application_id=` | Overview：`kpis`（Open critical / high、Overdue、Due soon，无 official 应用时为 null）、`applications`（ApplicationPortfolioItem）、`run_health` |
-| `GET /api/run-health?application_id=` | 每条必需 workflow 最新默认分支 Run 的四步进度、Result（DQ 异常为 null）与最近 30 天最多 5 条异常 Run |
-| `GET /api/scan-runs/groups` | active required workflow 的匹配 Runs 按 Application 分组，返回 Portfolio + `matched` |
+| `GET /api/config`、`GET /api/me` | 当前用户、四角色、当前视角、页面访问组合和 Application Scope |
+| `GET /api/people?q=` | Dashboard Admin 在权限门户和 Application 配置中搜索用户 |
+| `GET /api/overview` | Overview 页面筛选（时间 / Application / 负责人 / 严重程度 / 状态）；核心指标、整改率、人均整改耗时、趋势、Application List、热点、AI 风险总结和 `run_anomalies`；响应不得含 Overview Run health 或 Pipeline 状态表 |
+| `GET /api/scan-runs/groups` | Findings 的 Scan Runs 总览；按 Application 汇总 CI / CD / UAT 最近 Run 与失败原因 |
 | `GET /api/scan-runs`、`GET /api/scan-runs/{id}`、`POST /api/scan-runs/{id}/replay` | Run 列表（`conclusion` CSV、`import_state` 分类、DQ、时间、`workflow_id` 与分页）、详情、重放；路径不变 |
-| `GET /api/findings`、`GET /api/findings/{id}` | Finding 列表（无 `assignee` 参数与字段）、详情（含 `owners`、历史 `assignments`） |
+| `GET /api/findings`、`GET /api/findings/{id}` | Finding 列表、筛选、排序与详情；Owner 从 Applications 调用同一详情但受 Scope 限制 |
 | `GET /api/findings/groups` | 按 Application 分组分页，接受 Finding 筛选，返回 `{ application: ApplicationPortfolioItem, matched }` |
-| `POST /api/findings/{id}/transition`、`/priority`、`/evidence`、`/retest`、`/exceptions`、`/merge`、`/split` | Finding 操作 |
-| `POST /api/findings/bulk` | 批量设优先级 / 请求复测（`assign` 已移除） |
-| `GET /api/exceptions`、`POST /api/exceptions/{id}/decision` | 例外审批 |
+| `POST /api/findings/{id}/priority`、`/work-note`、`/expected-completion` | 人工记录；不得直接写 To do / Done |
+| `POST /api/findings/bulk` | 批量更新负责人、Priority、工作说明或非生命周期处理信号；不得批量写 To do / Done |
+| `POST /api/security-gates/{id}/decision` | Dashboard Admin 安全门禁审批；理由必填，写审计，不改变 Finding State |
 | `GET/POST/DELETE /api/saved-views` | 保存视图 |
 | `GET /api/applications` | ApplicationPortfolioItem 列表 |
-| `GET /api/applications/remediation-board`、`GET /api/applications/{id}/remediation-lanes/{lane}` | 分 App 三 lane 看板与 lane 内风险顺序分页 |
-| `GET /api/applications/owner-workloads` | 按 Owner / Owner 组合聚合的工作量 |
-| `GET/PATCH /api/applications/{id}` | Application 详情与维护 |
-| `PUT /api/applications/{id}/owners` | `{ row_version, owner_oids }` 指定 1–2 位 Owner（仅 Security Admin）；404 / 403 / 422 / 409；审计 `application.owners_changed` |
-| `GET /api/reports`、`GET /api/reports/{key}` | 报表与导出 |
-| `GET /api/audit-events` | 审计查询 |
-| `GET /api/system/health` | Overview 徽标：最后同步时间与健康状态 |
+| `GET /api/applications/remediation-dashboard` | Owner 当前工作概览、Application 列表、最近扫描与 CI / CD / UAT 摘要、集中整改机会；`application_id` 可重复以支持多选（ADR 0024 第五轮，Proposed）；指标为所应用 Application 的合计，看板按 Application 分节返回（ADR 0024 第六轮，Proposed） |
+| `GET /api/applications/remediation-board`、`GET /api/applications/{id}/remediation-lanes/{lane}` | 分 App 两 lane（To do / Done）看板与 lane 内风险顺序分页 |
+| `POST /api/applications/{id}/remediation-package` | 对该 Application 的单个或选中 Finding 生成整改包；生成时重新校验 Scope，记录下载人、范围与校验值 |
+| `GET/PATCH /api/applications/{id}` | Application 详情；仅 Dashboard Admin 维护名称、重要程度、Owner、Repository、Workflow、通知对象和扫描周期 |
+| `PUT /api/applications/{id}/sla-policy`、`PUT /api/applications/sla-policy` | 应用 SLA 设置：单个或批量（Dashboard Admin、IT Head、Security Admin）；`row_version`、原因必填、批量全部成功或全部失败，每个 Application 写 `application.sla_policy_changed`（ADR 0024 D13，Proposed）。第五轮评审后界面只调用批量接口；单个接口无界面入口，去留见 Spec 0011 未决（建议删除） |
+| `PUT /api/applications/{id}/owners` | `{ row_version, owner_oids }` 指定 1–2 位 Owner（仅 Dashboard Admin）；404 / 403 / 422 / 409；审计 `application.owners_changed` |
+| `GET /api/reports`、`GET /api/reports/{key}` | 报表与导出；报告视图的周期对比与整改效率；导出写审计、不生成快照（ADR 0024 第六轮，Proposed，取代第五轮的已保存快照与「导出」快照）；Application Owner 按其 Scope 过滤，范围外 `application_id` 返回 404（ADR 0027，Proposed） |
+| `GET /api/audit-events` | 审计查询；按时间、操作人、事件类型（六类）与内容筛选，返回每日与按类型计数（ADR 0024 第五轮，Proposed）；Application Owner 只返回本人 Application 的事件与本人执行的事件（ADR 0027，Proposed） |
+| `GET /api/system/health` | 平台健康检查；不形成 Overview Run health 或 Pipeline 状态模块 |
 | `POST /api/webhooks/github` | Webhook（本地关闭） |
 | `GET /health/live`、`GET /health/ready` | 健康检查 |
 
-已删除（返回 404，ADR 0013 / 0014）：`POST /api/findings/{id}/assign`、bulk `assign`、`/api/admin/sync-status`、
+已删除或按 spec 0008 退役（返回 404）：`POST /api/findings/{id}/assign`、`/transition`、`/retest`、bulk `assign` / `retest`、`/api/admin/sync-status`、
 `/api/admin/sync`、`/api/admin/jobs`、`/api/admin/jobs/{id}/retry`、`/api/admin/backup`、`/api/admin/audit-chain`、
 `/api/admin/holidays`。审计链校验改用 CLI `verify-audit-chain`（Worker 每日自动执行）。
 
-`ApplicationPortfolioItem`：`id`、`name`、`status`、`tracking_mode`、`owner_migration_required`、`owners[]`、
-`progress_30d { completed, total, rate }`、`open_critical`、`open_high`、`open_medium`、`backlog`、`overdue`、
-`sla { met, total, rate }`（90 天）、`closed_30d`、`scans { healthy_required, required_total, runs_30d, freshness }`、`row_version`。
-口径见 §6.1，完整契约见 [spec 0002](specs/0002-management-portfolio.md)。
+`ApplicationPortfolioItem` 至少包含：Application 名称与重要程度、Owners、最近扫描、CI / CD / UAT 摘要、To do、
+Critical / High / Medium / Low、Due soon、Overdue、整改率、人均整改耗时和 `row_version`。DQ 异常位置显示状态，不显示伪 0。
 
 ---
 
@@ -672,52 +779,92 @@ Risk Acceptance 即将到期 / 已到期、Workflow Stale、Missing Artifact、D
 |---|---|---|---|
 | G1 | GitHub 只支持 App 凭据，App 未安装 → 本地无法定时下载 Artifact | 核心功能不可用 | P0 |
 | G2 | 本地库是 demo 合成数据 | 与真实数据混用会污染 KPI 和审计 | P0 |
-| G3 | `SSCC_AUTH_MODE=none` 未限制在 dev / test | 误配到 UAT / Production 时任何人都是 Security Admin | P0 |
+| G3 | `SSCC_AUTH_MODE=none` 未限制在 dev / test | 误配到 UAT / Production 时任何人都是 Dashboard Admin | P0 |
 | G4 | Worker 没有开机自启 / 崩溃重启（Windows 本机） | 停机超过 7 天永久丢失结果 | P1 |
 | G5 | SQLite 缺少只追加触发器 | 审计和历史可被直接 SQL 篡改（事后可被哈希链发现） | P1 |
 | G6 | ~~无备份命令和每日备份~~ 已实现（`worker backup` + 每日调度；产品内入口按 ADR 0013 删除） | — | 已关闭 |
-| G7 | ~~无 System / Data Sync 页面~~ spec 0001 实现后，System 页已按 ADR 0013 删除；可观测性靠 Overview 徽标、Run health 与 Worker 日志 / CLI | — | 已关闭 |
+| G7 | ~~无 System / Data Sync 页面~~ spec 0001 实现后，System 页已按 ADR 0013 删除；运维靠健康检查、Worker 日志和 CLI，业务运行异常在 Overview 提示 | — | 已关闭 |
 | G8 | 数据库 URL 为相对路径 | 不同目录启动会读写不同的库 | P2 |
 | G9 | 停机恢复后 reconcile 只回看 48 小时 | 依赖当日一致性检查才补齐 7 天 | P2 |
 | G10 | `docker-compose.yml` 使用命名卷 `/data/sscc.db`，与 `backend/sscc-dev.db` 不是同一个库 | 两种启动方式数据不一致 | P2 |
 | G11 | SQLite 忙等待超时未显式配置 | 并发写时可能 `database is locked` | P2 |
-| G12 | Application / Workflow 注册无页面，只能 CLI | 接入新应用门槛高 | P2 |
-| G13 | ~~免登录模式下 Findings 默认视图 “My open” 无意义~~ 已关闭：Findings 默认 Open 并按 Application 分组（spec 0002） | — | 已关闭 |
+| G12 | Dashboard Admin 尚无 Application / Workflow 注册与配置页面，只能 CLI | 不满足 v2 Applications 配置要求 | P1 |
+| G13 | 当前 Findings 已被改造成纯 Run Monitoring，缺少最新需求要求的 Finding 列表与批量更新 | 主要问题管理入口缺失 | P0 |
 | G14 | 公司假期无维护入口（`/api/admin/holidays` 已删除），只能保留现有数据与内置香港日历 | 新增公司假期需新的受控 CLI | P3 |
 | G15 | dead-letter 任务无产品内可视化与重试（System 页已删除） | 只能通过 Worker 日志与 CLI 发现、处理 | P3 |
 | G16 | 存量库升级需按顺序执行 `alembic upgrade 0003` → 迁移 CLI → 处理被标记的应用 → `alembic upgrade head`（附录 B） | 顺序错误时 `0004` 守卫拒绝执行 | P1（一次性） |
+| G17 | Applications 尚无整改包入口，也未完整呈现“后续有效扫描确认 Done、异常扫描不能完成”的反馈 | Owner 整改闭环不完整 | P0 |
 
 ---
 
-## 14. 待决策事项
+## 14. 假设与待决策事项
+
+### 14.1 需要验证的假设
+
+| # | 假设 | 若不成立的影响 | 验证方式 |
+|---|---|---|---|
+| A1 | 已登记 workflow 会持续产出符合 Registry 契约的 SARIF / JSON Artifact | Run 无法稳定导入，KPI 不可信 | 用真实 Run 做输入契约与原始数/解析数对账 |
+| A2 | Worker 能在 GitHub Artifact 7 天过期前运行并完成下载 | 原始证据永久丢失 | 确定常开运行位置，并做停机恢复演练 |
+| A3 | 每个 active / official Application 都能确定 1–2 位有效 Owner | 责任和访问 Scope 无法落地 | 上线前完成 Owner 清单签署与权限测试 |
+| A4 | 每个 workflow / job 能稳定映射到一个 Scan Series，并声明 Asset Scope、target 与 scanner coverage | 空结果可能错误关闭其他 Series 的 Finding，或永久形成 blocker | 用 spec 0009 多 Series 正反例验证；范围未知时不改变状态 |
+| A5 | Run `completed_at + run identity` 足以确定 Series 内事件顺序 | 乱序导入可能误算状态和 Response cycle | 对跨 Series 交错、迟到、重放与 Projection Correction 做属性测试 |
+
+### 14.2 待决策事项
 
 | # | 问题 | 选项 | 建议 |
 |---|---|---|---|
 | D1 | 本地模式用哪种 GitHub 凭据？ | Fine-grained PAT / 尽快安装 GitHub App | 先用 PAT 打通本地同步，生产仍用 App |
 | D2 | 现有 demo 库怎么处理？ | 改名为 `sscc-demo.db` 留作演示，重建干净的 `sscc-dev.db` 并导入真实 Registry / 保留 demo 并叠加真实数据 | 前者；后者会混淆数据，不可接受 |
-| D3 | In-source suppression（`nosemgrep`）如何处理？ | 继续作为 Finding 追踪直到批准 False Positive / 导入时给不同初始状态 | 由 Security/IT 决定（[input-contract.md](input-contract.md) §4.1） |
 | D4 | 本地模式是过渡还是长期？ | 过渡到 Azure / 长期本地 | 影响 G4–G7 的投入深度 |
 | D5 | Worker 跑在哪台机器？ | 个人电脑 / 常开的服务器或 VM | 常开机器；个人电脑关机超过 7 天会丢数据 |
 | D6 | 本地是否需要多人访问？ | 仅本机 / 局域网多人 | 多人访问必须开启 Entra 登录，不能用免登录模式 |
 | D7 | 本地是否外发通知？ | 仅记录 / 开启 Teams webhook | 先仅记录 |
+
+### 14.3 已决事项
 
 已决（spec 0002，2026-11-04）：
 
 | # | 问题 | 决定 |
 |---|---|---|
 | R1 | 责任人模型 | Application Owners（1–2 人）取代 Finding 分派与 Assignee 角色（ADR 0014） |
-| R2 | 导航与 System 页 | 四个导航页；Scan Runs 并入 Findings；System 页与手动管理端点删除（ADR 0013） |
+| R2 | 导航与 System 页 | 四个业务页；Scan Runs 是 Findings 内的模块；System 页与手动管理端点删除（ADR 0022） |
 | R3 | Critical / High / Medium 用哪个优先级 | 当前 Business Priority，未 Triage 时用 Scanner Severity 暂代；Run Result 用 Scanner Severity |
-| R4 | Overview 统计范围 | 只统计 official 应用；显式选择的 dry-run 应用可查看但不进入组合 KPI |
+| R4 | Overview 范围 | 只显示问题、整改、趋势、Application、热点、AI 总结与运行异常；不显示 Run health 表或 CI / CD / UAT Pipeline 状态 |
 | R5 | 无法映射 Owner 的应用 | 标记 `owner_migration_required`，仅管理员处理；active / official 应用全部处理前不执行 Schema 清理 |
 | R6 | 公司假期维护 | 现有数据与内置香港日历保留，不提供产品内维护入口（G14） |
-| R7 | Reports & Audit | 保留；Finding 明细用 Owners 替代 Assignee，审计中历史 Assignment 事件保留 |
+| R7 | Reports & Audit | 仅 Dashboard Admin、IT Head、Security Admin；周期报告、快照、导出和审计记录（ADR 0027 Proposed：Application Owner 亦可访问本人 Application；ADR 0024 第六轮 Proposed：报告快照库移出范围） |
+| R8 | SSCC 与工程任务系统边界 | 不判断 PR / commit / Work Item 是否修复问题；Evidence 可展示但不驱动状态；GitHub 只读且不需要 PR 自动关联（ADR 0020） |
+| R9 | 状态模型 | Finding 只有 To do / Done 两态；没有独立 Review / In progress / Verifying 状态轴（ADR 0020） |
+| R10 | 自动 Done | 任一 active Series Binding 最新有效快照仍出现即 To do；所有 active、曾发现该 Fingerprint 的 Series 都有更新且有效的 absent 快照才 Done |
+| R11 | 响应时间 | 只计算本轮首次聚合 present 到所有 active bindings 首次 all-clear；再次出现开始新 cycle |
+| R12 | Overview 周期 | 本月、14 天、本周或自选时间；整改率与人均整改耗时按 §6.1，指标显示环比 |
+| R13 | 通知 | Critical / High 新问题立即提醒；Due soon 每日摘要给 Owner；Overdue 当日提醒 Owner 和 Security Admin |
+| R14 | 角色与入口 | Dashboard Admin、IT Head、Security Admin、Application Owner 四角色；Auth Gateway 独立于四个业务页面 |
+| R15 | Fingerprint 身份 | 单一位置级 `Rule + Finding + Location`；Source / Pipeline / Run / time 不参与；不同规范化 Location 是不同 Finding（ADR 0021） |
+| R16 | Fingerprint 切换 | 首个真实生产导入前直接替换当前 v1、重建合成数据，不保留旧 mapping，不允许旧新算法混用 |
+| R17 | 乱序 Run | 按事件时间重算；Observation / 原事件不改写，追加 `projection_corrected` 并 supersede 旧投影 |
+| R18 | Findings 边界 | Findings 同时承载 Finding 管理和 Scan Runs；不再将页面改名或收敛为纯 Run Monitoring |
+| R19 | Applications 边界 | 仅 Dashboard Admin 与 Application Owner；Owner 只看自己负责的 Application，三条 Pipeline 仅在此显示精简摘要 |
+| R20 | 首期 Application | Datafabric2、Intelligence Hub、Gold Bar management system |
 
 ---
 
-## 15. 验收标准
+## 15. Release
 
-### 15.1 本地数据同步
+| 阶段 | 范围 | 进入下一阶段的条件 |
+|---|---|---|
+| v2 功能对齐 | Spec 0010：Auth Gateway 四角色、四页权限包、Overview / Findings / Applications / Reports & Audit 最新范围、整改包 | §16.2–§16.4 通过；Overview 无 Run health / Pipeline 状态，Findings 与 Applications 边界符合 §6 |
+| 状态与身份 | Spec 0009：Source-independent Fingerprint、多 Scan Series 两态生命周期与单一 Response time | §16.5 通过；三元组身份、Series 聚合、乱序、DQ 和一次性重建完成 UAT |
+| 生产推广 | Azure SQL / Blob / Queue、Entra SSO、GitHub App、Teams / Email、受控运维 | Threat model、备份恢复、权限负测、两周 UAT 和上线审批通过 |
+| 后续 | 多 Application 自助接入、受控公司假期 CLI、dead-letter 可视化等 | 另开 spec，不阻塞首版价值验证 |
+
+首版明确不包含：执行扫描、写 GitHub、自动改代码、单一安全总分和完整 Job 日志。未在 §6 或 Spec 0010 列出的旧提案不进入 v2 功能范围。
+
+---
+
+## 16. 验收标准
+
+### 16.1 本地数据同步
 
 1. 配置凭据并启动 Worker 后，15 分钟内三条 workflow 最近 48 小时的 Run 全部入库，Artifact 落盘并记录 SHA-256。
 2. CI Run 的原始记录数 = 导入 Observation 数（真实样本 20 = 20）。
@@ -730,22 +877,45 @@ Risk Acceptance 即将到期 / 已到期、Workflow Stale、Missing Artifact、D
 9. 对只追加表执行 `UPDATE` / `DELETE` 被数据库拒绝。
 10. 用只读 SQL 能查询到与页面一致的数据；Overview 显示最后刷新时间与同步健康状态。
 
-### 15.2 产品 MVP
+### 16.2 产品 MVP
 
-沿用[实施计划](plan/implementation-plan.md) §20，按 1.2 口径调整：四个导航页面（Overview、Findings、Applications、
-Reports & Audit）与详情钻取可用；SLA、审批、证据、复测、关闭、重开可用；每个 active / official Application 有 1–2 位 Owner；
+沿用[实施计划](plan/implementation-plan.md) §20，按 1.4 口径调整：四个导航页面（Overview、Findings、Applications、
+Reports & Audit）与详情钻取可用；SLA、审批、证据、To do / Done 与再次出现可用；每个 active / official Application 有 1–2 位 Owner；
 导出与审计一致；未授权用户无法读取或导出其他 Application 数据；两周 UAT 签署。
 
-### 15.3 管理者视角改版
+### 16.3 v2 页面与权限（spec 0010）
 
-以 [spec 0002](specs/0002-management-portfolio.md) 「验收标准」1–18 条为准，要点：
+1. SSO 识别四角色，多角色可切换视角；页面导航、API、下载和导出使用同一 Scope；越权不返回业务数据。
+2. Dashboard Admin / IT Head / Security Admin 默认进入 Overview；Application Owner 默认进入 Applications。
+3. 四个业务页面各有一条页面筛选，修改一页的筛选不改变其他页面；钻取只把来源页条件作为目标页初始值。Overview 具备 §6.1 九个模块，且 DOM、API 响应和导出均不含 Run health 表或 CI / CD / UAT 三条 Pipeline 状态。
+4. Overview 的运行异常提示只显示失败、长期未运行、解析失败或结果不完整，并可进入授权范围内的 Run 详情。
+5. Findings 保留 Finding 列表、筛选排序、允许的人工字段和批量更新，并包含 Scan Runs 总览、四阶段处理状态、Run Detail 与 Replay；不显示整改包入口。
+6. Applications 只对 Dashboard Admin 和 Owner 可见；Owner 只见自己 Application，列表可显示最近扫描和 CI / CD / UAT 摘要，并在本页或 Application Detail 使用整改包和查看整改完成反馈。
+7. Reports & Audit 对 Dashboard Admin、IT Head、Security Admin 可见，并对 Application Owner 开放本人 Application 的报告与审计（ADR 0027，Proposed）；报告视图不显示指标带，导出与报告视图筛选、审计 Scope 和页面一致；报告 / 审计两个视图按 8 : 4 网格对齐（ADR 0024 第五轮，Proposed）；报告视图没有快照库，导出只写审计（ADR 0024 第六轮，Proposed）。
+8. Dashboard Admin 可在独立 Auth Gateway 管理角色 / 页面组合，并在 Applications 管理 Application / Owner / Workflow 配置；所有变更写审计。
 
-1. Owners 1–2 人校验、并发 409、审计；新增 / 移除 Owner 后权限立即生效 / 失效；Assignee、member group、旧 app_owner 授权不再授权。
-2. 迁移 CLI 保留 StatusHistory、Assignment 与审计链，dry-run 不落库，重复执行无变化。
-3. 30 d progress 覆盖期初 Open、期间新增、关闭、重开、0 分母、例外状态；Medium、SLA、Scans 数量正确；DQ 异常 Run 不返回伪 0。
-4. 导航不含 Scan Runs、System；Overview 只有三个模块；Findings 默认 Open、按 Application 分组、无 Assign UI；
-   双 Owner 应用在 Owner 工作量中只统计一次；DQ 异常显示 `⊘ Not counted`；旧 Scan Run 地址重定向正确。
-5. 已删除的 Assign / System 管理端点返回 404；`/api/system/health` 与 Worker CLI 可用；Alembic 升降级通过。
+### 16.4 整改与报告功能（spec 0010）
+
+1. 整改率严格按 `本期 Done ÷（期初 To do + 本期首次出现 + 本期再次出现）`，0 分母显示 `—`。
+2. 人均整改耗时 = 各负责人本期 Done Finding 的整改耗时之和 ÷ 本期有 Done Finding 的负责人人数；单个 Finding 的整改耗时从本轮首次发现到有效扫描确认 Done，双负责人各计一次；未 Done 显示 Age，不以 0 计入；没有 Done 显示 `—`。
+3. To do / Done 不可人工修改；Priority、预计完成时间、工作说明和处理中信号可审计修改。
+4. 整改包只从 Applications / Application Detail 生成，包含 §6.5 固定文件；权限在生成时重新校验，包内无 Secret、Token、完整代码仓库或未脱敏内容。
+5. Owner 修改代码后无需上传完成材料；有效扫描仍出现时保持 To do，全部 active bindings 确认消失后才 Done，数据缺失、失败或解析异常不能误判完成。
+6. Critical / High、Due soon、Overdue 通知符合 §10.4；所有时间显示 HKT。
+7. 首期三项 Application 均可在授权页面查看；Overview Application 筛选与 Applications Owner Scope 结果一致。
+
+### 16.5 Source-independent Fingerprint 与多 Series 两态生命周期（spec 0009）
+
+1. Fingerprint 严格由规范化 `Rule + Finding + Location` 生成，不含 Source / Pipeline / Run / time；不同非等价 Location 是不同 Finding。
+2. 相同 Asset Scope 的同一三元组跨 Pipeline / scanner 只产生一个 Finding；不同 Asset Scope 不合并。
+3. 任一 active Series Binding 最新有效快照仍出现即 To do；所有 active bindings 都有更新且有效的 absent 快照才 Done；Done 后再次出现重新 To do。
+4. Applications 与 Application Detail 只展示 To do / Done 两个 lane，无 In progress、Verifying、拖拽或手工状态操作。
+5. DQ 异常、身份歧义、未完整导入、copy / reference、Not Applicable、Skipped、Missing Artifact 或范围未知均不改变状态。
+6. Stale / Missing Series 不会自动退出；只有 Registry 明确 retired / replaced 后才解除阻塞。
+7. 乱序 Run 按完成时间投影；必要时追加 Projection Correction，重放、重试和并发均幂等。
+8. Response time 等于本轮首次聚合 present 到全部 active bindings 首次 all-clear；未 Done 显示 Age，不显示 0。
+9. 直接替换后数据库不存在旧新两种 v1 material，raw record、Observation、Finding、cycle 和审计链全部对账。
+10. GitHub App 只有 Metadata / Actions Read 权限；SSCC 不读取 PR 来判断修复，也不写 GitHub。
 
 ---
 
@@ -792,7 +962,7 @@ uv run python -m sscc.worker migrate-ownership --apply  # 执行；仍有 blocki
 3. `uv run python -m sscc.worker migrate-ownership` —— dry-run，检查 `owners.unresolved` 与 `blocking`。
 4. `uv run python -m sscc.worker migrate-ownership --apply` —— 映射 Owners、`assigned` → `in_remediation`、结束 Assignment、
    撤销 `assignee` / `app_owner` 授权、修正 Saved View。
-5. 启动 API，Security Admin 在 Applications 页为被标记 `Owners required` 的应用指定 Owners。
+5. 启动 API，Dashboard Admin 在 Applications 页为被标记 `Owners required` 的应用指定 Owners。
 6. `uv run alembic upgrade head` —— `0004` 删除旧 assignee / owner 字段；仍有 `assigned` Finding、未经迁移 CLI 处理的应用
    或 blocking 应用时拒绝执行。
 7. 执行 `verify-audit-chain` 确认审计链完整。
@@ -802,8 +972,8 @@ uv run python -m sscc.worker migrate-ownership --apply  # 执行；仍有 blocki
 
 ## 附录 C：参考文档
 
-- 设计决策：[docs/adr/](adr/)（本版相关：[ADR 0013](adr/0013-management-information-architecture.md)、[ADR 0014](adr/0014-application-ownership-replaces-assignment.md)）
-- 实施 spec：[docs/specs/](specs/)（本版：[spec 0002](specs/0002-management-portfolio.md)）
+- 设计决策：[docs/adr/](adr/)（本版相关：[ADR 0023](adr/0023-application-remediation-actions.md)、[ADR 0022](adr/0022-v2-page-boundaries-and-access.md)、[ADR 0014](adr/0014-application-ownership-replaces-assignment.md)、[ADR 0021](adr/0021-source-independent-occurrence-fingerprint-and-series-state.md)）
+- 实施 spec：[docs/specs/](specs/)（本版：[spec 0010](specs/0010-v2-functional-scope-and-page-access.md)、[spec 0009](specs/0009-source-independent-fingerprint-and-series-state.md)）
 - 字段字典：[field-dictionary.md](field-dictionary.md)
 - 权限矩阵：[rbac-matrix.md](rbac-matrix.md)
 - 运维模型与 Runbook：[operations-model.md](operations-model.md)、[runbooks/](runbooks/)

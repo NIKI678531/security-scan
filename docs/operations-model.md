@@ -6,19 +6,20 @@ Plan §16 (retention, backup, recovery), §17 (observability), §21 (responsibil
 
 | Party | Responsibilities | Primary tools |
 |---|---|---|
-| Security/IT | Risk policy, triage and Business Priority, closure, exception approval (FP; RA co-approval), Application Owners, SLA policy and HK holiday calendar, audit reviews, parser acceptance | SSCC UI, Reports & Audit |
+| Dashboard Admin | Roles and Application scope, Application Owners, Repository / Workflow configuration, Priority changes, Replay Run, security-gate approval and permission audit | Auth Gateway, SSCC UI |
+| Security Admin | Finding review, Business Priority, scan evidence, SLA follow-up and audit review | Overview, Findings, Reports & Audit |
 | Platform/IT | Azure runtime, GitHub App and webhook, monitoring and alerts, backup/restore drills, incident handling, releases | Azure Portal, `az`, worker CLI, runbooks |
-| Application Owner (1–2 per Application, set by Security/IT) | Application Registry data (contacts, repositories, environments), remediation plan and progress, starting remediation, PR/commit evidence, retest requests, evidence accuracy, RA co-approval; coordinates engineers outside SSCC | SSCC UI, GitHub |
-| Management/Auditor | Read-only oversight, monthly reports, compliance checks | Overview, Reports & Audit |
+| Application Owner (1–2 per Application, set by Dashboard Admin) | Review and remediate Findings for owned Applications, maintain work notes and expected completion, download remediation packages, coordinate engineers outside SSCC | Applications, GitHub |
+| IT Head | Portfolio oversight, periodic reports and compliance review | Overview, Findings, Reports & Audit |
 
 Recurring duties:
 
 | Cadence | Task | Owner |
 |---|---|---|
-| Daily | Review Overview **Run health** (DQ / failed runs, Not counted results) and Findings → expand the Application and workflow with Result / Imported / Data quality filters; check the Worker log for dead-lettered jobs; act per runbook | Platform/IT |
+| Daily | Review Overview run anomalies, then use Findings Scan Runs for CI / CD / UAT status, processing stage, DQ and history; check Worker logs for dead-lettered jobs and act per runbook | Platform/IT |
 | Daily (UAT) | GitHub ↔ SSCC reconciliation sheet (`uat/uat-script.md`) | Security/IT + Owner |
-| Weekly | Triage queue at zero "New" older than 1 business day; pending exceptions decided | Security/IT |
-| Monthly | Management report export; overdue and 30 d progress review with Owners (Applications → Owner remediation workload); access review of Application Owners and Entra groups | Security/IT |
+| Weekly | Review Critical / High, Due soon and Overdue Findings; clear pending security-gate decisions | Security Admin + Dashboard Admin |
+| Monthly | Export the period report; review overdue, remediation rate and response time; review roles and Application Scope | IT Head + Security Admin + Dashboard Admin |
 | Quarterly | Backup restore drill (`runbooks/backup-restore-drill.md`); alert test; GitHub App permission review | Platform/IT |
 | Every November | Load next year's HK holidays: update `sscc/findings/holidays.py`, release, run `sscc-seed --registry …` (`sla-policy.md` §6; no in-product entry, PRD G14) | Security/IT + Platform/IT |
 | Yearly | Threat model review; retention/destruction job approval | Security/IT + Platform/IT |
@@ -54,7 +55,7 @@ result (runbook `backup-restore-drill.md`).
 | Raw vs parsed difference | Σ(raw_count − parsed_count) | `parser.count_mismatch` (must be 0) |
 | Duplicate / merge / split ratio | `finding_links` by kind ÷ new Findings | SQL (UAT exit criterion) |
 | Notification success rate | `notifications.status` | SQL |
-| Open critical/high, overdue, due soon; per-Application 30 d progress, SLA met, scans | Overview KPIs and `Application remediation` matrix; Owner workload on Applications | UI / `GET /api/overview`, `GET /api/applications/owner-workloads` |
+| To do by severity, overdue, due soon, Done, remediation rate and response time | Overview KPIs / trends and Applications Owner work overview | UI / `GET /api/overview`, Applications APIs |
 | MTTR | Monthly management report | `GET /api/reports/monthly-management` |
 
 ### 3.2 Technical metrics

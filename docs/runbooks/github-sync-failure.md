@@ -1,7 +1,7 @@
 # Runbook: GitHub sync failure (webhook or reconciliation)
 
-**Triggers:** alerts `reconciliation-failing`, `webhook-signature-failures`, `job-backlog`; Overview shows
-workflows going Stale; notification `github_sync_failing`.
+**Triggers:** alerts `reconciliation-failing`, `webhook-signature-failures`, `job-backlog`; Overview shows a
+run anomaly and Findings Scan Runs shows stale / failed workflows; notification `github_sync_failing`.
 **Impact:** new scan runs are not ingested; dashboards age. No data is lost while GitHub still retains the
 runs/artifacts (check artifact retention in `../input-contract.md`).
 **Owner:** Platform/IT. Inform Security/IT if the outage exceeds 4 h.
@@ -56,5 +56,5 @@ Both are idempotent. For an outage longer than the lookback window, temporarily 
 ## Verify
 
 * `reconcile.completed` events every 15 minutes; `jobs.backlog.pending` trending to 0; no `dead` jobs.
-* Each required workflow's latest GitHub run is visible in Overview → Run health with DQ `Passed`.
-* Stale badges clear on Overview and Applications.
+* Each required workflow's latest GitHub run is visible in Findings → Scan Runs with DQ `Passed`.
+* The Overview anomaly clears; Applications scan summaries show the recovered status for authorised Owners.

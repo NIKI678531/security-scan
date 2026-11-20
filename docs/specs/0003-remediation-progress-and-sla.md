@@ -1,6 +1,6 @@
 # Spec 0003 — 整改进度、分 App 看板与 SLA 工作日策略
 
-* Status: Approved（2026-11-04）
+* Status: Superseded in page scope（2026-11-17；三 lane 与旧状态 / SLA 时钟由 [Spec 0008](0008-scan-presence-two-state-lifecycle.md) 取代，Applications 页面由 [Spec 0010](0010-v2-functional-scope-and-page-access.md) 取代；SLA 天数规则保留）
 * PRD: §6.1、§6.5、§10.3、§11 · ADR: [0015](../adr/0015-remediation-progress-board.md)
 * CONTEXT 新词: Remediation lane、Remediation board、Fix clock start
 
@@ -42,7 +42,7 @@
 | Applications | 删除 Owner workload 与表格；每个 App 一张大卡片，头部显示 App、Owner 彩色全名标签、进度、风险、scan health、next due；内部三个 lane 与 Jira 风格 Finding 小卡 |
 | Filters | Keyword、Application、Owner、Priority、Finding type、SLA、Clear；全部写 URL |
 
-Owner 色由 oid 稳定映射到 token 色槽；仅 Security Admin 可修改 Owners。小卡显示 Finding key、标题、Priority、具体 Status、Fix due、SLA/Overdue，点击进详情。超过 20 条显示 `View all N`。
+Owner 色由 oid 稳定映射到 token 色槽；当前 v2 仅 Dashboard Admin 可修改 Owners。小卡显示 Finding key、标题、Priority、具体 Status、Fix due、SLA/Overdue，点击进详情。超过 20 条显示 `View all N`。
 
 响应：≥1024 三 lane；681–1023 App 卡内部横向滚动；≤680 lane 纵向堆叠，页面无横向溢出。
 

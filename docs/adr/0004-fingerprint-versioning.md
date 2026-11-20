@@ -1,6 +1,6 @@
 # ADR 0004 — Versioned fingerprints
 
-* Status: Accepted
+* Status: Superseded for the pre-production v1 cut-over by [ADR 0021](0021-source-independent-occurrence-fingerprint-and-series-state.md)
 * Related: plan §7.2, §7.3; code `backend/sscc/ingestion/fingerprint.py`
 
 ## Context
@@ -37,3 +37,6 @@ Rules:
 * Unique constraint `(fingerprint_version, fingerprint)` on `findings` makes ingestion idempotent.
 * AI Review findings are the least stable; Phase 9 UAT explicitly measures duplicate/merge/split ratios
   (plan §17.1) before production.
+
+> 2026-11-13：ADR 0021 决定在首个真实生产导入前，以 `Rule + Finding + Location` 直接替换当前合成数据使用的
+> v1，不保留本 ADR 的旧 v1 components 或 v1→v2 mapping。本 ADR 仍解释旧实现，不再是当前目标规则。

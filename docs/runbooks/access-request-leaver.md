@@ -1,23 +1,23 @@
 # Runbook: Access request and leaver revocation
 
-Global roles and scoped auditors are granted through **Entra group membership** (preferred) or explicit `user_roles`
-grants (exceptions, recorded with `granted_by`). **Application Owners** (1–2 per Application) are set by a Security
-Admin on the Applications page (`PUT /api/applications/{id}/owners`, audited) — not through Entra groups (ADR-0014).
-The Assignee role is retired. SSCC never manages passwords. Owners are scoped to their Application(s) only.
+Dashboard Admin、IT Head and Security Admin roles are granted through Auth Gateway / Entra mapping or explicit audited
+`user_roles` grants. **Application Owners** (1–2 per Application) are set by Dashboard Admin on the Applications page
+(`PUT /api/applications/{id}/owners`, audited), not through Entra groups. The Assignee role is retired. SSCC never manages
+passwords. Owners are scoped to their Application(s) and Applications page only.
 
 ## Access request
 
 | Requested role | Approver | How granted |
 |---|---|---|
-| Security Admin | Security/IT Product Owner | Add to the `sscc-security-admin-<env>` group |
-| Management / Auditor (global) | Security/IT Product Owner | Add to `sscc-auditor-<env>` |
-| Management / Auditor (one Application) | Application business owner + Security/IT | Add to the Application's auditor group |
-| Application Owner | Application business owner + Security/IT | Security Admin edits the Application's Owners (max 2; the person must have signed in once so they exist in `people`, or be listed in the Registry `owners`) |
+| Dashboard Admin | Security/IT Product Owner | Assign Dashboard Admin in Auth Gateway |
+| IT Head | Dashboard Admin + Security/IT Product Owner | Assign IT Head page bundle and Application Scope in Auth Gateway |
+| Security Admin | Dashboard Admin + Security/IT Product Owner | Assign Security Admin page bundle and Application Scope in Auth Gateway |
+| Application Owner | Application business owner + Dashboard Admin | Dashboard Admin edits the Application's Owners (max 2; person exists in `people` or Registry `owners`) |
 
 Steps:
 
 1. Ticket with requester, role, Application(s), business justification, approver.
-2. Approver confirms in the ticket; Platform/IT (or the group owner) adds the user to the group.
+2. Approver confirms in the ticket; Dashboard Admin applies the role, page bundle and Application Scope in Auth Gateway, or updates Owners in Applications.
 3. User signs in to SSCC; verify `GET /api/me` / profile menu shows the expected role and Application scope.
 4. Group membership changes appear on the next token (sign-out/in or within the token lifetime ≤ 1 h). Owner
    changes take effect on the next request.
@@ -38,6 +38,5 @@ monthly.
 
 ## Periodic review (monthly)
 
-Export group memberships for all SSCC groups, `user_roles` grants and Application Owners (Applications →
-Owner remediation workload); owners confirm; remove stale entries.
+Export Auth Gateway role / page / Scope mappings, `user_roles` grants and Application Owners; owners confirm and stale entries are removed.
 Record the review in the audit trail (Reports & Audit → attach export to the review ticket).

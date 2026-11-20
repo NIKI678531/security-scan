@@ -1,161 +1,129 @@
-# UAT script — SSCC MVP with `datafabric2`
+# UAT script — SSCC v2 confirmed functional scope
 
-Plan Phase 9: two weeks (10 business days) in the **UAT** environment with Security/IT and the `datafabric2`
-Application Owner. Exit = every scenario below passes, daily reconciliation shows no unexplained difference,
-and the sign-off sheet (§5) is signed (plan §20).
+Authority: `docs/PRD.md`, `docs/specs/0010-v2-functional-scope-and-page-access.md`, and ADR-0022.
+This script validates only the confirmed v2 scope. It does not validate retired workflow-state or exception features.
+Steps that cite ADR 0024 / Spec 0011 layouts (Findings filter card, Bulk-edit SLA, Applications multi-select and lane fold, Reports & Audit views)
+follow review rounds 5–6 (2026-11-20, Proposed); Application Owner steps in Reports & Audit follow ADR 0027 (Proposed).
 
 ## 0. Preparation
 
 | Item | Done |
 |---|---|
-| UAT deployed at release tag `______`; alerts active; Teams/e-mail sandbox recipients configured | ☐ |
-| Test personas (Entra accounts in the UAT groups): **SA** Security Admin, **SA2** second Security Admin, **OW** and **OW2** the two `datafabric2` Application Owners, **OWX** Owner of another test Application `uat-other`, **EX** engineer with no SSCC role (former Assignee; holds a revoked `assignee` grant), **AU** global Auditor. Owners are set by SA on the Applications page (ADR-0014) | ☐ |
-| `datafabric2` registered (repos, three workflows, expected artifacts, `uat` environment) per `input-contract.md` | ☐ |
-| Test Application `uat-other` with one repository and seeded findings (for isolation tests) | ☐ |
-| Golden samples available (`input-contract.md` §5) for the offline scenarios | ☐ |
+| Release tag and UAT URL recorded | ☐ |
+| Test users prepared for Dashboard Admin, IT Head, Security Admin, and Application Owner | ☐ |
+| A multi-role user prepared to validate view switching | ☐ |
+| Datafabric2, Intelligence Hub, and Gold Bar management system test data available | ☐ |
+| CI/CD/UAT scan-run samples include success, failure, and processing-in-progress cases | ☐ |
+| Findings include each severity, overdue and due-soon examples, reopened findings, and GitHub links | ☐ |
 
-Record evidence (screenshots, request IDs, audit event IDs) for every step in the results column.
+Record screenshots, request IDs, and audit-event IDs in the result column.
 
-## 1. End-to-end scenarios (plan §19.3)
+## 1. Authentication and page access
 
-### E2E-01 New run creates new Findings
-| # | Step | Expected | Result |
+| ID | Step | Expected | Result |
 |---|---|---|---|
-| 1 | Trigger (or wait for) a `CI Security Build Pipeline` run on the default branch | Run appears in Overview → Run health and Findings → `datafabric2` → `CI Security Build Pipeline` within 15 min of completion; Run progress Artifact = done | |
-| 2 | Open the run | Every result file listed with parser version; raw count = parsed count per file; `dq_status = passed` | |
-| 3 | Applications → filter by Application and status **New** | New Findings appear in the To do lane with scanner severity and ack/fix due dates in HKT | |
-| 4 | Critical/High present? | `new_critical_high` notification delivered once to Teams/e-mail | |
+| AUTH-01 | Sign in as Dashboard Admin | Default page is Overview; Overview, Findings, Applications, Reports & Audit, and Auth Gateway are available | |
+| AUTH-02 | Sign in as IT Head | Default page is Overview; Overview, Findings, and Reports & Audit are available; Applications and Auth Gateway are unavailable | |
+| AUTH-03 | Sign in as Security Admin | Default page is Overview; Overview, Findings, and Reports & Audit are available; Applications and Auth Gateway are unavailable | |
+| AUTH-04 | Sign in as Application Owner | Default page is Applications; navigation shows Applications and Reports & Audit (ADR 0027, Proposed); only owned Applications and their Findings/details are visible; Overview, Findings, and Auth Gateway are unavailable | |
+| AUTH-05 | Sign in as a multi-role user | User can switch among views granted by the assigned roles without receiving additional permissions | |
+| AUTH-06 | Dashboard Admin changes a user's role/page bundle in Auth Gateway | Change is audited and takes effect according to session policy | |
+| AUTH-07 | Non-Dashboard Admin calls Auth Gateway or configuration APIs directly | Request is denied and audited | |
 
-### E2E-02 Same issue next day only adds an Observation
-| # | Step | Expected | Result |
+## 2. Overview
+
+| ID | Step | Expected | Result |
 |---|---|---|---|
-| 1 | Next daily/CI run with no code change | No new Finding for unchanged issues | |
-| 2 | Open a Finding from E2E-01 | Observation count +1, Last Seen updated, First Seen unchanged | |
-| 3 | Check notifications | No duplicate `new_critical_high` | |
+| OVR-01 | Open Overview | The page filter band offers time, Application, Owner, severity, and state | |
+| OVR-01a | Change the Overview filter, then open Findings, Applications and Reports & Audit from the navigation | Each page keeps its own filter; none of them picked up the Overview change | |
+| OVR-01b | Drill from an Overview KPI cell into Findings, then change the Findings filter | Findings starts from the Overview conditions; going back to Overview shows its filter unchanged | |
+| OVR-02 | Change filters | All Overview modules use the same filter scope | |
+| OVR-03 | Inspect KPI cards | Critical, High and Medium lead and are highlighted; Low, current To do, overdue count, period Done count, remediation rate, and remediation time per owner follow without highlight | |
+| OVR-04 | Change period to month, 14 days, week, and custom | Period Done and trend results follow the selected period | |
+| OVR-05 | Inspect trends | New, Done, open, and overdue trends are available by week/month | |
+| OVR-06 | Inspect Application List | Applications are ordered by importance and risk with drill-down links | |
+| OVR-07 | Inspect hotspots | Rule, CVE, component, and type hotspots are available with drill-down links | |
+| OVR-08 | Inspect AI risk summary | Summary is based on filtered data and its links open the supporting records | |
+| OVR-09 | Supply a run anomaly | Only the anomaly alert is shown on Overview; it links to Findings → Scan Runs | |
+| OVR-10 | Inspect the complete Overview page | No Run Health table and no CI/CD/UAT pipeline status cards or table appear | |
 
-### E2E-03 Fix → retest → close
-| # | Step | Expected | Result |
+## 3. Findings and Scan Runs
+
+| ID | Step | Expected | Result |
 |---|---|---|---|
-| 1 | SA triages a Finding and sets Business Priority (reason) | Status New → Triage; priority change recorded with reason; no Assign action anywhere | |
-| 2 | OW clicks *Start remediation*, adds PR evidence (https link) | Triage → In Remediation; evidence listed; audit events | |
-| 3 | OW2 requests retest (form + confirmation) | Ready for Retest; `ready_for_retest` notification to Security/IT and the Owners' e-mails | |
-| 4 | OW tries to close | Not offered in UI; direct API call → 403 | |
-| 5 | Next scan run without the issue / SA adds manual verification | Retest evidence present | |
-| 6 | SA closes with reason (confirmation dialog) | Closed; close blockers list empty beforehand; SLA `met` or `missed` shown | |
+| FND-01 | Filter and sort the Findings list | One filter card at the top: row 1 is time, Application, Owner, severity, state and SLA state; row 2 is search, quick views, Clear filters (shown only when a filter is set), More filters and Bulk-edit SLA; More filters adds scan type, workflow and first seen. Sort, Expand all and Export sit in the "Finding list" heading row; there is no separate list card between the summary and the groups | |
+| FND-01a | Inspect concentrated issues | Each Rule/CVE card shows name, Rule/CVE, Application count, To do and overdue counts and the Applications on one line, with no fix line; hovering or keyboard-focusing a card shows the fix and every affected Application; clicking a card filters the list | |
+| FND-01b | As Dashboard Admin, IT Head and Security Admin, open Bulk-edit SLA from the filter card; change one Application (select only it), then several | Due dates, overdue and due-soon counts update for every selected Application; one audit event per Application; no Application group header offers an SLA button, and a changed Application shows the read-only "SLA adjusted" marker to every role | |
+| FND-01c | Open Findings at 1280 and 1680 px wide | The first Application group is visible without scrolling; selecting Findings shows the bulk bar directly under the "Finding list" heading | |
+| FND-02 | Open a Finding | Detail shows source, location, evidence, lifecycle, SLA, work notes, GitHub links, and related runs | |
+| FND-03 | Change business priority or add a work note | Change is saved with actor/time and appears in the audit trail | |
+| FND-04 | Try to set To do or Done manually | No manual lifecycle control is offered; direct mutation is rejected | |
+| FND-05 | Ingest the same fingerprint again | Existing Finding remains To do and occurrence/last-seen information updates | |
+| FND-06 | Inspect Findings and Finding Detail actions | No remediation-package action is present | |
+| RUN-01 | Open Findings → Scan Runs | Each Application's latest CI/CD/UAT run time, status, result count, and failure reason are shown | |
+| RUN-02 | Open a processing run | Four stages are shown: receive report, parse, rule process, and write | |
+| RUN-03 | Open a run detail | Run metadata, stage result, failure reason, and finding-result trace are available | |
+| RUN-04 | Dashboard Admin replays an eligible failed run | Replay is confirmed, audited, and does not duplicate findings | |
+| RUN-05 | Non-Dashboard Admin attempts replay | Request is denied and audited | |
+| RUN-06 | Dashboard Admin records a security-gate decision | Decision and rationale are audited and visible in the relevant run detail | |
 
-### E2E-04 Closed issue reappears and is reopened
-| # | Step | Expected | Result |
+## 4. Applications
+
+| ID | Step | Expected | Result |
 |---|---|---|---|
-| 1 | Reintroduce the issue (test branch merged to default, or golden sample import) | Finding auto-**Reopened** (actor `system`), reopen count +1, previous closure history intact | |
-| 2 | Notifications | `finding_reopened` sent | |
-| 3 | SLA | New deadlines from reopen time | |
+| APP-01 | Sign in as an Application Owner | Current-work overview is scoped to owned Applications only | |
+| APP-01a | Apply one Application, then several, then all in the page filter | The KPI band sums exactly the applied Applications (the same set the board lists); its label reads "Remediation overview · App" for one, "· n applications" for several and has no suffix for all; with only not-onboarded Applications applied it shows `—` | |
+| APP-01b | Open the Application filter, tick and untick items, use the tri-state Select all / Clear all, then press Cancel, Esc and click outside; reopen and press Apply | Ticks change nothing on the page until Apply; Cancel, Esc and clicking outside discard the draft; with nothing ticked Apply is disabled with "Select at least one application"; after Apply the button reads "All applications", one or two names, or "n applications", and the KPI band, board, Application list and remediation opportunities contain only the applied Applications; applying all equals no filter; the URL repeats `application_id` | |
+| APP-01c | Drill from Applications into Findings with one Application applied, then with several | With one, Findings opens filtered to that Application; with several, Findings opens with all Applications | |
+| APP-01d | With two or three Applications applied, then with more than three, inspect the remediation board; use Expand all / Collapse all and each section toggle | There is no Application picker on the board; one section per applied Application, onboarded sections by risk and not-onboarded sections last with "Not onboarded" and Owner chips; with ≤ 3 applied every section opens, otherwise only the first; each section shows To do / Overdue / Done counts and its own Download package, and a package only contains that section's Findings | |
+| APP-01e | Expand and collapse lanes in one section, use the severity chips and Overdue only, click a severity KPI cell, then click an Application list row | Each lane first shows one card (most urgent To do, latest Done) and expands per section; severity chips and Overdue only apply to every section; the severity drill opens every section's To do lane; the row click opens and scrolls to that Application's section; Application Detail shows the same board as one always-open section | |
+| APP-02 | Inspect the Application list | Latest scan and CI/CD/UAT status are shown for owned Applications | |
+| APP-03 | Use the To do/Done board | Findings are grouped by scan-derived two-state lifecycle | |
+| APP-04 | Open a Finding from Applications | Same detail content is available within ownership scope | |
+| APP-05 | Generate a remediation package for one or more Findings in one owned Application | ZIP contains the confirmed Finding data, location/evidence, remediation guidance, AI prompt, manifest and checksums; generation and download are audited | |
+| APP-06 | As IT Head or Security Admin, call the Application-scoped package endpoint directly | Request is denied; no package action is available in Findings | |
+| APP-07 | Ingest a valid follow-up scan that still contains the Finding | Applications board keeps the Finding in To do | |
+| APP-08 | Complete valid follow-up scans for all active bindings without the Finding | Applications board moves the Finding to Done from scan evidence | |
+| APP-09 | Supply missing data, a failed scan, parse failure or DQ failure instead of a valid result | The Finding does not move to Done; the blocker/status is shown rather than a zero or completion | |
+| APP-10 | Reintroduce a Done fingerprint in a later valid scan | Finding returns to To do and the recurrence is auditable | |
+| APP-11 | Inspect remediation opportunities | Centralized opportunities are derived from the Owner's scoped findings | |
+| APP-12 | Open another Owner's Application or package endpoint by URL/API | Access is denied and audited | |
+| APP-13 | Dashboard Admin edits Application ownership/configuration | Change is saved and audited | |
+| APP-08 | Application Owner attempts configuration change | Request is denied and audited | |
 
-### E2E-05 Risk Accepted expires back to Triage
-| # | Step | Expected | Result |
+## 5. Reports & Audit
+
+| ID | Step | Expected | Result |
 |---|---|---|---|
-| 1 | OW2 requests Risk Accepted with expiry = tomorrow | Pending exception; expiry mandatory (try without → rejected) | |
-| 2 | OW approves only | Still pending (needs Security/IT) | |
-| 3 | SA approves | Status Risk Accepted; SLA paused | |
-| 4 | Requester-as-approver check: SA2 requests, SA2 tries Security approval | 403 (four-eyes) | |
-| 5 | After expiry (or `python -m sscc.worker sla-sweep` after expiry time) | Status Triage (actor `system`); `risk_acceptance_expired` notification | |
+| RPT-01 | Dashboard Admin, IT Head, and Security Admin open Reports & Audit | Reports and audit records are available; the page head has the Reports / Audit switch and, on Reports, CSV and PDF | |
+| RPT-02 | Application Owner opens Reports & Audit from the navigation (ADR 0027, Proposed) | The page opens; Application and Owner options list only owned Applications; Period comparison and Remediation pace count only owned Applications | |
+| RPT-03 | Export a report and compare it with the page | Export uses the Reports page filters, timezone, and lifecycle definitions; the Reports view shows no KPI band; the toast reads "Export matches the current filters and is audited"; an export event appears in the Audit view; no snapshot is created | |
+| RPT-04 | Look for a snapshot library, snapshot comparison or periods-covered strip in the Reports view | None is present (removed in review round 6); there is no way to re-download a saved report snapshot | |
+| RPT-05 | Query audit history | Role/page changes, configuration, priority, replay, gate, and other privileged actions are attributable | |
+| RPT-06 | Inspect the Reports view layout at 1440 and 1280 px | Period comparison (8) and Remediation pace (4) form the only row under the filter band; the Audit view rows are also split 8 : 4; card edges line up and cards in a row have equal height | |
+| RPT-07 | Check Period comparison and Remediation pace against a manual count; switch the state filter to Done, then To do | Stacked bars, severity cells, dumbbell rows, remediation rate and days per owner match; Done hides the composition and the To do / Overdue rows; To do hides the Done row; no onboarded Application shows `—` | |
+| RPT-08 | As Application Owner, export CSV and PDF, then request another Owner's Application by URL/API (report, export and audit `application_id`) | Exports contain only owned Applications and are audited; every out-of-scope request returns 404 and no business data | |
+| RPT-09 | Open the Audit view and filter by 7 / 14 / 30 days, actor, event type and text | No page filter band; event types are only Sign-in & access, Finding work, Packages, Exports, Reminders, Gate & replay; no scan-import rows; 12 rows with "Show 12 more" and "n events · append-only"; Audit activity columns and type bars follow the same filters and offer a data table | |
+| RPT-10 | As Application Owner, open the Audit view | Only events on owned Applications and events the Owner performed appear; other Applications' events and other people's sign-in / access events without an Application do not; the actor filter lists only actors from those events | |
 
-### E2E-06 Missing artifact is never shown as zero findings
-| # | Step | Expected | Result |
+## 6. SLA, data quality, and time
+
+| ID | Step | Expected | Result |
 |---|---|---|---|
-| 1 | Import the "missing artifact" golden sample (or a run whose artifact expired) | Run `dq_status = missing_artifact`; Overview → Run health shows DQ failed and Result `⊘ Not counted` (never 0) | |
-| 2 | Application page | Freshness not "fresh"; no "0 findings" claim for that workflow | |
-| 3 | Notifications / alerts | Platform/IT notified once; alert `ingestion-data-quality` fires | |
+| POL-01 | Validate Critical/High/Medium/Low findings | Due dates use 1/5/15/30 Hong Kong business days | |
+| POL-02 | Validate a finding three Hong Kong business days before due | It is marked due soon | |
+| POL-03 | Validate notifications | Critical/High notify immediately; due soon notifies Owner daily; overdue notifies Owner and Security Admin | |
+| POL-04 | Ingest a report that fails the data-quality gate | Processing fails closed and no partial lifecycle change occurs | |
+| POL-05 | Inspect displayed and exported timestamps | HKT is used consistently | |
+| POL-06 | Inspect GitHub data | Links/status are read-only; SSCC does not write to GitHub | |
 
-### E2E-07 Unsupported schema is quarantined and replayed
-| # | Step | Expected | Result |
-|---|---|---|---|
-| 1 | Import the "abnormal schema" golden sample | `unsupported_schema`; original artifact stored (hash shown); **no** Observations/Findings written | |
-| 2 | Deploy parser fix (or use corrected parser version in UAT) and SA replays with reason | Run re-processed; counts match; replay audited; repeated replay creates no duplicates | |
+## 7. Sign-off
 
-### E2E-08 Owner cannot read another Application
-| # | Step | Expected | Result |
-|---|---|---|---|
-| 1 | OWX (uat-other) opens Overview / Findings / Applications | Only `uat-other` data; Findings groups, Run health, Owner workload and KPIs exclude `datafabric2` | |
-| 2 | OWX opens a `datafabric2` Finding or Run URL / API ID directly | 404 | |
-| 3 | OWX exports CSV/PDF | Only `uat-other` rows | |
-| 4 | EX (revoked `assignee` grant) opens SSCC | No Application in scope; every Finding URL → 404 | |
-| 5 | AU (global auditor) | Read everything; every write action → 403 | |
+| Role | Name | Decision | Date | Notes |
+|---|---|---|---|---|
+| Dashboard Admin representative |  | Pass / Fail |  |  |
+| IT Head representative |  | Pass / Fail |  |  |
+| Security Admin representative |  | Pass / Fail |  |  |
+| Application Owner representative |  | Pass / Fail |  |  |
 
-### E2E-09 Sensitive evidence stays out of unauthorised exports
-| # | Step | Expected | Result |
-|---|---|---|---|
-| 1 | Add `restricted` evidence and a Secret finding to `datafabric2` | Secret shown masked only | |
-| 2 | OW, OWX, AU export Findings and closure-evidence report | No restricted evidence, no code snippets, no plaintext secrets; watermark `Internal Confidential`, generator, time, filters, coverage present | |
-| 3 | Open a CSV containing a title starting with `=` | Cell neutralised (`'=`) | |
-| 4 | Audit | Each export recorded with filters and row count | |
-
-### E2E-10 Duplicate webhooks do not duplicate data
-| # | Step | Expected | Result |
-|---|---|---|---|
-| 1 | GitHub App → Advanced → **Redeliver** a `workflow_run` delivery twice | Second/third delivery ignored (same delivery ID) | |
-| 2 | Send a webhook with a wrong signature (curl) | 401; alert counter increments | |
-| 3 | Run `python -m sscc.worker reconcile` after the webhook was processed | No duplicate run, artifact, observation or finding | |
-
-## 2. Additional checks
-
-| Check | Expected | Result |
-|---|---|---|
-| Semgrep regression: SARIF with 13 results whose severity is only in rule defaults | 13 Observations, all with severity (`severity_source = rule.defaultConfiguration.level`) | |
-| Preliminary PR results | PR run observations visible on the run, no official Finding, KPIs unchanged | |
-| DAST environment separation | Same ZAP alert in UAT and production → two Findings | |
-| Bulk actions | Only priority / retest offered; bulk assign and bulk close impossible via API | |
-| Application Owners | SA sets 1–2 Owners (Applications → Owners → Save); 3rd Owner blocked (`Max 2 owners`); stale page → 409 message; removed Owner loses access on next request; `application.owners_changed` audited | |
-| Owner workload | Two-Owner Application appears once as an Owner-group row; 30 d progress = Σcompleted / Σtotal | |
-| Navigation | Only Overview, Findings, Applications, Reports & Audit; `/scan-runs` and `/scan-runs/:id` redirect; `/system` → Not found | |
-| SLA / holidays | Finding discovered the day before a HK holiday gets the correct business-day deadline | |
-| Saved views and shareable URLs | URL filters reproduce the same list for another authorised user | |
-| Audit chain | `python -m sscc.worker verify-audit-chain` → OK | |
-| Tablet view | Overview and Finding detail readable; simple actions work | |
-
-## 3. Daily GitHub ↔ SSCC reconciliation (every UAT day)
-
-For each of the three workflows, compare the previous 24 h:
-
-| Date | Workflow | GitHub runs (completed) | SSCC runs | Artifacts GitHub / SSCC | Raw results (from SARIF/JSON) | SSCC observations | DQ issues | Difference explained? | Checked by |
-|---|---|---|---|---|---|---|---|---|---|
-| | CD Security Scan Release Pipeline | | | | | | | | |
-| | CI Security Build Pipeline | | | | | | | | |
-| | Daily UAT Security Scan and pentest pipeline | | | | | | | | |
-
-GitHub numbers: Actions tab / `gh run list -R csop-ai/datafabric2 --workflow <file> --created ">=YYYY-MM-DD"`;
-raw result counts: `jq '[.runs[].results | length] | add' file.sarif`, ZAP: `jq '[.site[].alerts[].instances | length] | add'`.
-Any unexplained difference is a UAT defect (Sev-1 if a finding was lost).
-
-## 4. Defect log
-
-| ID | Scenario | Description | Severity | Owner | Fixed in | Retested |
-|---|---|---|---|---|---|---|
-| | | | | | | |
-
-Exit requires: no open Sev-1/Sev-2 defects; Sev-3 accepted in writing.
-
-## 5. Sign-off
-
-| Acceptance criterion (plan §20) | Pass |
-|---|---|
-| Three `datafabric2` workflows' runs and artifacts import reliably | ☐ |
-| Successful, failed and gate-failed runs handled per rules | ☐ |
-| SARIF/JSON raw counts equal Observation counts | ☐ |
-| Severity resolved from the correct field or rule default | ☐ |
-| Data problems never shown as zero vulnerabilities | ☐ |
-| Duplicate runs/artifacts/webhooks not re-imported | ☐ |
-| Repeated findings form multiple Observations | ☐ |
-| Five top-level pages and detail drill-downs usable | ☐ |
-| SLA, RBAC, approvals, evidence, retest, close, reopen work | ☐ |
-| Teams/e-mail notifications and CSV/PDF exports work | ☐ |
-| Unauthorised users cannot read/export other Applications | ☐ |
-| Audit reconstructs all status, approval and export activity | ☐ |
-| Backup restore drill succeeded (date: ______) | ☐ |
-| No unaccepted Critical/High issues in SSCC itself | ☐ |
-
-| Role | Name | Signature | Date |
-|---|---|---|---|
-| Security/IT Product Owner | | | |
-| `datafabric2` Application Owner | | | |
-| Platform/IT Owner | | | |
-| UAT lead | | | |
+Exit criteria: all mandatory scenarios pass; no unexplained reconciliation difference remains; Overview contains neither Run Health nor CI/CD/UAT pipeline status; all sign-offs are recorded.

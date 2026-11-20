@@ -6,9 +6,16 @@
 | 编号 | 需求 | 状态 |
 |---|---|---|
 | [0001](0001-system-page.md) | System / Data Sync 页 | Done；页面与 `/api/admin/*` 已被 ADR 0013 取代（Worker 备份 / 校验与 `/api/system/health` 保留） |
-| [0002](0002-management-portfolio.md) | 管理者视角改版（Application Owners、组合统计、Findings 合并 Runs、删除 System 页） | Done（工单 1–9） |
-| [0003](0003-remediation-progress-and-sla.md) | 30 d 环形进度、分 App Finding 看板、C1/H5/M15/L30 工作日 SLA | Approved |
-| [0004](0004-workflow-run-monitoring.md) | Findings 按 Workflow 分组 Run 监测、Applications 折叠与 lane Load more | Approved |
+| [0002](0002-management-portfolio.md) | 历史管理者视角改版 | Done；页面范围由 spec 0010 取代 |
+| [0003](0003-remediation-progress-and-sla.md) | 历史 30 d 进度与看板；SLA 天数规则保留 | 页面范围由 spec 0010 取代 |
+| [0004](0004-workflow-run-monitoring.md) | Findings 内 Scan Runs 的查询与分组基础 | Partially superseded；页面范围由 spec 0010 取代 |
+| [0005](0005-event-driven-remediation-analytics.md) | 被否决的 Work Item / Release Manifest 与旧分析页方案 | Superseded；不实施 |
+| [0006](0006-scan-provenance-and-fingerprint.md) | CI / CD 扫描分层、Artifact 来源与旧 Fingerprint v2 方案 | Draft（Fingerprint / 状态由 spec 0009 取代） |
+| [0007](0007-automatic-github-remediation-linking.md) | 原 PR base/head 修复归因方案 | Superseded before approval（spec 0008） |
+| [0008](0008-scan-presence-two-state-lifecycle.md) | 扫描出现即 To do、消失即 Done；单一响应时间 | Approved（2026-11-10） |
+| [0009](0009-source-independent-fingerprint-and-series-state.md) | Source-independent `Rule + Finding + Location` Fingerprint；多 Scan Series 聚合状态与乱序纠错 | Approved（2026-11-13） |
+| [0010](0010-v2-functional-scope-and-page-access.md) | v2 四角色、页面权限、四页功能范围、Applications 整改包 / 完成反馈与首页 / Run 边界 | Approved（2026-11-18；ADR 0023 修订） |
+| [0012](0012-sign-in-and-access-onboarding.md) | 登录页与测试账号（ADR 0026，Proposed）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限 | Draft |
 
 ## 模板
 
