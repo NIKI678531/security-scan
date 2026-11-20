@@ -1,711 +1,577 @@
-// Mirrors backend/sscc/schemas.py - keep the two files in lockstep.
-// Datetimes are UTC ISO-8601 strings; dates are "YYYY-MM-DD".
+// API shapes (backend/sscc/api/*). Kept in one place so pages and tests share them.
 
-export type ISODateTime = string;
-export type ISODate = string;
+export type Severity = "critical" | "high" | "medium" | "low";
+export type AnySeverity = Severity | "info";
+export type Role = "dashboard_admin" | "it_head" | "security_admin" | "application_owner";
+export type PageKey = "overview" | "findings" | "applications" | "reports";
+export type Pipeline = "ci" | "uat" | "cd";
+export type FindingState = "to_do" | "done";
+export type SlaState = "done" | "overdue" | "due_soon" | "on_track" | "none";
+export type Kind = "dep" | "code" | "ai" | "secret" | "config" | "dast";
+export type StageState = "ok" | "fail" | "warn" | "na";
+export type AnomalyKind = "failed" | "parse" | "incomplete" | "stale";
+export type PipelineStatus = "ok" | "failed" | "not_counted" | "stale" | "none";
+export type AuditCategory = "access" | "work" | "package" | "export" | "notify" | "replay";
+export type OnboardingStatus = "onboarded" | "not_onboarded";
 
-export type Priority = "critical" | "high" | "medium" | "low" | "info";
-export type SlaState = "on_track" | "due_soon" | "overdue" | "paused" | "met" | "missed" | "none";
-export type Freshness = "fresh" | "stale" | "missing" | "dq_failed";
+export const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
+export const LEAD_SEVERITIES: Severity[] = ["critical", "high", "medium"];
+export const PIPELINES: Pipeline[] = ["ci", "uat", "cd"];
 
-export type FindingStatus =
-  | "new"
-  | "triage"
-  | "in_remediation"
-  | "ready_for_retest"
-  | "closed"
-  | "reopened"
-  | "false_positive"
-  | "risk_accepted"
-  | "duplicate"
-  | "invalidated";
-
-export type DQStatus =
-  | "pending"
-  | "passed"
-  | "passed_with_warnings"
-  | "missing_artifact"
-  | "unsupported_schema"
-  | "partial_import"
-  | "failed"
-  | "not_applicable";
-
-export type FindingType = "sast" | "dependency" | "secret" | "dast" | "ai_review";
-
-export interface Page<T> {
-  items: T[];
-  total: number;
-  page: number;
-  page_size: number;
-}
-
-// --------------------------------------------------------------------------- identity
-
-export interface MeOut {
-  oid: string;
-  name: string;
-  email: string | null;
-  global_role: string; // security_admin | auditor | none
-  app_roles: Record<string, string[]>; // application_id -> [app_owner|auditor]
-  capabilities: string[];
-  auth_mode: string;
-}
-
-export interface PersonOut {
-  oid: string;
-  name: string;
-  email: string | null;
-}
-
-/** An Application Owner (ADR 0014). */
-export interface OwnerOut {
-  oid: string;
-  name: string;
-  email: string | null;
-}
-
-export interface DevPersonaOut {
-  key: string;
-  name: string;
-  description: string;
-}
-
-export interface ClientConfigOut {
-  auth_mode: string; // "none" | "dev" | "entra"
+export interface AuthConfig {
+  mode: "entra" | "local_test" | "none";
+  raw_mode: string;
+  domain: string;
+  microsoft_enabled: boolean;
   environment: string;
-  entra_tenant_id: string | null;
-  entra_client_id: string | null;
-  entra_api_scope: string | null;
-  dev_personas: DevPersonaOut[];
+  session_hours: number;
 }
 
-// --------------------------------------------------------------------------- scan runs
-
-export interface DQMessage {
-  code: string;
-  level: "error" | "warning" | "info";
-  message: string;
-  file: string | null;
-}
-
-export interface ParseOut {
-  id: number;
-  file_path: string;
-  parser_name: string;
-  parser_version: string;
-  schema_id: string | null;
-  tool_name: string | null;
-  tool_version: string | null;
-  raw_count: number | null;
-  parsed_count: number | null;
-  status: string;
-  messages: Record<string, unknown>[];
-  parsed_at: ISODateTime;
-}
-
-export interface ArtifactOut {
-  id: number;
-  github_artifact_id: number;
+export interface ScopeApp {
+  id: string;
   name: string;
-  size_bytes: number | null;
-  sha256: string | null;
-  download_status: string;
-  download_error: string | null;
-  expired: boolean;
-  gh_created_at: ISODateTime | null;
-  gh_expires_at: ISODateTime | null;
-  parses: ParseOut[];
+  onboarding_status: OnboardingStatus;
+  onboarded_at: string | null;
 }
 
-export interface ScanRunOut {
-  id: number;
-  application_id: string;
-  application_name: string;
-  repository: string;
-  workflow_id: number;
-  workflow_name: string;
-  github_run_id: number;
-  run_number: number | null;
-  run_attempt: number;
-  html_url: string | null;
-  display_title: string | null;
-  event: string | null;
-  head_branch: string | null;
-  head_sha: string | null;
-  is_default_branch: boolean;
-  environment: string | null;
-  started_at: ISODateTime | null;
-  completed_at: ISODateTime | null;
-  status: string | null;
-  conclusion: string | null;
-  ingest_status: string;
-  artifact_status: string;
-  artifact_count: number;
-  raw_record_count: number | null;
-  imported_observation_count: number | null;
-  dq_status: DQStatus;
-  dq_summary: string | null;
-}
-
-export interface ScanRunDetailOut extends ScanRunOut {
-  actor: string | null;
-  pull_requests: Record<string, unknown>[];
-  dq_messages: DQMessage[];
-  artifacts: ArtifactOut[];
-  severity_counts: Record<string, number>;
-  new_finding_count: number;
-  can_replay: boolean;
-}
-
-export interface ReplayRequest {
-  reason: string;
-}
-
-export interface JobOut {
-  id: number;
-  kind: string;
-  status: string;
-}
-
-// --------------------------------------------------------------------------- findings
-
-export interface FindingOut {
-  id: number;
-  key: string;
-  title: string;
-  finding_type: FindingType;
-  scanner: string;
-  rule_id: string | null;
-  application_id: string;
-  application_name: string;
-  environment: string | null;
-  status: FindingStatus;
-  business_priority: Priority | null;
-  scanner_severity: Priority;
-  effective_priority: Priority;
-  first_seen_at: ISODateTime;
-  last_seen_at: ISODateTime;
-  ack_due_at: ISODateTime | null;
-  fix_due_at: ISODateTime | null;
-  sla_state: SlaState;
-  overdue_days: number | null;
-  location: string | null;
-  latest_pr_url: string | null;
-  latest_commit_sha: string | null;
-  observation_count: number;
-  row_version: number;
-}
-
-export interface ObservationOut {
-  id: number;
-  scan_run_id: number;
-  github_run_id: number;
-  run_url: string | null;
-  workflow_name: string;
-  head_branch: string | null;
-  head_sha: string | null;
-  observed_at: ISODateTime;
-  scanner: string;
-  tool_version: string | null;
-  parser_name: string;
-  parser_version: string;
-  source_record_key: string;
-  rule_id: string | null;
-  raw_severity: string | null;
-  severity_source: string;
-  normalized_severity: string;
-  title: string;
-  message: string | null;
-  file_path: string | null;
-  start_line: number | null;
-  end_line: number | null;
-  package_name: string | null;
-  package_version: string | null;
-  fixed_version: string | null;
-  endpoint: string | null;
-  http_method: string | null;
-  parameter: string | null;
-  evidence: Record<string, unknown>;
-  is_preliminary: boolean;
-  corrections: string[];
-}
-
-export interface StatusHistoryOut {
-  id: number;
-  from_status: string | null;
-  to_status: string;
-  actor: string;
-  reason: string | null;
-  created_at: ISODateTime;
-}
-
-export interface PriorityChangeOut {
-  id: number;
-  from_priority: string | null;
-  to_priority: string;
-  reason: string;
-  actor: string;
-  created_at: ISODateTime;
-}
-
-/** Legacy Finding assignment history (ADR 0014): read-only. */
-export interface AssignmentOut {
-  id: number;
-  assignee_oid: string;
-  assignee_name: string;
-  assigned_by: string;
-  started_at: ISODateTime;
-  ended_at: ISODateTime | null;
-}
-
-export interface EvidenceOut {
-  id: number;
-  type: string;
-  uri: string | null;
-  sha256: string | null;
-  description: string | null;
-  result: string | null;
-  visibility: string;
-  submitted_by: string;
-  created_at: ISODateTime;
-}
-
-export interface ExceptionDecisionOut {
-  approver: string;
-  approver_role: string;
-  decision: string;
-  comment: string | null;
-  created_at: ISODateTime;
-}
-
-export interface ExceptionOut {
-  id: number;
-  finding_id: number;
-  finding_key: string;
-  finding_title: string;
-  application_id: string;
-  type: string;
-  status: string;
-  reason: string;
-  requested_by: string;
-  expires_at: ISODateTime | null;
-  duplicate_of_key: string | null;
-  security_approved_by: string | null;
-  owner_approved_by: string | null;
-  decided_at: ISODateTime | null;
-  created_at: ISODateTime;
-  decisions: ExceptionDecisionOut[];
-  can_decide: boolean;
-  row_version: number;
-}
-
-export interface FindingLinkOut {
-  kind: string;
-  other_finding_id: number;
-  other_finding_key: string;
-  direction: "outgoing" | "incoming";
-  reason: string | null;
-  actor: string;
-  created_at: ISODateTime;
-}
-
-export interface FindingPermissions {
-  triage: boolean;
-  set_priority: boolean;
-  update_remediation: boolean;
-  submit_evidence: boolean;
-  request_retest: boolean;
-  close: boolean;
-  request_exception: boolean;
-  invalidate: boolean;
-  merge_split: boolean;
-}
-
-export interface FindingDetailOut extends FindingOut {
-  description: string | null;
-  recommendation: string | null;
-  cwe: string | null;
-  category: string | null;
-  component: string | null;
-  repository: string | null;
-  fingerprint: string;
-  fingerprint_version: string;
-  triaged_at: ISODateTime | null;
-  triaged_by: string | null;
-  confirmed_at: ISODateTime | null;
-  ready_for_retest_at: ISODateTime | null;
-  ready_for_retest_by: string | null;
-  closed_at: ISODateTime | null;
-  closed_by: string | null;
-  close_reason: string | null;
-  reopen_count: number;
-  duplicate_of_key: string | null;
-  risk_accepted_until: ISODateTime | null;
-  owners: OwnerOut[];
-  observations: ObservationOut[];
-  history: StatusHistoryOut[];
-  priority_changes: PriorityChangeOut[];
-  assignments: AssignmentOut[];
-  evidence: EvidenceOut[];
-  exceptions: ExceptionOut[];
-  links: FindingLinkOut[];
-  allowed_transitions: string[];
-  close_blockers: string[];
-  permissions: FindingPermissions;
-}
-
-export interface VersionedRequest {
-  row_version: number;
-}
-
-export interface TransitionRequest extends VersionedRequest {
-  to_status: string;
-  reason?: string | null;
-  confirm?: boolean;
-}
-
-export interface PriorityRequest extends VersionedRequest {
-  priority: Priority;
-  reason: string;
-}
-
-export type EvidenceType =
-  | "pull_request"
-  | "commit"
-  | "deployment"
-  | "configuration"
-  | "manual_verification"
-  | "note";
-
-export interface EvidenceRequest {
-  type: EvidenceType;
-  uri?: string | null;
-  description?: string | null;
-  result?: "passed" | "failed" | null;
-  visibility?: "internal" | "restricted";
-}
-
-export interface RetestRequest extends VersionedRequest {
-  comment: string;
-  confirm?: boolean;
-}
-
-export type ExceptionType = "false_positive" | "risk_accepted" | "duplicate" | "invalidated";
-
-export interface ExceptionCreateRequest extends VersionedRequest {
-  type: ExceptionType;
-  reason: string;
-  expires_on?: ISODate | null;
-  duplicate_of_id?: number | null;
-  confirm?: boolean;
-}
-
-export interface ExceptionDecisionRequest extends VersionedRequest {
-  decision: "approve" | "reject";
-  comment: string;
-  confirm?: boolean;
-}
-
-export interface MergeRequest extends VersionedRequest {
-  primary_finding_id: number;
-  reason: string;
-}
-
-export interface SplitRequest extends VersionedRequest {
-  observation_ids: number[];
-  title: string;
-  reason: string;
-}
-
-export interface BulkRequest {
-  action: "set_priority" | "request_retest";
-  finding_ids: number[];
-  priority?: Priority | null;
-  reason: string;
-}
-
-export interface BulkResultItem {
-  finding_id: number;
-  ok: boolean;
-  error: string | null;
-}
-
-export interface BulkResult {
-  results: BulkResultItem[];
-}
-
-export interface SavedViewIn {
+export interface Me {
+  oid: string;
   name: string;
-  page?: "findings" | "scan_runs";
-  query: string;
+  email: string | null;
+  roles: Role[];
+  active_role: Role;
+  pages: PageKey[];
+  home: PageKey | null;
+  gateway: boolean;
+  capabilities: string[];
+  scope: { all: boolean; application_ids: string[] };
+  applications: ScopeApp[];
+  auth_mode: string;
+  session_expires_at: string | null;
 }
 
-export interface SavedViewOut {
-  id: number;
-  name: string;
-  page: string;
-  query: string;
-  created_at: ISODateTime;
+export interface FilterScope {
+  applications: Array<ScopeApp & { to_do: number | null; owners: string[] }>;
+  owners: Array<{ oid: string; name: string }>;
 }
 
-// --------------------------------------------------------------------------- applications
+// ------------------------------------------------------------------ narrative
 
-export interface WorkflowCoverageOut {
-  workflow_id: number;
-  name: string;
-  repository: string;
-  required: boolean;
-  expected_cadence_hours: number | null;
-  last_run_at: ISODateTime | null;
-  last_run_conclusion: string | null;
-  last_import_at: ISODateTime | null;
-  last_dq_status: string | null;
-  freshness: Freshness;
-  environment: string | null;
+export type Segment =
+  | { t: "text"; v: string }
+  | { t: "num"; v: number | string; tone?: "bad" | "overdue" }
+  | { t: "app"; id: string; label: string }
+  | { t: "finding"; id: number; label: string }
+  | { t: "run"; id: number; label: string }
+  | { t: "strong"; v: string }
+  | { t: "code"; v: string }
+  | { t: "query"; q: string; label: string; dim: string | null; kind: string | null };
+
+export interface Citation {
+  type: "finding" | "run" | "app";
+  id: number | string;
+  label: string;
+  tip: string | null;
 }
 
-/** Findings open 30 days ago plus findings first seen since; completed = currently closed (spec 0002). */
-export interface Progress30d {
-  completed: number;
-  total: number;
-  rate: number | null; // null when total == 0
+export interface Sentence {
+  segments: Segment[];
+  citations: Citation[];
+  key?: string;
+  icon?: string;
 }
 
-export interface SlaSummary {
-  met: number;
-  total: number;
+// ------------------------------------------------------------------ metrics
+
+export interface Rate {
+  done: number;
+  denominator: number;
   rate: number | null;
 }
 
-export interface ScanSummary {
-  healthy_required: number;
-  required_total: number;
-  runs_30d: number;
-  freshness: Freshness;
-}
-
-/** One row per Application, shared by Overview, Findings groups and Applications (spec 0002). */
-export interface ApplicationPortfolioItem {
-  id: string;
-  name: string;
-  status: string;
-  tracking_mode: string;
-  owner_migration_required: boolean;
-  owners: OwnerOut[];
-  progress_30d: Progress30d;
-  next_due_at: ISODateTime | null;
-  remediation: RemediationCounts;
-  open_critical: number;
-  open_high: number;
-  open_medium: number;
-  backlog: number;
-  overdue: number;
-  sla: SlaSummary;
-  closed_30d: number;
-  scans: ScanSummary;
-  row_version: number;
-}
-
-export interface RunApplicationGroupOut {
-  application: ApplicationPortfolioItem;
-  matched: number;
-}
-
-export interface RemediationCounts {
-  to_do: number;
-  in_progress: number;
+export interface OwnerTime {
+  total_days: number;
+  owners: number;
+  per_owner_days: number | null;
   done: number;
 }
 
-export interface RemediationLaneOut {
-  items: FindingOut[];
-  total: number;
-}
-
-export interface ApplicationRemediationBoardOut {
-  application: ApplicationPortfolioItem;
-  to_do: RemediationLaneOut;
-  in_progress: RemediationLaneOut;
-  done: RemediationLaneOut;
-}
-
-export interface OwnersUpdate extends VersionedRequest {
-  owner_oids: string[];
-}
-
-export interface OwnerWorkloadOut {
-  key: string; // owner oids in display order, comma separated; "" = applications without owners
-  owners: OwnerOut[];
-  application_ids: string[];
-  applications: number;
-  progress_30d: Progress30d;
-  open_critical: number;
-  open_high: number;
-  open_medium: number;
-  overdue: number;
-}
-
-export interface RepositoryOut {
-  id: number;
-  full_name: string;
-  default_branch: string;
-  github_repo_id: number;
-  active: boolean;
-}
-
-export interface EnvironmentOut {
-  id: number;
-  name: string;
-  type: string;
-  base_url: string | null;
-  active: boolean;
-}
-
-export interface TrendPoint {
-  period_start: ISODate;
-  new: number;
-  closed: number;
-  reopened: number;
-  open_total?: number | null;
-}
-
-export interface MatrixCell {
-  priority: string;
-  status: string;
-  count: number;
-}
-
-export interface AuditEventOut {
-  id: number;
-  created_at: ISODateTime;
-  actor_name: string;
-  action: string;
-  target_type: string;
-  target_id: string | null;
-  application_id: string | null;
-  details: Record<string, unknown>;
-  request_id: string | null;
-}
-
-export interface ApplicationDetailOut extends ApplicationPortfolioItem {
-  description: string | null;
-  escalation_contact: string | null;
-  escalation_contact_email: string | null;
-  sla_tier: string;
-  auditor_group_id: string | null;
-  notify_emails: string[];
-  teams_channel_configured: boolean;
-  onboarded_at: ISODateTime | null;
-  repositories: RepositoryOut[];
-  environments: EnvironmentOut[];
-  workflows: WorkflowCoverageOut[];
-  trend: TrendPoint[];
-  matrix: MatrixCell[];
-  recent_activity: AuditEventOut[];
-  can_edit: boolean;
-  can_manage_owners: boolean;
-}
-
-export interface ApplicationUpdate extends VersionedRequest {
-  name?: string | null;
-  description?: string | null;
-  escalation_contact?: string | null;
-  escalation_contact_email?: string | null;
-  notify_emails?: string[] | null;
-  status?: "onboarding" | "active" | "retired" | null;
-  tracking_mode?: "dry_run" | "official" | null;
-  sla_tier?: string | null;
-  auditor_group_id?: string | null;
-}
-
-// --------------------------------------------------------------------------- overview & run health
-
-export type StepState = "done" | "warn" | "active" | "failed" | "skipped" | "pending";
-
-/** Four pipeline stages mapped from the Run's own status fields; never a fabricated percentage. */
-export interface RunProgress {
-  workflow: StepState;
-  artifact: StepState;
-  ingest: StepState;
-  dq: StepState;
-}
-
-export interface RunResult {
+export interface KpiValues {
+  to_do: number;
   critical: number;
   high: number;
   medium: number;
   low: number;
-  info: number;
-}
-
-export type RunResultStatus = "counted" | "not_counted" | "pending" | "not_applicable";
-
-export interface RunHealthRun {
-  id: number;
-  github_run_id: number;
-  run_number: number | null;
-  run_attempt: number;
-  html_url: string | null;
-  event: string | null;
-  head_branch: string | null;
-  started_at: ISODateTime | null;
-  completed_at: ISODateTime | null;
-  status: string | null;
-  conclusion: string | null;
-  ingest_status: string;
-  dq_status: DQStatus;
-  progress: RunProgress;
-  result: RunResult | null; // Scanner Severity counts; null unless imported with DQ passed
-  result_status: RunResultStatus;
-}
-
-export interface RunHealthItem {
-  application_id: string;
-  application_name: string;
-  tracking_mode: string;
-  workflow_id: number;
-  workflow_name: string;
-  repository: string;
-  environment: string | null;
-  freshness: Freshness;
-  latest: RunHealthRun | null;
-  recent_problems: RunHealthRun[];
-}
-
-export interface Kpis {
-  open_critical: number;
-  open_high: number;
   overdue: number;
-  due_soon: number;
+  overdue_by_severity: Record<Severity, number>;
+  due_soon: number | null;
+  opening: number;
+  new: number;
+  reappeared: number;
+  done_in_period: number;
+  remediation_rate: Rate;
+  remediation_time_per_owner: OwnerTime;
 }
 
-export interface OverviewOut {
-  generated_at: ISODateTime;
-  scope_application_ids: string[];
-  kpis: Kpis | null; // null when no official Application is in the selected scope
-  applications: ApplicationPortfolioItem[];
-  run_health: RunHealthItem[];
+export interface Kpis extends KpiValues {
+  previous: KpiValues;
+  period: { start: string; end: string };
 }
 
-export interface FindingGroupOut {
-  application: ApplicationPortfolioItem;
-  matched: number;
+export interface Owner {
+  oid: string;
+  name: string;
+  email: string | null;
 }
 
-// --------------------------------------------------------------------------- reports
+export interface AppHeader {
+  id: string;
+  name: string;
+  importance: string;
+  owners: Owner[];
+  onboarding_status: OnboardingStatus;
+  onboarded_at: string | null;
+  repository: string | null;
+  series_slot: number | null;
+  row_version: number;
+}
 
-export interface ReportDescriptor {
+export interface AppCounts {
+  to_do: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  overdue: number;
+  due_soon: number | null;
+  done_in_period: number;
+  remediation_rate: Rate;
+  remediation_time_per_owner: OwnerTime;
+  next_due: string | null;
+  score: number;
+}
+
+export interface SlaPolicy {
+  adjusted: boolean;
+  days: Record<Severity, number>;
+  default_days: Record<Severity, number>;
+  clock_start: string | null;
+  reason: string | null;
+  changed_by: string | null;
+  changed_at: string | null;
+}
+
+export interface AnomalyItem {
+  kind: AnomalyKind;
+  application: { id: string; name: string };
+  pipeline: Pipeline;
+  workflow: string;
+  run: { id: number; label: string; dq_status: string } | null;
+  at: string | null;
+  days: number | null;
+  reason: string;
+}
+
+export interface HotspotItem {
+  key: string;
+  raw_key: string | null;
+  name: string;
+  drill: Extract<Segment, { t: "query" }>;
+  severity: AnySeverity;
+  applications: number;
+  application_names: string[];
+  to_do: number;
+  history: number[];
+  delta: number;
+  is_new: boolean;
+}
+
+export interface OverviewApp extends AppHeader {
+  metrics: {
+    to_do: number;
+    done_in_period: number;
+    remediation_rate: Rate;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    overdue: number;
+  } | null;
+  has_critical: boolean;
+  has_overdue: boolean;
+  score: number;
+}
+
+export interface Overview {
+  data_updated_at: string;
+  kpis: Kpis | null;
+  applications: OverviewApp[];
+  ai_summary: { lead: Sentence; items: Sentence[]; citation_count: number; generated_at: string };
+  hotspots: { dimension: string; lead: Sentence | null; items: HotspotItem[]; total?: number };
+  run_anomalies: { lead: Sentence | null; items: AnomalyItem[]; total: number };
+}
+
+export type SevCounts = Record<Severity, number>;
+
+export interface RiskSeries {
+  range: string;
+  metric: string;
+  periods: Array<{ start: string; end: string }>;
+  series: Array<{
+    application_id: string;
+    name: string;
+    series_slot: number | null;
+    values: Array<SevCounts | null>;
+    blocked: boolean[];
+  }>;
+}
+
+// ------------------------------------------------------------------ findings
+
+export interface FindingRow {
+  id: number;
   key: string;
   title: string;
-  description: string;
-  formats: string[];
+  name: string;
+  explained: boolean;
+  application: { id: string; name: string };
+  owners: string[];
+  rule_id: string | null;
+  cve: string | null;
+  kind: Kind;
+  finding_type: string;
+  pipeline: Pipeline | null;
+  scanner: string;
+  severity: AnySeverity;
+  state: FindingState;
+  sla_state: SlaState;
+  days_left: number | null;
+  overdue_days: number;
+  first_seen_at: string;
+  response_started_at: string;
+  done_at: string | null;
+  due_date: string | null;
+  location: string | null;
+  source_run: { id: number; label: string } | null;
+  processing: boolean;
+  business_priority: string | null;
+  expected_completion: string | null;
+  sla_adjusted: boolean;
+  row_version: number;
 }
 
-// --------------------------------------------------------------------------- system health (ADR 0013)
+/** A selected Finding and the row_version the user saw (bulk edit optimistic lock). */
+export interface BulkItem {
+  id: number;
+  row_version: number;
+}
 
-export type SyncHealth = "healthy" | "delayed" | "failing" | "never";
+export interface GroupApp extends AppHeader {
+  counts: AppCounts;
+  anomalies: Array<{ pipeline: Pipeline; kind: AnomalyKind }>;
+  sla_policy: SlaPolicy;
+}
 
-export interface SyncHealthOut {
-  last_sync_at: ISODateTime | null;
-  health: SyncHealth;
+export interface FindingGroup {
+  application: GroupApp;
+  matched: number;
+  total: number;
+  items: FindingRow[];
+}
+
+export interface FindingGroups {
+  filtered: boolean;
+  total: number;
+  applications_with_matches: number;
+  groups: FindingGroup[];
+  rest: FindingGroup[];
+  not_onboarded: Array<AppHeader & { counts: null; sla_policy: SlaPolicy }>;
+  data_updated_at: string;
+}
+
+export interface ConcentratedCard {
+  key: string;
+  name: string;
+  severity: AnySeverity;
+  applications: number;
+  application_names: string[];
+  to_do: number;
+  overdue: number;
+  fix: string | null;
+  citations: Citation[];
+}
+
+export interface FindingsSummary {
+  concentrated: { to_do: number; overdue: number; kinds: number; lead: Segment[]; cards: ConcentratedCard[] };
+  blind_spots: {
+    total: number;
+    lead: Segment[];
+    not_onboarded: Array<{ id: string; name: string; owners: string[] }>;
+    stale: AnomalyItem[];
+    not_counted: AnomalyItem[];
+  };
+}
+
+export interface FindingDetail {
+  id: number;
+  key: string;
+  name: string;
+  title: string;
+  description: string | null;
+  recommendation: string | null;
+  application: AppHeader;
+  owners: string[];
+  severity: AnySeverity;
+  state: FindingState;
+  sla_state: SlaState;
+  days_left: number | null;
+  overdue_days: number;
+  due_date: string | null;
+  sla_policy: SlaPolicy;
+  rule_id: string | null;
+  cwe: string | null;
+  cve: string | null;
+  kind: Kind;
+  finding_type: string;
+  scanner: string;
+  pipeline: Pipeline | null;
+  location: string | null;
+  component: string | null;
+  package: { name: string; version: string | null; fixed_version: string | null } | null;
+  first_seen_at: string;
+  response_started_at: string;
+  done_at: string | null;
+  last_seen_at: string;
+  cycle_no: number;
+  age_days: number | null;
+  response_days: number | null;
+  status_basis_run: { id: number; label: string; completed_at: string | null } | null;
+  explanation: {
+    source: "kb" | "template" | "fallback";
+    kb_key: string | null;
+    name: string | null;
+    summary: string | null;
+    risk: string | null;
+    fix: string | null;
+    acceptance: string;
+    references: string[];
+  };
+  evidence: { scanner: string; rule: string | null; location: string | null; masked: string | null; snippet: string | null; message: string | null };
+  identity: { fingerprint: string; asset_scope_key: string; quality: string; rule: string; location: string };
+  lifecycle: Array<{ kind: string; from_state: string | null; to_state: string; cycle_no: number; revision: number; at: string; run_id: number | null }>;
+  bindings: Array<{ series_id: number; pipeline: Pipeline; workflow: string; scanner: string; presence: string; last_present_at: string; cleared_at: string | null; watermark_at: string; retired: boolean }>;
+  related_runs: RunSummary[];
+  work: { business_priority: string | null; expected_completion: string | null; work_note: string | null; processing: boolean };
+  permissions: { set_priority: boolean; update_work_fields: boolean };
+  row_version: number;
+}
+
+// ------------------------------------------------------------------ scan runs
+
+export interface RunSummary {
+  id: number;
+  label: string;
+  github_run_id: number;
+  pipeline: Pipeline | null;
+  workflow: string | null;
+  completed_at: string | null;
+  conclusion: string | null;
+  dq_status: string;
+  ingest_status: string;
+  counted: boolean;
+  results: number | null;
+  raw: number | null;
+  stages: StageState[];
+  status: PipelineStatus;
+  failed_stage: number | null;
+  error: string | null;
+  branch: string | null;
+  sha: string | null;
+}
+
+export type PipelineCell = RunSummary | { workflow: string; status: "none" } | null;
+
+export interface RunGroups {
+  rows: Array<{
+    application: AppHeader;
+    pipelines: Record<Pipeline, PipelineCell> | null;
+    anomalies: Array<{ pipeline: Pipeline; kind: AnomalyKind }>;
+  }>;
+  data_updated_at: string;
+}
+
+export interface RunDetail extends RunSummary {
+  application: AppHeader;
+  repository: string;
+  html_url: string | null;
+  event: string | null;
+  actor: string | null;
+  started_at: string | null;
+  display_title: string | null;
+  dq_messages: Array<{ code: string; level: string; message: string; file: string | null }>;
+  artifacts: Array<{ name: string; size_bytes: number | null; status: string; sha256: string | null; parses: Array<{ file: string; parser: string; status: string; raw: number | null; parsed: number | null }> }>;
+  impact: { application: string; pipeline: Pipeline; state_not_updated: number; counted: boolean };
+  related_findings: Array<{ id: number; key: string; name: string; severity: AnySeverity; state: FindingState; location: string | null }>;
+  related_total: number;
+  gate_decisions: Array<{ decision: string; reason: string; actor: string; at: string }>;
+  permissions: { replay: boolean; gate: boolean };
+}
+
+// ------------------------------------------------------------------ applications
+
+export interface AppRow extends AppHeader {
+  metrics: AppCounts | null;
+  pipelines: Record<Pipeline, { status: PipelineStatus; run_id: number | null; label: string | null; completed_at: string | null; workflow: string | null }> | null;
+  latest_scan_at: string | null;
+}
+
+export interface Opportunity {
+  key: string;
+  name: string;
+  cve: string | null;
+  severity: AnySeverity;
+  applications: number;
+  to_do: number;
+  segments: Segment[];
+  citations: Citation[];
+}
+
+export interface BoardSection {
+  application: AppHeader;
+  onboarded: boolean;
+  counts: { to_do: number; overdue: number; done_in_period: number } | null;
+  score: number;
+}
+
+export interface RemediationDashboard {
+  data_updated_at: string;
+  applied: { count: number; scope_total: number; names: string[] };
+  kpis: Kpis | null;
+  sections: BoardSection[];
+  board_severity_counts: SevCounts;
+  applications: AppRow[];
+  opportunities: Opportunity[];
+}
+
+export interface BoardCard {
+  id: number;
+  key: string;
+  name: string;
+  title: string;
+  severity: AnySeverity;
+  cve: string | null;
+  rule_id: string | null;
+  kind: Kind;
+  state: FindingState;
+  sla_state: SlaState;
+  days_left: number | null;
+  overdue_days: number;
+  processing: boolean;
+  due_date: string | null;
+  explanation: { summary: string | null; risk: string | null; fix: string | null; source: string };
+  location: string | null;
+  scanner: string;
+  run: { id: number; label: string } | null;
+  done_at: string | null;
+}
+
+export interface Board {
+  application: AppHeader;
+  ai: { lead: Sentence | null; more: Array<Sentence & { label: string }> } | null;
+  to_do: BoardCard[];
+  done: BoardCard[];
+  done_window: "period" | "60d" | null;
+}
+
+export interface AppDetail extends AppRow {
+  description: string | null;
+  notify_emails: string[];
+  sla_policy: SlaPolicy;
+  workflows: Partial<Record<Pipeline, { id: number; name: string; cadence_hours: number | null; path: string | null }>>;
+  kpis: Kpis | null;
+  history: Array<{ id: number; label: string; pipeline: Pipeline; workflow: string; completed_at: string | null; dq_status: string; conclusion: string | null; results: number | null; stages: StageState[] }>;
+  opportunities: Opportunity[];
+  permissions: { configure: boolean; package: boolean };
+}
+
+export interface PackageResult {
+  id: number;
+  file_name: string;
+  sha256: string;
+  size_bytes: number;
+  files: string[];
+  audit_event: string;
+  download_url: string;
+}
+
+export interface SlaPreview {
+  applications: number;
+  affected: SevCounts;
+  overdue: { before: number; after: number };
+  due_soon: { before: number; after: number };
+}
+
+// ------------------------------------------------------------------ reports & audit
+
+export interface ReportView {
+  period: { start: string; end: string };
+  previous_period: { start: string; end: string };
+  current: KpiValues | null;
+  previous: KpiValues | null;
+  applications: Array<{ id: string; name: string; onboarded: boolean }>;
+  data_updated_at: string;
+}
+
+export interface AuditItem {
+  id: number;
+  key: string;
+  at: string;
+  actor: { oid: string; name: string; role: string };
+  role_label: string;
+  category: AuditCategory;
+  action: string;
+  summary: string;
+  application: { id: string; name: string } | null;
+  target: { type: string; id: string | null };
+  request_id: string | null;
+}
+
+export interface AuditView {
+  total: number;
+  items: AuditItem[];
+  actors: Array<{ oid: string; name: string }>;
+  by_day: Array<{ date: string; total: number; by_category: Partial<Record<AuditCategory, number>> }>;
+  by_category: Partial<Record<AuditCategory, number>>;
+  days: number;
+  data_updated_at: string;
+}
+
+export interface GatewayUser {
+  oid: string;
+  name: string;
+  email: string | null;
+  source: string;
+  roles: Role[];
+  granted_roles: Role[];
+  bootstrap_roles: Role[];
+  owned_applications: string[];
+  pages: PageKey[] | null;
+  scope_all: boolean;
+  application_ids: string[];
+  row_version: number;
+  no_role: boolean;
+}
+
+export interface Gateway {
+  users: GatewayUser[];
+  applications: ScopeApp[];
+  roles: Role[];
+  pages: PageKey[];
+  role_pages: Record<Role, PageKey[]>;
+}
+
+export interface Person {
+  oid: string;
+  name: string;
+  email: string | null;
 }

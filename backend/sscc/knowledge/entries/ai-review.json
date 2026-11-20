@@ -1,0 +1,48 @@
+[
+  {
+    "key": "CC-002",
+    "kind": "ai",
+    "raw_title": "Connector URL allows server-side request forgery",
+    "default_severity": "critical",
+    "name": {
+      "zh-CN": "连接器地址可被用于 SSRF",
+      "en": "Connector URL enables SSRF"
+    },
+    "summary": {
+      "zh-CN": "数据连接器允许用户指定任意 URL，由服务器代为访问。",
+      "en": "The data connector lets users supply any URL that the server then fetches."
+    },
+    "risk": {
+      "zh-CN": "攻击者可以借服务器访问内网系统或云平台元数据接口，窃取凭据（SSRF）。",
+      "en": "Attackers can reach internal systems or cloud metadata endpoints through the server and steal credentials (SSRF)."
+    },
+    "fix": {
+      "zh-CN": "对目标地址做域名白名单校验，禁止内网和元数据地址，并关闭自动跳转。",
+      "en": "Allow-list target hosts, block private and metadata addresses, and disable redirects."
+    },
+    "references": []
+  },
+  {
+    "key": "AUTHZ-EXPORT-01",
+    "kind": "ai",
+    "raw_title": "Missing authorization check on export",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "导出接口缺少权限校验",
+      "en": "Export endpoint missing authorization"
+    },
+    "summary": {
+      "zh-CN": "数据导出接口只检查是否登录，没有检查调用者能否访问这些数据。",
+      "en": "The export endpoint checks login but not whether the caller may access the data."
+    },
+    "risk": {
+      "zh-CN": "任何登录用户都能导出不属于自己的业务数据。",
+      "en": "Any signed-in user can export data that isn't theirs."
+    },
+    "fix": {
+      "zh-CN": "在服务端按用户的数据范围校验每次导出请求，并补充越权测试。",
+      "en": "Check every export against the caller's data scope on the server and add an access-control test."
+    },
+    "references": []
+  }
+]

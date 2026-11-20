@@ -22,6 +22,7 @@ from sscc import telemetry
 from sscc.audit import service as audit
 from sscc.config import Settings
 from sscc.domain import ArtifactStatus, DQStatus, IngestStatus, NotificationEvent
+from sscc.findings.projection import active_observation_filter
 from sscc.findings.sla import BusinessCalendar
 from sscc.github.client import ArtifactGone, GitHubClient
 from sscc.identity.principal import SYSTEM, Principal
@@ -29,7 +30,7 @@ from sscc.ingestion import archive
 from sscc.ingestion.blobstore import BlobStore, artifact_key, key_from_uri
 from sscc.ingestion.contract import evaluate as evaluate_contract
 from sscc.ingestion.contract import parse_rules
-from sscc.ingestion.engine import ApplyStats, Engine, active_observation_filter
+from sscc.ingestion.engine import ApplyStats, Engine, PreparedRun
 from sscc.ingestion.parsers import classify, select_parser
 from sscc.ingestion.parsers.base import ParseContext
 from sscc.ingestion.quality import DQResult, FileResult, evaluate
@@ -336,6 +337,10 @@ class Pipeline:
             contract_warnings=contract.warnings,
             nothing_expected=contract.nothing_expected,
         )
+        prepared: PreparedRun | None = None
+        if dq.importable:
+            prepared = Engine.prepare(run, app, files)
+            dq = self._identity_gate(dq, prepared)
         parse_rows = self._record_parses(files)
         if dq.status == DQStatus.NOT_APPLICABLE:
             self.mark_not_applicable(run, dq.messages[0]["message"])
@@ -344,9 +349,9 @@ class Pipeline:
             return dq
 
         stats: ApplyStats | None = None
-        if dq.importable:
+        if dq.importable and prepared is not None:
             stats = Engine(self.session, BusinessCalendar.load(self.session)).apply(
-                run, app, files, parse_rows
+                run, app, prepared, parse_rows
             )
             expected = sum(f.outcome.parsed_count for f in files if f.outcome is not None)
             recount = self.session.scalar(
@@ -403,7 +408,10 @@ class Pipeline:
             details.update(
                 created=stats.created,
                 updated=stats.updated,
-                reopened=stats.reopened,
+                done=stats.projection.to_done,
+                reappeared=stats.projection.reappeared,
+                corrected=stats.projection.corrected,
+                snapshots=stats.snapshots,
                 preliminary=stats.preliminary,
                 skipped_existing=stats.skipped_existing,
                 superseded=stats.superseded,
@@ -448,6 +456,23 @@ class Pipeline:
                 code=dq.messages[0]["code"] if dq.messages else dq.status,
             )
         self.session.commit()
+        return dq
+
+    @staticmethod
+    def _identity_gate(dq: DQResult, prepared: PreparedRun) -> DQResult:
+        """Spec 0009 §3: an ambiguous identity quarantines the whole run; fallback identities warn."""
+        if prepared.review.ambiguous:
+            return DQResult(DQStatus.FAILED, [*prepared.review.problems[:50], *dq.messages])
+        if prepared.review.warnings:
+            message = {
+                "code": "identity.fallback_review",
+                "level": "warning",
+                "file": None,
+                "message": f"{prepared.review.warnings} records identified by an approved fallback "
+                "(snippet or title digest); imported and monitored",
+            }
+            status = DQStatus.PASSED_WITH_WARNINGS if dq.status == DQStatus.PASSED else dq.status
+            return DQResult(status, [*dq.messages, message])
         return dq
 
     def _parse_members(self, artifact: Artifact, members: list[archive.Member]) -> list[FileResult]:

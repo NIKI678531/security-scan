@@ -1,0 +1,506 @@
+[
+  {
+    "key": "CVE-2024-28219",
+    "kind": "dep",
+    "ecosystem": "pip",
+    "package": "pillow",
+    "affected_version": "10.2.0",
+    "fixed_version": "10.3.0",
+    "default_severity": "critical",
+    "name": {
+      "zh-CN": "Pillow 图像库缓冲区溢出",
+      "en": "Pillow buffer overflow"
+    },
+    "summary": {
+      "zh-CN": "项目依赖的图像处理库 Pillow {ver} 在处理 ICC 色彩配置文件时使用了不安全的 strcpy，存在缓冲区溢出漏洞（CVE-2024-28219）。",
+      "en": "The image library Pillow {ver} copies ICC colour-profile data with an unsafe strcpy, causing a buffer overflow (CVE-2024-28219)."
+    },
+    "risk": {
+      "zh-CN": "攻击者上传特制图片即可让处理图片的服务崩溃，严重时可被利用执行代码。",
+      "en": "A crafted image can crash the service that processes it and may allow code execution."
+    },
+    "fix": {
+      "zh-CN": "把 Pillow 升级到 10.3.0 或以上版本，并重新生成依赖锁定文件。",
+      "en": "Upgrade Pillow to 10.3.0 or later and regenerate the lock file."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-28219"
+    ]
+  },
+  {
+    "key": "CVE-2024-6345",
+    "kind": "dep",
+    "ecosystem": "pip",
+    "package": "setuptools",
+    "affected_version": "68.0.0",
+    "fixed_version": "70.0.0",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "setuptools 下载函数命令注入",
+      "en": "setuptools download command injection"
+    },
+    "summary": {
+      "zh-CN": "Python 打包工具 setuptools {ver} 的 package_index 模块会把下载地址拼进系统命令（CVE-2024-6345）。",
+      "en": "setuptools {ver}'s package_index passes download URLs into a shell command (CVE-2024-6345)."
+    },
+    "risk": {
+      "zh-CN": "如果构建过程访问了被篡改的软件源或下载地址，攻击者可以在构建机上执行任意命令。",
+      "en": "If a build fetches from a tampered index or URL, an attacker can run commands on the build host."
+    },
+    "fix": {
+      "zh-CN": "把 setuptools 升级到 70.0.0 或以上版本。",
+      "en": "Upgrade setuptools to 70.0.0 or later."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-6345"
+    ]
+  },
+  {
+    "key": "CVE-2023-50782",
+    "kind": "dep",
+    "ecosystem": "pip",
+    "package": "cryptography",
+    "affected_version": "41.0.4",
+    "fixed_version": "42.0.0",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "cryptography RSA 解密计时侧信道",
+      "en": "cryptography RSA timing side channel"
+    },
+    "summary": {
+      "zh-CN": "加密库 cryptography {ver} 的 RSA 解密存在 Bleichenbacher 计时侧信道（CVE-2023-50782）。",
+      "en": "cryptography {ver} leaks timing information during RSA decryption, a Bleichenbacher oracle (CVE-2023-50782)."
+    },
+    "risk": {
+      "zh-CN": "攻击者反复测量响应时间，可能解密用 RSA 交换的密钥或数据，导致加密通信被读取。",
+      "en": "By measuring response times an attacker may decrypt RSA-exchanged keys or data."
+    },
+    "fix": {
+      "zh-CN": "把 cryptography 升级到 42.0.0 或以上版本；新代码优先使用 OAEP 填充。",
+      "en": "Upgrade cryptography to 42.0.0 or later; prefer OAEP padding in new code."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-50782"
+    ]
+  },
+  {
+    "key": "CVE-2024-35195",
+    "kind": "dep",
+    "ecosystem": "pip",
+    "package": "requests",
+    "affected_version": "2.31.0",
+    "fixed_version": "2.32.0",
+    "default_severity": "medium",
+    "name": {
+      "zh-CN": "requests 证书校验被意外关闭",
+      "en": "requests keeps verify=False"
+    },
+    "summary": {
+      "zh-CN": "HTTP 客户端 requests {ver} 中，同一 Session 的第一次请求如果设置了 verify=False，之后对同一主机的请求也不再校验证书（CVE-2024-35195）。",
+      "en": "In requests {ver}, once a Session sends one request with verify=False, later requests to the same host also skip certificate checks (CVE-2024-35195)."
+    },
+    "risk": {
+      "zh-CN": "本应校验证书的连接可能被中间人截获或篡改。",
+      "en": "Connections expected to be verified can be intercepted or altered by a man in the middle."
+    },
+    "fix": {
+      "zh-CN": "把 requests 升级到 2.32.0 或以上版本，并移除代码中的 verify=False。",
+      "en": "Upgrade requests to 2.32.0 or later and remove verify=False from the code."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-35195"
+    ]
+  },
+  {
+    "key": "CVE-2025-27152",
+    "kind": "dep",
+    "ecosystem": "npm",
+    "package": "axios",
+    "affected_version": "1.6.1",
+    "fixed_version": "1.8.2",
+    "default_severity": "medium",
+    "name": {
+      "zh-CN": "axios 绝对地址导致 SSRF",
+      "en": "axios absolute-URL SSRF"
+    },
+    "summary": {
+      "zh-CN": "HTTP 库 axios {ver} 即使设置了 baseURL，传入绝对地址时仍会直接请求该地址（CVE-2025-27152）。",
+      "en": "axios {ver} still requests an absolute URL even when baseURL is set (CVE-2025-27152)."
+    },
+    "risk": {
+      "zh-CN": "如果地址来自用户输入，服务器可能被诱导访问内网服务，并把认证头一起发出去，造成 SSRF 和凭据泄露。",
+      "en": "If the URL comes from user input, the server can be steered to internal hosts and send its auth headers along."
+    },
+    "fix": {
+      "zh-CN": "把 axios 升级到 1.8.2 或以上版本，并对外部传入的地址做白名单校验。",
+      "en": "Upgrade axios to 1.8.2 or later and allow-list externally supplied URLs."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2025-27152"
+    ]
+  },
+  {
+    "key": "CVE-2024-45590",
+    "kind": "dep",
+    "ecosystem": "npm",
+    "package": "body-parser",
+    "affected_version": "1.20.2",
+    "fixed_version": "1.20.3",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "body-parser 拒绝服务",
+      "en": "body-parser denial of service"
+    },
+    "summary": {
+      "zh-CN": "Node.js 请求体解析库 body-parser {ver} 开启 URL 编码解析时，处理特制请求会消耗大量资源（CVE-2024-45590）。",
+      "en": "body-parser {ver} with URL-encoded parsing enabled can be exhausted by crafted requests (CVE-2024-45590)."
+    },
+    "risk": {
+      "zh-CN": "攻击者发送少量恶意请求就能让服务变慢甚至不可用。",
+      "en": "A handful of malicious requests can slow down or take down the service."
+    },
+    "fix": {
+      "zh-CN": "把 body-parser 升级到 1.20.3 或以上版本（express 4.20.0 起已包含修复）。",
+      "en": "Upgrade body-parser to 1.20.3 or later (included from express 4.20.0)."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-45590"
+    ]
+  },
+  {
+    "key": "CVE-2024-21538",
+    "kind": "dep",
+    "ecosystem": "npm",
+    "package": "cross-spawn",
+    "affected_version": "7.0.3",
+    "fixed_version": "7.0.5",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "cross-spawn 正则拒绝服务",
+      "en": "cross-spawn ReDoS"
+    },
+    "summary": {
+      "zh-CN": "Node.js 进程启动库 cross-spawn {ver} 的参数转义正则存在回溯缺陷（ReDoS，CVE-2024-21538）。",
+      "en": "cross-spawn {ver} escapes arguments with a regex vulnerable to catastrophic backtracking (CVE-2024-21538)."
+    },
+    "risk": {
+      "zh-CN": "特制的长字符串会让 CPU 长时间满载，造成服务卡死。",
+      "en": "A crafted long string pins the CPU and stalls the service."
+    },
+    "fix": {
+      "zh-CN": "把 cross-spawn 升级到 7.0.5 或以上版本（通常需要升级引用它的上层依赖）。",
+      "en": "Upgrade cross-spawn to 7.0.5 or later, usually by upgrading the parent dependency."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-21538"
+    ]
+  },
+  {
+    "key": "CVE-2022-24999",
+    "kind": "dep",
+    "ecosystem": "npm",
+    "package": "qs",
+    "affected_version": "6.9.6",
+    "fixed_version": "6.9.7",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "qs 原型污染",
+      "en": "qs prototype pollution"
+    },
+    "summary": {
+      "zh-CN": "查询字符串解析库 qs {ver} 解析特制参数时会污染对象原型（CVE-2022-24999）。",
+      "en": "qs {ver} lets crafted query strings pollute Object.prototype (CVE-2022-24999)."
+    },
+    "risk": {
+      "zh-CN": "攻击者通过一个 URL 参数就可能让 Node.js 进程挂起，造成拒绝服务。",
+      "en": "A single crafted query parameter can hang the Node.js process."
+    },
+    "fix": {
+      "zh-CN": "把 qs 升级到已修复版本（6.9.7、6.10.3 或更高；express 4.17.3 起已包含修复）。",
+      "en": "Upgrade qs to a fixed release (6.9.7, 6.10.3 or later; included from express 4.17.3)."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2022-24999"
+    ]
+  },
+  {
+    "key": "CVE-2021-44228",
+    "kind": "dep",
+    "ecosystem": "maven",
+    "package": "log4j-core",
+    "affected_version": "2.14.1",
+    "fixed_version": "2.17.1",
+    "default_severity": "critical",
+    "name": {
+      "zh-CN": "Log4Shell 远程代码执行",
+      "en": "Log4Shell remote code execution"
+    },
+    "summary": {
+      "zh-CN": "日志组件 Log4j {ver} 会解析日志内容里的 ${jndi:…} 表达式并加载远程对象（Log4Shell，CVE-2021-44228）。",
+      "en": "Log4j {ver} evaluates ${jndi:…} lookups in logged text and loads remote objects (Log4Shell, CVE-2021-44228)."
+    },
+    "risk": {
+      "zh-CN": "攻击者只要让系统记录一段特制字符串（例如放在请求头里），就能在服务器上执行任意代码。",
+      "en": "Getting a crafted string logged, for example via a request header, is enough to run code on the server."
+    },
+    "fix": {
+      "zh-CN": "把 log4j-core 升级到 2.17.1 或以上版本，并检查其他 jar 包里是否内嵌了旧版本。",
+      "en": "Upgrade log4j-core to 2.17.1 or later and check other jars for shaded copies."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2021-44228"
+    ]
+  },
+  {
+    "key": "CVE-2022-22965",
+    "kind": "dep",
+    "ecosystem": "maven",
+    "package": "spring-beans",
+    "affected_version": "5.3.17",
+    "fixed_version": "5.3.18",
+    "default_severity": "critical",
+    "name": {
+      "zh-CN": "Spring4Shell 远程代码执行",
+      "en": "Spring4Shell remote code execution"
+    },
+    "summary": {
+      "zh-CN": "Spring Framework {ver} 在 JDK 9+ 上可通过数据绑定访问类加载器，以 WAR 包部署到 Tomcat 时可被利用（Spring4Shell，CVE-2022-22965）。",
+      "en": "Spring Framework {ver} on JDK 9+ exposes the class loader through data binding; WAR deployments on Tomcat are exploitable (Spring4Shell, CVE-2022-22965)."
+    },
+    "risk": {
+      "zh-CN": "攻击者发送特制请求即可写入 Web Shell，进而控制服务器。",
+      "en": "A crafted request can drop a web shell and take over the server."
+    },
+    "fix": {
+      "zh-CN": "把 Spring Framework 升级到 5.3.18 / 5.2.20 或以上（Spring Boot 2.6.6 / 2.5.12 起）。",
+      "en": "Upgrade Spring Framework to 5.3.18 / 5.2.20 or later (Spring Boot 2.6.6 / 2.5.12+)."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2022-22965"
+    ]
+  },
+  {
+    "key": "CVE-2024-38816",
+    "kind": "dep",
+    "ecosystem": "maven",
+    "package": "spring-webmvc",
+    "affected_version": "6.1.12",
+    "fixed_version": "6.1.13",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "Spring 静态资源路径穿越",
+      "en": "Spring static resource path traversal"
+    },
+    "summary": {
+      "zh-CN": "Spring Framework {ver} 用函数式路由（RouterFunctions）提供文件系统静态资源时，路径校验存在缺陷（CVE-2024-38816）。",
+      "en": "Spring Framework {ver} serving file-system static resources through RouterFunctions mis-validates paths (CVE-2024-38816)."
+    },
+    "risk": {
+      "zh-CN": "攻击者可以构造路径，读取应用进程有权限访问的任意文件，例如配置和密钥。",
+      "en": "Crafted paths can read any file the process can access, such as config and keys."
+    },
+    "fix": {
+      "zh-CN": "把 Spring Framework 升级到 6.1.13 / 5.3.40 或以上版本。",
+      "en": "Upgrade Spring Framework to 6.1.13 / 5.3.40 or later."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-38816"
+    ]
+  },
+  {
+    "key": "CVE-2023-44487",
+    "kind": "dep",
+    "ecosystem": "maven",
+    "package": "netty-codec-http2",
+    "affected_version": "4.1.94.Final",
+    "fixed_version": "4.1.100.Final",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "HTTP/2 Rapid Reset 拒绝服务",
+      "en": "HTTP/2 Rapid Reset denial of service"
+    },
+    "summary": {
+      "zh-CN": "Netty {ver} 的 HTTP/2 实现会被「快速创建再取消请求流」的方式拖垮（Rapid Reset，CVE-2023-44487）。",
+      "en": "Netty {ver}'s HTTP/2 stack can be overwhelmed by rapidly opening and cancelling streams (Rapid Reset, CVE-2023-44487)."
+    },
+    "risk": {
+      "zh-CN": "攻击者用很少的连接就能耗尽服务器资源，导致服务不可用。",
+      "en": "Few connections are enough to exhaust server resources."
+    },
+    "fix": {
+      "zh-CN": "把 netty-codec-http2 升级到 4.1.100.Final 或以上版本。",
+      "en": "Upgrade netty-codec-http2 to 4.1.100.Final or later."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-44487"
+    ]
+  },
+  {
+    "key": "CVE-2022-42889",
+    "kind": "dep",
+    "ecosystem": "maven",
+    "package": "commons-text",
+    "affected_version": "1.9",
+    "fixed_version": "1.10.0",
+    "default_severity": "critical",
+    "name": {
+      "zh-CN": "Text4Shell 远程代码执行",
+      "en": "Text4Shell remote code execution"
+    },
+    "summary": {
+      "zh-CN": "Apache Commons Text {ver} 的 StringSubstitutor 默认开启 script、dns、url 等插值（Text4Shell，CVE-2022-42889）。",
+      "en": "Apache Commons Text {ver} enables script, dns and url interpolation in StringSubstitutor by default (Text4Shell, CVE-2022-42889)."
+    },
+    "risk": {
+      "zh-CN": "如果插值内容来自用户输入，攻击者可以执行任意代码或发起外部请求。",
+      "en": "If interpolated text comes from users, attackers can run code or make outbound requests."
+    },
+    "fix": {
+      "zh-CN": "把 commons-text 升级到 1.10.0 或以上版本。",
+      "en": "Upgrade commons-text to 1.10.0 or later."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2022-42889"
+    ]
+  },
+  {
+    "key": "CVE-2024-4577",
+    "kind": "dep",
+    "ecosystem": "php",
+    "package": "php",
+    "affected_version": "8.1.10",
+    "fixed_version": "8.1.29",
+    "default_severity": "critical",
+    "name": {
+      "zh-CN": "PHP-CGI 参数注入",
+      "en": "PHP-CGI argument injection"
+    },
+    "summary": {
+      "zh-CN": "Windows 上以 CGI 模式运行的 PHP {ver}，在中文、日文等代码页下会把特定字符转换成参数分隔符（CVE-2024-4577）。",
+      "en": "PHP {ver} running as CGI on Windows turns certain characters into argument separators under code pages such as Chinese and Japanese (CVE-2024-4577)."
+    },
+    "risk": {
+      "zh-CN": "攻击者无需登录即可向 PHP 传入命令行参数，进而在服务器上执行代码。",
+      "en": "Unauthenticated attackers can pass command-line options to PHP and execute code."
+    },
+    "fix": {
+      "zh-CN": "把 PHP 升级到 8.3.8 / 8.2.20 / 8.1.29 或以上版本，或改用 PHP-FPM 部署。",
+      "en": "Upgrade PHP to 8.3.8 / 8.2.20 / 8.1.29 or later, or move to PHP-FPM."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-4577"
+    ]
+  },
+  {
+    "key": "CVE-2024-29041",
+    "kind": "dep",
+    "ecosystem": "npm",
+    "package": "express",
+    "affected_version": "4.18.2",
+    "fixed_version": "4.19.2",
+    "default_severity": "medium",
+    "name": {
+      "zh-CN": "Express 开放重定向",
+      "en": "Express open redirect"
+    },
+    "summary": {
+      "zh-CN": "Web 框架 Express {ver} 处理格式异常的跳转地址时会绕过白名单校验（CVE-2024-29041）。",
+      "en": "Express {ver} lets malformed redirect URLs bypass allow-list checks (CVE-2024-29041)."
+    },
+    "risk": {
+      "zh-CN": "攻击者可以构造看似可信的链接，把用户跳转到钓鱼网站。",
+      "en": "Attackers can craft trusted-looking links that redirect users to phishing sites."
+    },
+    "fix": {
+      "zh-CN": "把 express 升级到 4.19.2 或以上版本。",
+      "en": "Upgrade express to 4.19.2 or later."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-29041"
+    ]
+  },
+  {
+    "key": "CVE-2024-1135",
+    "kind": "dep",
+    "ecosystem": "pip",
+    "package": "gunicorn",
+    "affected_version": "21.2.0",
+    "fixed_version": "22.0.0",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "Gunicorn 请求走私",
+      "en": "Gunicorn request smuggling"
+    },
+    "summary": {
+      "zh-CN": "Python Web 服务器 Gunicorn {ver} 没有严格校验 Transfer-Encoding 请求头，可被用于 HTTP 请求走私（CVE-2024-1135）。",
+      "en": "Gunicorn {ver} does not strictly validate Transfer-Encoding headers, enabling HTTP request smuggling (CVE-2024-1135)."
+    },
+    "risk": {
+      "zh-CN": "攻击者可以绕过前置代理的访问控制，访问受限接口或污染其他用户的响应。",
+      "en": "Attackers can bypass proxy access rules, reach restricted endpoints or poison other users' responses."
+    },
+    "fix": {
+      "zh-CN": "把 gunicorn 升级到 22.0.0 或以上版本。",
+      "en": "Upgrade gunicorn to 22.0.0 or later."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-1135"
+    ]
+  },
+  {
+    "key": "CVE-2024-34064",
+    "kind": "dep",
+    "ecosystem": "pip",
+    "package": "jinja2",
+    "affected_version": "3.1.3",
+    "fixed_version": "3.1.4",
+    "default_severity": "medium",
+    "name": {
+      "zh-CN": "Jinja2 xmlattr 跨站脚本",
+      "en": "Jinja2 xmlattr XSS"
+    },
+    "summary": {
+      "zh-CN": "模板引擎 Jinja2 {ver} 的 xmlattr 过滤器允许属性名包含空格等特殊字符（CVE-2024-34064）。",
+      "en": "Jinja2 {ver}'s xmlattr filter accepts attribute names with spaces and other special characters (CVE-2024-34064)."
+    },
+    "risk": {
+      "zh-CN": "如果属性名来自用户输入，攻击者可以注入额外属性并在页面中执行脚本（XSS）。",
+      "en": "If attribute names come from user input, attackers can inject attributes and run script (XSS)."
+    },
+    "fix": {
+      "zh-CN": "把 Jinja2 升级到 3.1.4 或以上版本。",
+      "en": "Upgrade Jinja2 to 3.1.4 or later."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-34064"
+    ]
+  },
+  {
+    "key": "CVE-2023-30861",
+    "kind": "dep",
+    "ecosystem": "pip",
+    "package": "flask",
+    "affected_version": "2.2.3",
+    "fixed_version": "2.2.5",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "Flask 会话 Cookie 被缓存",
+      "en": "Flask session cookie cached"
+    },
+    "summary": {
+      "zh-CN": "Flask {ver} 在特定条件下返回带 Set-Cookie 的响应时没有设置 Vary: Cookie（CVE-2023-30861）。",
+      "en": "Flask {ver} can send Set-Cookie responses without Vary: Cookie under certain conditions (CVE-2023-30861)."
+    },
+    "risk": {
+      "zh-CN": "如果前面有缓存代理，一个用户的会话 Cookie 可能被缓存并发给其他用户，导致账号被冒用。",
+      "en": "A caching proxy may store one user's session cookie and serve it to others."
+    },
+    "fix": {
+      "zh-CN": "把 Flask 升级到 2.2.5 / 2.3.2 或以上版本。",
+      "en": "Upgrade Flask to 2.2.5 / 2.3.2 or later."
+    },
+    "references": [
+      "https://nvd.nist.gov/vuln/detail/CVE-2023-30861"
+    ]
+  }
+]

@@ -1,9 +1,9 @@
 # Spec 0011 — v2 界面重设计与中英文切换
 
-* Status: Draft（2026-11-18；2026-11-19 按第二、三、四轮评审修订，2026-11-20 按第五、六轮评审修订，待批准；批准前不改 `frontend/` 与 `backend/` 代码）
-* PRD: §6.1、§6.2、§6.4、§6.5、§6.7、§11 · ADR: [0024](../adr/0024-v2-ui-redesign-zh-default-and-owner-first.md)（Proposed）、
+* Status: Approved（2026-11-20，需求方要求按原型与本 spec 实施；起草 2026-11-18，2026-11-19 第二至四轮、2026-11-20 第五、六轮评审修订）。已实施，见「实施记录」
+* PRD: §6.1、§6.2、§6.4、§6.5、§6.7、§11 · ADR: [0024](../adr/0024-v2-ui-redesign-zh-default-and-owner-first.md)（Accepted）、
   [0022](../adr/0022-v2-page-boundaries-and-access.md)、[0023](../adr/0023-application-remediation-actions.md)、
-  [0025](../adr/0025-scan-onboarding-status-and-page-data-boundaries.md)、[0027](../adr/0027-owner-access-to-reports-and-audit.md)（Proposed，应用负责人访问报告与审计）
+  [0025](../adr/0025-scan-onboarding-status-and-page-data-boundaries.md)、[0027](../adr/0027-owner-access-to-reports-and-audit.md)（Accepted，应用负责人访问报告与审计）
 * 依赖: [Spec 0010](0010-v2-functional-scope-and-page-access.md) 工单 1–6（四角色、Overview 收敛、Findings、Scan Runs、Applications、整改包）
 * 原型: [docs/design/prototype/index.html](../design/prototype/index.html)（单文件，浏览器直接打开；数据为演示数据）
 * CONTEXT 新词: Risk series、Knowledge base entry、Plain-language explanation、Evidence-cited summary、人均整改耗时、集中问题、隐患、数据更新时间、应用 SLA 设置、逾期起算日、页面筛选、整改效率、审计事件类型、看板分节（第六轮删除第五轮的覆盖周期、快照对比）
@@ -430,6 +430,26 @@ CSV / PDF。两个视图使用同一个 12 列网格，每行 8 : 4 分栏，所
 | 9 | 详情页、Reports & Audit 双语与页面筛选（报告 / 审计两视图、8 : 4 网格、周期对比、整改效率、审计事件与活动；删除报告指标带与生成报告卡）、视觉清理；token 迁移（含 D15 侧栏与标题色） | 1–8 | 全页浏览器核对 |
 | 10 | 应用 SLA 设置：批量 `PUT sla-policy`、预览接口、到期日重算、审计、筛选卡「批量调整 SLA」入口、「SLA 已调整」只读标识；单个接口按未决结论保留或删除；PRD §10.3 与 sla-policy.md 同步 | ADR 0024 D13 批准、6 | 后端重算与审计测试 + RBAC 负测 + 浏览器 |
 | 11 | 应用负责人访问 Reports & Audit（ADR 0027）：导航、报告与导出按 Owner Scope、审计按 `application_id` 与本人操作过滤、范围外 404；与 Application 相关的写操作补齐 `audit_events.application_id` | ADR 0027 批准、9 | RBAC 负测 + 浏览器 |
+
+## 实施记录（2026-11-20）
+
+工单 1–11 已实施（后端 `sscc/analytics/` `sscc/knowledge/` `sscc/applications/` `sscc/api/*`，前端 `frontend/src/`）。
+页面在 1440 / 1280 / 719 / 390 px 与中英文下用浏览器核对。未决项按「建议」列落地，另有以下实现决定：
+
+| 项 | 实现 |
+|---|---|
+| SLA 单位 | PRD §10.3 香港工作日：严重 1、高危 5、中危 15、低危 30；对话框、「SLA 已调整」提示与到期日都按工作日，不用原型的日历日 |
+| SLA 接口 | 只有批量 `GET /api/applications/sla-policy/preview` 与 `PUT /api/applications/sla-policy`（全部成功或全部失败，逐 Application 乐观锁与审计）；单个 Application 的 SLA 接口不实现 |
+| 人工字段 | 优先级、预计完成、工作说明、处理中统一走 `PATCH /api/findings/{id}`（`row_version`，未知字段 422）；批量走 `POST /api/findings/bulk`，每个 Finding 带勾选时的 `row_version`，任一过期 409 且全部不写入；不设单独的优先级 / 工作说明接口 |
+| 人均整改耗时 | 按 Finding 确认 Done 时记录在响应周期上的 Owners 计算（`owner_oids`），之后不随负责人变更改写 |
+| 「长时间未运行」 | 只用于某 Pipeline 的最近一次 Run（Scan Runs 总览、Run Detail）；Finding Detail「相关运行」与历史运行列表按每次 Run 自身结果显示 |
+| Run Detail 数据数量 | 未计入的 Run 显示「原始 n 条 · 导入 ⊘ 不计数」，不显示导入条数 |
+| Application Detail 看板 | 与原型一致：已完成 lane 取近 60 天；指标带「本期完成」仍按本月 |
+| 审计 | 六类事件按原型归类；「应用」不作独立筛选字段，内容搜索可命中；行展开（前后值、Request ID）未实现，留作后续工单 |
+| 看板分节 | 不分页；折叠分节只用头部计数，展开分节时取 AI 一句话与 lane 卡片 |
+| 应用多选 | 只在 Applications；其余三页单选 |
+| 自选时间 | 开始日晚于今天或晚于结束日返回 422；结束日晚于今天时截到今天；日期框最大值为今天 |
+| 数据库 | 本地 SQLite `backend/sscc-v2.db`（`.gitignore`），线上 SQL 通过 `SSCC_DATABASE_URL` 配置后跑同一基线迁移 `20261120_0001_v2_baseline`（revision `v2_0001`，取代旧 0001–0005；旧库升级时报找不到 revision 而不会被误认为已是最新；生产前切换，不迁移旧数据） |
 
 ## 未决
 

@@ -1,0 +1,117 @@
+[
+  {
+    "key": "10035",
+    "kind": "dast",
+    "raw_title": "Strict-Transport-Security Header Not Set",
+    "default_severity": "low",
+    "name": {
+      "zh-CN": "未设置 HSTS",
+      "en": "HSTS not set"
+    },
+    "summary": {
+      "zh-CN": "HTTPS 响应缺少 Strict-Transport-Security 响应头。",
+      "en": "HTTPS responses lack the Strict-Transport-Security header."
+    },
+    "risk": {
+      "zh-CN": "用户可能被降级到 HTTP 明文访问，通信被窃听。",
+      "en": "Users can be downgraded to plain HTTP and eavesdropped."
+    },
+    "fix": {
+      "zh-CN": "配置 Strict-Transport-Security: max-age=31536000; includeSubDomains。",
+      "en": "Set Strict-Transport-Security: max-age=31536000; includeSubDomains."
+    },
+    "references": []
+  },
+  {
+    "key": "10202",
+    "kind": "dast",
+    "raw_title": "Absence of Anti-CSRF Tokens",
+    "default_severity": "medium",
+    "name": {
+      "zh-CN": "表单缺少防 CSRF 令牌",
+      "en": "Missing anti-CSRF token"
+    },
+    "summary": {
+      "zh-CN": "会修改数据的表单没有携带防 CSRF 令牌。",
+      "en": "State-changing forms carry no anti-CSRF token."
+    },
+    "risk": {
+      "zh-CN": "攻击者可以诱导已登录用户在不知情时提交操作，例如修改设置或发起审批。",
+      "en": "Attackers can make signed-in users submit actions unknowingly, such as changing settings or approving requests."
+    },
+    "fix": {
+      "zh-CN": "为表单加入框架提供的 CSRF 令牌，并在服务端校验。",
+      "en": "Add the framework's CSRF token to forms and validate it on the server."
+    },
+    "references": []
+  },
+  {
+    "key": "10038-1",
+    "kind": "dast",
+    "raw_title": "Content Security Policy (CSP) Header Not Set",
+    "default_severity": "medium",
+    "name": {
+      "zh-CN": "未设置内容安全策略（CSP）",
+      "en": "Content Security Policy not set"
+    },
+    "summary": {
+      "zh-CN": "网页响应缺少 Content-Security-Policy 响应头。",
+      "en": "Page responses lack a Content-Security-Policy header."
+    },
+    "risk": {
+      "zh-CN": "浏览器无法限制脚本来源，一旦出现 XSS 漏洞更容易被利用。",
+      "en": "Browsers can't restrict script sources, so any XSS is easier to exploit."
+    },
+    "fix": {
+      "zh-CN": "在网关或应用中配置 CSP，先用 report-only 模式观察，再强制执行。",
+      "en": "Configure CSP at the gateway or app; start in report-only mode, then enforce."
+    },
+    "references": []
+  },
+  {
+    "key": "cookie-secure-flags",
+    "kind": "dast",
+    "raw_title": "Cookie without Secure / HttpOnly / SameSite",
+    "default_severity": "medium",
+    "name": {
+      "zh-CN": "会话 Cookie 缺少安全属性",
+      "en": "Session cookie missing security flags"
+    },
+    "summary": {
+      "zh-CN": "会话 Cookie 没有同时设置 Secure、HttpOnly 和 SameSite。",
+      "en": "The session cookie lacks Secure, HttpOnly and SameSite together."
+    },
+    "risk": {
+      "zh-CN": "Cookie 可能被页面脚本读取或在明文连接中泄露，导致会话被劫持。",
+      "en": "The cookie can be read by scripts or leak over plain HTTP, enabling session hijacking."
+    },
+    "fix": {
+      "zh-CN": "为会话 Cookie 加上 Secure、HttpOnly 和 SameSite=Lax（或 Strict）。",
+      "en": "Set Secure, HttpOnly and SameSite=Lax (or Strict) on session cookies."
+    },
+    "references": []
+  },
+  {
+    "key": "verbose-error",
+    "kind": "dast",
+    "raw_title": "Application Error Disclosure",
+    "default_severity": "low",
+    "name": {
+      "zh-CN": "错误信息泄露内部细节",
+      "en": "Verbose error disclosure"
+    },
+    "summary": {
+      "zh-CN": "接口出错时返回了堆栈或内部实现信息。",
+      "en": "Error responses include stack traces or internal details."
+    },
+    "risk": {
+      "zh-CN": "这些信息帮助攻击者了解技术栈和代码结构，便于进一步攻击。",
+      "en": "The details help attackers map the stack and code for further attacks."
+    },
+    "fix": {
+      "zh-CN": "生产环境返回通用错误信息，细节只写入服务端日志。",
+      "en": "Return generic errors in production; keep details in server logs."
+    },
+    "references": []
+  }
+]

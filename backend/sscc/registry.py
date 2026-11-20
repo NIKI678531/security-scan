@@ -27,13 +27,14 @@ RETIRED_KEYS = (
     "technical_owner_email",
     "owner_group_id",
     "member_group_id",
+    "escalation_contact",
+    "escalation_contact_email",
+    "sla_tier",
 )
 
 
 def _apply_owners(session: Session, app: Application, owner_specs: list[dict[str, Any]]) -> None:
     if not owner_specs:
-        if not app.owners:
-            app.owner_migration_required = True
         return
     oids = [upsert_person(session, o["oid"], o["name"], o.get("email")).entra_oid for o in owner_specs]
     try:

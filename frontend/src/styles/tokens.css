@@ -1,118 +1,120 @@
-/* SSCC design tokens - Calm Control Room.
-   The visual language is Apple-inspired, while severity colours remain reserved for meaning. */
+/* SSCC design tokens - Calm Control Room (ADR 0011), v2 values from ADR 0024 / 0026.
+   The only source of colours, type sizes, radii and shadows; components and pages use var(--…). */
 
-:root {
-  color-scheme: light;
-
-  /* Type */
-  --font-display: "FS Elliot Pro", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display",
-    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-sans: "FS Elliot Pro", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
-    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "SFMono-Regular", "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
-  --fs-2xs: 10.5px;
-  --fs-xs: 11.5px;
-  --fs-sm: 12.5px;
-  --fs-md: 14px;
-  --fs-lg: 17px;
-  --fs-xl: 21px;
-  --fs-2xl: 30px;
-  --fs-hero: 42px;
-  --lh-tight: 1.2;
-  --lh: 1.45;
-
-  /* Surfaces & ink */
-  --page: #fafafa;
-  --surface: #ffffff;
-  --surface-sunk: #f5f5f7;
-  --surface-hover: #f2f4f7;
-  --surface-selected: #e8f2ff;
-  --ink: #333333;
-  --ink-2: #454545;
-  --ink-muted: #666666;
-  --ink-faint: #86868b;
-  --hairline: #e8eaed;
-  --hairline-strong: #d4d7dc;
-  --grid: #eceef1;
-  --axis: #c8ccd2;
-
-  /* Chrome */
-  --chrome: #ffffff;
-  --chrome-2: #f5f5f7;
-  --chrome-ink: #333333;
-  --chrome-ink-2: #666666;
-  --accent: #0875e1;
-  --accent-strong: #0067ce;
-  --accent-soft: #e8f2ff;
-  --accent-chrome: #0875e1;
-  --focus: #0875e1;
-
-  /* Severity (glyph >= 3:1 on white; ink >= 7:1 on tint) */
-  --sev-critical: #df2438;
-  --sev-critical-bg: #fff0f2;
-  --sev-critical-ink: #a60f25;
-  --sev-high: #e76b00;
-  --sev-high-bg: #fff3e8;
-  --sev-high-ink: #a94700;
-  --sev-medium: #d5a000;
-  --sev-medium-bg: #fff8db;
-  --sev-medium-ink: #765800;
-  --sev-low: #1682ed;
-  --sev-low-bg: #edf6ff;
-  --sev-low-ink: #0759a8;
-  --sev-info: #767c87;
-  --sev-info-bg: #f0f1f3;
-  --sev-info-ink: #4a505b;
-
-  /* Status tones */
-  --good: #1d9447;
-  --good-bg: #eaf7ee;
-  --good-ink: #116b2e;
-  --warn: #d5a000;
-  --warn-bg: #fff8db;
-  --warn-ink: #765800;
-  --bad: #df2438;
-  --bad-bg: #fff0f2;
-  --bad-ink: #a60f25;
-  --overdue: #7c3aed;
-  --overdue-bg: #f5f3ff;
-  --overdue-ink: #5b21b6;
-  --muted-bg: #f0f1f3;
-  --muted-ink: #4a505b;
-
-  /* Identity tags (never severity) */
-  --owner-1: #4f46e5;
-  --owner-1-bg: #eef2ff;
-  --owner-1-ink: #3730a3;
-  --owner-2: #0f766e;
-  --owner-2-bg: #ecfdf5;
-  --owner-2-ink: #115e59;
-  --owner-3: #7e22ce;
-  --owner-3-bg: #faf5ff;
-  --owner-3-ink: #6b21a8;
-
-  /* Chart series (dataviz reference palette, validated on #ffffff) */
-  --series-1: #0875e1;
-  --series-2: #1d9447;
-  --series-3: #e76b00;
-  --seq-100: #cde2fb;
-  --seq-200: #9ec5f4;
-  --seq-300: #6da7ec;
-  --seq-400: #3987e5;
-  --seq-500: #256abf;
-  --seq-600: #184f95;
-  --seq-700: #0d366b;
-
-  /* Geometry */
-  --radius-xs: 8px;
-  --radius-sm: 11px;
-  --radius: 16px;
-  --radius-lg: 20px;
-  --row-h: 44px;
-  --topbar-h: 68px;
-  --gap: 16px;
-  --gap-lg: 24px;
-  --shadow-1: 0 1px 2px rgba(30, 35, 45, 0.04), 0 10px 30px rgba(30, 35, 45, 0.05);
-  --shadow-pop: 0 18px 45px rgba(30, 35, 45, 0.16), 0 3px 10px rgba(30, 35, 45, 0.08);
-  --ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+:root{
+  /* Ported from the prototype as tokens (ADR 0024): overlays, on-dark strips and chart text. */
+  --on-accent:#ffffff;
+  --on-dark-line:rgba(255,255,255,.35);
+  --on-dark-hover:rgba(255,255,255,.12);
+  --scrim:rgba(20,24,32,.36);
+  --scrim-soft:rgba(20,24,32,.3);
+  --hover-veil:rgba(30,35,45,.035);
+  --shadow-lift:0 4px 14px rgba(30,35,45,.06);
+  --toast-ok:#7fd99b;
+  --fs-chart:11px;
+  --fs-ring:18px;
+  --fs-h1-sm:24px;
+  --fs-kpi-xs:19px;
+  color-scheme:light;
+  --font-sans:"FS Elliot Pro","SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",sans-serif;
+  --font-display:"FS Elliot Pro","SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Display","Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",sans-serif;
+  --font-mono:"SFMono-Regular","Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace;
+  --fs-2xs:11px;
+  --fs-xs:12px;
+  --fs-sm:13px;
+  --fs-md:14px;
+  --fs-lg:15px;
+  --fs-xl:17px;
+  --fs-kpi:26px;
+  --fs-2xl:28px;
+  --fs-kpi-lg:28px;
+  --fs-kpi-sm:20px;
+  /* ADR 0024 */
+      --page:#fafafa;
+  --surface:#ffffff;
+  --surface-sunk:#f5f5f7;
+  --surface-hover:#f2f4f7;
+  --surface-selected:#e8f2ff;
+  --ink:#333333;
+  --ink-2:#454545;
+  --ink-muted:#666666;
+  --ink-faint:#4a5568;
+  --hairline:#e8eaed;
+  --hairline-strong:#d4d7dc;
+  --grid:#eceef1;
+  --axis:#c8ccd2;
+  --accent:#2361ad;
+  --accent-strong:#163e73;
+  --accent-soft:#eaf1fb;
+  --focus:#2361ad;
+  --sev-critical:#df2438;
+  --sev-critical-bg:#fff0f2;
+  --sev-critical-ink:#a60f25;
+  --sev-high:#e76b00;
+  --sev-high-bg:#fff3e8;
+  --sev-high-ink:#a94700;
+  --sev-medium:#d5a000;
+  --sev-medium-bg:#fff8db;
+  --sev-medium-ink:#765800;
+  --sev-low:#1682ed;
+  --sev-low-bg:#edf6ff;
+  --sev-low-ink:#0759a8;
+  --good:#1d9447;
+  --good-bg:#eaf7ee;
+  --good-ink:#116b2e;
+  --warn:#d5a000;
+  --warn-bg:#fff8db;
+  --warn-ink:#765800;
+  --bad:#df2438;
+  --bad-bg:#fff0f2;
+  --bad-ink:#a60f25;
+  --overdue:#7c3aed;
+  --overdue-bg:#f5f3ff;
+  --overdue-ink:#5b21b6;
+  --muted-bg:#f0f1f3;
+  --muted-ink:#4a505b;
+  /* ADR 0024 D15 (DESIGN (2)): sidebar and title colours only;
+  links, buttons and data keep the tokens above. */
+      --brand:#2361ad;
+  --brand-strong:#163e73;
+  --brand-soft:#eaf1fb;
+  --side-ink:#1a1f2b;
+  --side-ink-2:#4a5568;
+  --side-line:#e4e8ee;
+  --side-fill:#f6f8fb;
+  --series-1:#0875e1;
+  --series-2:#159a72;
+  --series-3:#6250d6;
+  --series-4:#c2418a;
+  --series-5:#008300;
+  --series-6:#0e8fa8;
+  /* ADR 0024 */
+      --seq-100:#cde2fb;
+  --seq-200:#9ec5f4;
+  --seq-300:#6da7ec;
+  --seq-400:#3987e5;
+  --seq-500:#256abf;
+  --seq-600:#184f95;
+  --seq-700:#0d366b;
+  --radius-3xs:2px;
+  --radius-2xs:6px;
+  --radius-xs:8px;
+  --radius-sm:10px;
+  --radius-md:12px;
+  --radius:14px;
+  --radius-lg:18px;
+  --radius-pill:999px;
+  --radius-round:50%;
+  /* ADR 0026 (Proposed): sign-in page only — the brand background and its glyph field. */
+      --on-brand:#ffffff;
+  --on-brand-2:rgba(255,255,255,.74);
+  --on-brand-line:rgba(255,255,255,.2);
+  --on-brand-fill:rgba(255,255,255,.08);
+  --row-h:44px;
+  --gap:16px;
+  --gap-lg:24px;
+  --sidebar-w:232px;
+  --shadow-1:0 1px 2px rgba(30,35,45,.04),0 8px 24px rgba(30,35,45,.04);
+  --shadow-pop:0 18px 45px rgba(30,35,45,.16),0 3px 10px rgba(30,35,45,.08);
+  --ease:cubic-bezier(.16,1,.3,1);
 }

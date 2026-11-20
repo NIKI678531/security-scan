@@ -1,4 +1,9 @@
-"""Test harness: isolated SQLite DB + blob dir per test, dev-mode auth, registry for datafabric2."""
+"""Test harness: isolated SQLite DB + blob dir per test, dev-mode auth, a small v2 world.
+
+World: ``datafabric2`` (onboarded, Owner Daniel Chan) and ``gold-bar`` (onboarded, Owner Priya Nair), each
+with CI / UAT / CD workflows; ``research-flow`` (not onboarded, Owner Daniel Chan). Dev personas carry the
+grantable roles (Dashboard Admin, IT Head, Security Admin); Owners come from application_owners.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +24,7 @@ os.environ.update(
         "SSCC_BLOB_LOCAL_DIR": str(_TMP / "blobs"),
         "SSCC_GITHUB_WEBHOOK_SECRET": "test-webhook-secret",
         "SSCC_RATE_LIMIT_PER_MINUTE": "100000",
+        "SSCC_COOKIE_SECURE": "false",
     }
 )
 
@@ -30,18 +36,32 @@ from sqlalchemy.orm import Session  # noqa: E402
 from sscc import samples  # noqa: E402
 from sscc.config import get_settings  # noqa: E402
 from sscc.db import Base, get_engine, get_sessionmaker  # noqa: E402
-from sscc.identity.dependencies import resolve_principal  # noqa: E402
+from sscc.identity.dependencies import Identity, build_principal  # noqa: E402
 from sscc.identity.dev import DEV_PERSONAS  # noqa: E402
-from sscc.identity.entra import TokenIdentity  # noqa: E402
-from sscc.identity.principal import Principal  # noqa: E402
+from sscc.identity.principal import SYSTEM, Principal  # noqa: E402
 from sscc.ingestion.blobstore import get_blob_store  # noqa: E402
 from sscc.ingestion.pipeline import Pipeline, import_local_run  # noqa: E402
-from sscc.models import Person, Repository, ScanRun, Workflow  # noqa: E402
-from sscc.registry import load_registry  # noqa: E402
-from sscc.seed import DEMO_REGISTRY, DF2_REPO_ID, WF_CD, WF_CI, WF_UAT  # noqa: E402
+from sscc.models import Application, Environment, Person, Repository, ScanRun, Workflow  # noqa: E402
+from sscc.ownership.service import set_owners  # noqa: E402
+from sscc.registry import ensure_holidays  # noqa: E402
 from sscc.timeutil import frozen_time  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
+INSTALLATION_ID = 51_234_567
+DF2_REPO_ID = 812_345_678
+GOLD_REPO_ID = 812_345_999
+# github_workflow_id per (application, pipeline)
+WF = {
+    ("datafabric2", "ci"): 90_001,
+    ("datafabric2", "uat"): 90_002,
+    ("datafabric2", "cd"): 90_003,
+    ("gold-bar", "ci"): 90_101,
+    ("gold-bar", "uat"): 90_102,
+    ("gold-bar", "cd"): 90_103,
+}
+ARTIFACT = {"ci": "scan-results", "uat": "dast-results", "cd": "release-results"}
+DF2_OWNER = DEV_PERSONAS["df2-owner"].oid
+GOLD_OWNER = DEV_PERSONAS["gold-owner"].oid
 
 
 @pytest.fixture(autouse=True)
@@ -59,25 +79,75 @@ def session() -> Iterator[Session]:
         yield s
 
 
-@pytest.fixture
-def registry(session: Session) -> Session:
-    """Demo registry: datafabric2 (owners df2-owner + df2-coowner) and payments-portal (owner pay-owner)."""
-    for persona in DEV_PERSONAS.values():
-        session.add(Person(entra_oid=persona.oid, display_name=persona.name, email=persona.email))
+def _app(
+    session: Session, app_id: str, name: str, repo_id: int | None, owners: list[str], onboarded: bool
+) -> None:
+    app = Application(id=app_id, name=name, importance="high", status="active")
+    if onboarded:
+        app.onboarding_status, app.tracking_mode = "onboarded", "official"
+        app.onboarded_at = datetime(2026, 3, 1, tzinfo=UTC)
+    session.add(app)
     session.flush()
-    load_registry(session, DEMO_REGISTRY)
+    with frozen_time(datetime(2026, 3, 1, tzinfo=UTC)):
+        set_owners(session, SYSTEM, app, owners, source="test")
+    if repo_id is None:
+        return
+    repo = Repository(
+        installation_id=INSTALLATION_ID,
+        github_repo_id=repo_id,
+        org="csop-ai",
+        name=app_id,
+        application_id=app_id,
+    )
+    env = Environment(
+        application_id=app_id, name="UAT", type="uat", base_url=f"https://{app_id}-uat.example.internal"
+    )
+    session.add_all([repo, env])
+    session.flush()
+    for pipe in ("ci", "uat", "cd"):
+        session.add(
+            Workflow(
+                repository_id=repo.id,
+                github_workflow_id=WF[(app_id, pipe)],
+                name=f"{name} {pipe.upper()}",
+                pipeline=pipe,
+                expected_cadence_hours=24 if pipe != "cd" else 168,
+                environment_id=env.id if pipe != "ci" else None,
+                expected_artifacts=[ARTIFACT[pipe]],
+            )
+        )
+    session.flush()
+
+
+@pytest.fixture
+def world(session: Session) -> Session:
+    for p in DEV_PERSONAS.values():
+        session.add(Person(entra_oid=p.oid, display_name=p.name, email=p.email, source="registry"))
+    session.flush()
+    _app(session, "datafabric2", "Datafabric2", DF2_REPO_ID, [DF2_OWNER], True)
+    _app(session, "gold-bar", "Gold Bar management system", GOLD_REPO_ID, [GOLD_OWNER], True)
+    _app(session, "research-flow", "ResearchFlow", None, [DF2_OWNER], False)
+    ensure_holidays(session)
+    session.commit()
     return session
 
 
-def persona(session: Session, key: str) -> Principal:
+def principal(session: Session, key: str, role: str | None = None) -> Principal:
     p = DEV_PERSONAS[key]
-    return resolve_principal(
-        session, TokenIdentity(p.oid, p.name, p.email, frozenset(p.groups), frozenset()), get_settings()
-    )
+    return build_principal(session, Identity(p.oid, p.name, p.email, frozenset(p.roles), "dev"), role)
+
+
+def semgrep(*results: tuple[str, str, int, str]) -> dict[str, Any]:
+    """Semgrep SARIF with stable matchBasedId fingerprints (rule ids from ``samples.SEMGREP_RULES``)."""
+    return samples.semgrep_sarif(list(results))
+
+
+RULE_SQL = "python.lang.security.audit.formatted-sql-query.formatted-sql-query"
+RULE_PICKLE = "python.lang.security.deserialization.pickle.avoid-pickle"
 
 
 class Importer:
-    """Imports synthetic runs through the real pipeline."""
+    """Imports synthetic runs through the real pipeline (same DQ path as live ingestion)."""
 
     def __init__(self, session: Session):
         self.session = session
@@ -86,96 +156,58 @@ class Importer:
 
     def run(
         self,
-        workflow_gh_id: int,
-        artifacts: dict[str, bytes],
+        app_id: str,
+        pipe: str,
+        files: dict[str, Any] | None,
         when: datetime,
         *,
-        branch: str = "main",
-        event: str = "push",
         run_id: int | None = None,
-        jobs: list[dict[str, Any]] | None = None,
-        title: str | None = None,
+        conclusion: str = "success",
+        branch: str = "main",
     ) -> ScanRun:
         self.counter += 1
-        repo = self.session.scalars(select(Repository).where(Repository.github_repo_id == DF2_REPO_ID)).one()
-        wf = self.session.scalars(select(Workflow).where(Workflow.github_workflow_id == workflow_gh_id)).one()
-        spec = samples.RunSpec(
-            run_id=run_id or 5_000 + self.counter,
-            workflow_id=workflow_gh_id,
-            run_number=self.counter,
-            completed_at=when,
-            branch=branch,
-            event=event,
-            jobs=jobs,
-            display_title=title,
-        )
-        with frozen_time(when):
-            return import_local_run(self.pipeline, repo, wf, spec.to_github(repo.full_name), artifacts)
-
-    @staticmethod
-    def ci_package(semgrep: list[Any] | None = None, **semgrep_kw: Any) -> bytes:
-        return samples.ci_security_package(
-            samples.semgrep_sarif(semgrep, **semgrep_kw), samples.trivy_sarif(), samples.gitleaks_sarif([])
-        )
-
-    def ci(self, when: datetime, semgrep: list[Any] | None = None, **kw: Any) -> ScanRun:
-        """CI Security Build Pipeline: one nested ``ci-security-reports-package`` artifact."""
-        return self.run(WF_CI, {"ci-security-reports-package": self.ci_package(semgrep)}, when, **kw)
-
-    def cd(
-        self,
-        when: datetime,
-        alerts: list[Any] | None = None,
-        ai: list[Any] | None = None,
-        *,
-        review_status: str = "completed",
-        tamper_marker: bool = False,
-    ) -> ScanRun:
-        """CD release (target=PRD): static copy + ZAP report with marker + Claude Code review."""
-        artifacts = {
-            "ci-static-security-reports": self.ci_package(),
-            "dynamic-security-report": samples.zip_files(
-                samples.dynamic_security_report(alerts, tamper_marker=tamper_marker)
-            ),
-            "penetration-test-report": samples.zip_files(
-                samples.penetration_report(samples.claude_review(ai, status=review_status))
-            ),
+        repo_gh = DF2_REPO_ID if app_id == "datafabric2" else GOLD_REPO_ID
+        repo = self.session.scalars(select(Repository).where(Repository.github_repo_id == repo_gh)).one()
+        wf = self.session.scalars(
+            select(Workflow).where(Workflow.github_workflow_id == WF[(app_id, pipe)])
+        ).one()
+        gh_id = run_id or 5_000 + self.counter
+        stamp = when.isoformat().replace("+00:00", "Z")
+        data = {
+            "id": gh_id,
+            "run_number": self.counter,
+            "run_attempt": 1,
+            "event": "push",
+            "status": "completed",
+            "conclusion": conclusion,
+            "head_branch": branch,
+            "head_sha": f"{gh_id:040d}",
+            "created_at": stamp,
+            "run_started_at": stamp,
+            "updated_at": stamp,
+            "html_url": f"https://github.com/csop-ai/{app_id}/actions/runs/{gh_id}",
+            "jobs": [{"name": "scan", "conclusion": conclusion}],
         }
-        return self.run(
-            WF_CD,
-            artifacts,
-            when,
-            event="workflow_dispatch",
-            jobs=samples.CD_JOBS_PRD,
-            title="CD Security Scan Release Pipeline | target=PRD",
-        )
-
-    def daily(self, when: datetime, artifacts: dict[str, bytes], *, ran: bool = True) -> ScanRun:
-        return self.run(
-            WF_UAT,
-            artifacts,
-            when,
-            event="schedule",
-            jobs=samples.DAILY_JOBS_RAN if ran else samples.DAILY_JOBS_SKIPPED,
-        )
+        artifacts = {ARTIFACT[pipe]: samples.zip_files(files)} if files is not None else {}
+        with frozen_time(when):
+            return import_local_run(self.pipeline, repo, wf, data, artifacts)
 
 
 @pytest.fixture
-def importer(registry: Session) -> Importer:
-    return Importer(registry)
+def importer(world: Session) -> Importer:
+    return Importer(world)
 
 
 @pytest.fixture
-def client(registry: Session) -> Iterator[TestClient]:
+def client(world: Session) -> Iterator[TestClient]:
     from sscc.main import create_app
 
     with TestClient(create_app()) as c:
         yield c
 
 
-def as_user(key: str) -> dict[str, str]:
-    return {"X-SSCC-Dev-User": key}
-
-
-def utc(y: int, m: int, d: int, hh: int = 2) -> datetime:
-    return datetime(y, m, d, hh, tzinfo=UTC)
+def as_user(key: str, role: str | None = None) -> dict[str, str]:
+    headers = {"X-SSCC-Dev-User": key, "X-SSCC-Request": "1"}
+    if role:
+        headers["X-SSCC-Role"] = role
+    return headers

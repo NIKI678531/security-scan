@@ -1,375 +1,323 @@
-"""Finding queries and response shaping."""
+"""Findings list filters, sorting and row shapes shared by the list, groups, summary and export APIs.
+
+The page filter (time / Application / Owner / severity / state) and the list filters (SLA state, search,
+quick views, scan type, workflow, discovered) are applied in one place so every view of Findings agrees.
+"""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, and_, case, func, or_, select
+from fastapi import HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
 
-from sscc.authorization.policy import Cap, can, visible_application_ids
-from sscc.config import get_settings
-from sscc.domain import OPEN_STATUSES, AppRole, ExceptionStatus, ExceptionType, FindingStatus
-from sscc.findings import states
-from sscc.findings.sla import effective_priority, sla_state
-from sscc.identity.principal import Principal
-from sscc.models import (
-    Application,
-    Assignment,
-    Environment,
-    Evidence,
-    ExceptionRequest,
-    Finding,
-    FindingLink,
-    Observation,
-    ObservationCorrection,
-    PriorityChange,
-    Repository,
-    ScanRun,
-    StatusHistory,
-    Workflow,
-)
-from sscc.ownership.service import owners_of
-from sscc.schemas import (
-    AssignmentOut,
-    EvidenceOut,
-    ExceptionDecisionOut,
-    ExceptionOut,
-    FindingDetailOut,
-    FindingLinkOut,
-    FindingOut,
-    FindingPermissions,
-    ObservationOut,
-    PriorityChangeOut,
-    StatusHistoryOut,
-)
-from sscc.timeutil import utcnow
+from sscc.analytics.dataset import AppInfo, Dataset, Fact
+from sscc.analytics.filters import DateRange, PageFilter
+from sscc.analytics.insights import finding_name, urgency_key
+from sscc.analytics.metrics import compute
+from sscc.domain import SEVERITY_WEIGHT
+from sscc.findings.sla import DEFAULT_SLA_DAYS, BusinessCalendar
+from sscc.knowledge import kb
+from sscc.models import ScanRun
 
-PRIORITY_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
-_effective = func.coalesce(Finding.business_priority, Finding.scanner_severity)
-_priority_rank = case(*((_effective == k, v) for k, v in PRIORITY_ORDER.items()), else_=0)
-
-SORTS: dict[str, Any] = {
-    "priority": _priority_rank,
-    "first_seen_at": Finding.first_seen_at,
-    "last_seen_at": Finding.last_seen_at,
-    "fix_due_at": Finding.fix_due_at,
-    "status": Finding.status,
-    "application": Finding.application_id,
-    "title": Finding.title,
-    "id": Finding.id,
-}
+PRESETS = ("all", "ch", "overdue", "due", "done")
+SLA_FILTERS = ("all", "overdue", "due", "track")
+SCAN_KINDS = ("all", *kb.KINDS)
+PIPELINE_FILTERS = ("all", "ci", "uat", "cd")
+FOUND_WITHIN = ("all", "30", "90", "180")
+SORT_KEYS = ("sev", "due", "found")
 
 
-def _csv(value: str | None) -> list[str]:
-    return [v.strip() for v in (value or "").split(",") if v.strip()]
+@dataclass
+class ListFilter:
+    sla: str = "all"
+    q: str = ""
+    preset: str = "all"
+    scan: str = "all"
+    pipeline: str = "all"
+    found_within: str = "all"
+    sort: str = "sev"
+    direction: int = 1
 
-
-def finding_query(principal: Principal, params: dict[str, Any], now: datetime | None = None) -> Select[Any]:
-    now = now or utcnow()
-    stmt = select(Finding)
-    visible = visible_application_ids(principal)
-    if visible is not None:
-        stmt = stmt.where(Finding.application_id.in_(visible or {"-"}))
-    if q := (params.get("q") or "").strip():
-        like = f"%{q[:100]}%"
-        conds: list[ColumnElement[bool]] = [
-            Finding.title.ilike(like),
-            Finding.location.ilike(like),
-            Finding.rule_id.ilike(like),
-            Finding.cwe.ilike(like),
-            Finding.component.ilike(like),
-        ]
-        if q.upper().startswith("F-") and q[2:].isdigit():
-            conds.append(Finding.id == int(q[2:]))
-        stmt = stmt.where(or_(*conds))
-    if statuses := _csv(params.get("status")):
-        stmt = stmt.where(Finding.status.in_(statuses))
-    elif str(params.get("open_only", "")).lower() == "true":
-        stmt = stmt.where(Finding.status.in_(OPEN_STATUSES))
-    if priorities := _csv(params.get("priority")):
-        stmt = stmt.where(_effective.in_(priorities))
-    if severities := _csv(params.get("severity")):
-        stmt = stmt.where(Finding.scanner_severity.in_(severities))
-    if apps := _csv(params.get("application_id")):
-        stmt = stmt.where(Finding.application_id.in_(apps))
-    if types := _csv(params.get("finding_type")):
-        stmt = stmt.where(Finding.finding_type.in_(types))
-    if scanner := params.get("scanner"):
-        stmt = stmt.where(Finding.scanner == scanner)
-    sla = params.get("sla_state")
-    if sla == "overdue":
-        stmt = stmt.where(
-            Finding.status.in_(OPEN_STATUSES),
-            or_(Finding.fix_due_at < now, and_(Finding.triaged_at.is_(None), Finding.ack_due_at < now)),
+    def active(self) -> bool:
+        return (self.sla, self.q, self.preset, self.scan, self.pipeline, self.found_within) != (
+            "all",
+            "",
+            "all",
+            "all",
+            "all",
+            "all",
         )
-    elif sla == "due_soon":
-        stmt = stmt.where(
-            Finding.status.in_(OPEN_STATUSES),
-            Finding.fix_due_at >= now,
-            Finding.fix_due_at <= now + timedelta(days=get_settings().sla_due_soon_days),
+
+
+def list_filter(
+    sla: str = Query("all"),
+    q: str = Query("", max_length=200),
+    preset: str = Query("all"),
+    scan: str = Query("all"),
+    pipeline: str = Query("all", alias="wf"),
+    found_within: str = Query("all", alias="found"),
+    sort: str = Query("sev"),
+    direction: str = Query("asc", alias="dir"),
+) -> ListFilter:
+    for value, allowed, name in (
+        (sla, SLA_FILTERS, "sla"),
+        (preset, PRESETS, "preset"),
+        (scan, SCAN_KINDS, "scan"),
+        (pipeline, PIPELINE_FILTERS, "wf"),
+        (found_within, FOUND_WITHIN, "found"),
+        (sort, SORT_KEYS, "sort"),
+    ):
+        if value not in allowed:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{name} must be one of {allowed}")
+    return ListFilter(
+        sla, q.strip(), preset, scan, pipeline, found_within, sort, -1 if direction == "desc" else 1
+    )
+
+
+@dataclass
+class Row:
+    fact: Fact
+    sla: str  # done | overdue | due_soon | on_track | none
+    days_left: int | None
+    overdue_days: int
+
+
+@dataclass
+class Selection:
+    rows: list[Row]
+    by_app: dict[str, list[Row]] = field(default_factory=dict)
+
+
+def sla_of(fact: Fact, today: date, calendar: BusinessCalendar) -> tuple[str, int | None, int]:
+    f = fact.finding
+    if not fact.is_todo:
+        return "done", None, 0
+    if f.due_date is None:
+        return "none", None, 0
+    if today > f.due_date:
+        return "overdue", None, (today - f.due_date).days
+    left = calendar.working_days_between(today, f.due_date)
+    return ("due_soon" if left <= 3 else "on_track"), left, 0
+
+
+def active_in(fact: Fact, rng: DateRange) -> bool:
+    """「所选期间内曾处于待整改」: some cycle overlaps the period."""
+    start, end = rng.start_at, rng.end_at
+    return any(c.started_at < end and (c.done_at is None or c.done_at >= start) for c in fact.cycles)
+
+
+def matches_search(fact: Fact, needle: str, lang: str) -> bool:
+    f = fact.finding
+    hay = " ".join(
+        str(v)
+        for v in (
+            f.rule_id,
+            f.cve,
+            f.title,
+            finding_name(fact, lang),
+            f.key,
+            f.location,
+            f.package_name,
+            f.id,
         )
-    return stmt
+        if v
+    ).lower()
+    return needle.lower() in hay
 
 
-def apply_sort(stmt: Select[Any], sort: str | None) -> Select[Any]:
-    sort = sort or "-priority"
-    desc = sort.startswith("-")
-    column = SORTS.get(sort.lstrip("-"), _priority_rank)
-    primary = column.desc() if desc else column.asc()
-    return stmt.order_by(primary, Finding.fix_due_at.asc(), Finding.id.desc())
+def select_rows(
+    ds: Dataset,
+    page: PageFilter,
+    lf: ListFilter,
+    *,
+    lang: str,
+    today: date,
+    calendar: BusinessCalendar,
+    apply_state: bool = True,
+) -> Selection:
+    rng = page.range(today)
+    rows: list[Row] = []
+    for fact in ds.facts:
+        if not active_in(fact, rng):
+            continue
+        f = fact.finding
+        if lf.scan != "all" and fact.kind != lf.scan:
+            continue
+        if lf.pipeline != "all" and (f.pipeline or "") != lf.pipeline:
+            continue
+        if lf.found_within != "all" and fact.first_seen.date() < today - timedelta(days=int(lf.found_within)):
+            continue
+        if lf.q and not matches_search(fact, lf.q, lang):
+            continue
+        sla, left, od = sla_of(fact, today, calendar)
+        if apply_state:
+            if page.state == "to_do" and not fact.is_todo:
+                continue
+            if page.state == "done" and fact.is_todo:
+                continue
+            if lf.sla == "overdue" and sla != "overdue":
+                continue
+            if lf.sla == "due" and sla != "due_soon":
+                continue
+            if lf.sla == "track" and sla not in ("on_track", "none"):
+                continue
+            if lf.preset == "ch" and not (fact.is_todo and f.severity in ("critical", "high")):
+                continue
+            if lf.preset == "overdue" and sla != "overdue":
+                continue
+            if lf.preset == "due" and sla != "due_soon":
+                continue
+            if lf.preset == "done" and not (
+                f.done_at and f.done_at.date() >= today - timedelta(days=30) and not fact.is_todo
+            ):
+                continue
+        rows.append(Row(fact, sla, left, od))
+    rows.sort(key=lambda r: sort_key(r, lf))
+    if lf.direction < 0:
+        rows.reverse()
+    by_app: dict[str, list[Row]] = {}
+    for r in rows:
+        by_app.setdefault(r.fact.app_id, []).append(r)
+    return Selection(rows, by_app)
 
 
-def apply_remediation_sort(stmt: Select[Any], lane: str, now: datetime) -> Select[Any]:
-    """Jira-like board order: business importance first, then urgency, then a stable tie-break."""
-    if lane == "done":
-        completed = func.coalesce(Finding.closed_at, Finding.updated_at)
-        return stmt.order_by(_priority_rank.desc(), completed.desc(), Finding.id.desc())
-    overdue = case(
+def sort_key(row: Row, lf: ListFilter) -> tuple[Any, ...]:
+    f = row.fact.finding
+    if lf.sort == "due":
+        return (f.due_date or date.max, urgency_key(row.fact))
+    if lf.sort == "found":
+        return (-row.fact.first_seen.timestamp(), urgency_key(row.fact))
+    return (*urgency_key(row.fact), f.id)
+
+
+def sla_policy_dict(app: AppInfo) -> dict[str, Any]:
+    days = dict(DEFAULT_SLA_DAYS)
+    if app.sla_days:
+        days.update(app.sla_days)
+    adjusted = bool(app.sla_clock_start) or days != DEFAULT_SLA_DAYS
+    return {
+        "adjusted": adjusted,
+        "days": days,
+        "default_days": dict(DEFAULT_SLA_DAYS),
+        "clock_start": app.sla_clock_start.isoformat() if app.sla_clock_start else None,
+        "reason": app.sla_reason if adjusted else None,
+        "changed_by": app.sla_changed_by if adjusted else None,
+        "changed_at": app.sla_changed_at if adjusted else None,
+    }
+
+
+def row_dict(
+    row: Row, app: AppInfo | None, lang: str, run_labels: dict[int, str] | None = None
+) -> dict[str, Any]:
+    fact = row.fact
+    f = fact.finding
+    return {
+        "id": f.id,
+        "key": f.key,
+        "title": f.title,
+        "name": finding_name(fact, lang),
+        "explained": fact.entry_key is not None or f.finding_type == "dependency",
+        "application": {"id": f.application_id, "name": app.name if app else f.application_id},
+        "owners": [o.name for o in app.owners] if app else [],
+        "rule_id": f.rule_id,
+        "cve": kb.safe_cve(f.cve),
+        "kind": fact.kind,
+        "finding_type": f.finding_type,
+        "pipeline": f.pipeline,
+        "scanner": f.scanner,
+        "severity": f.severity,
+        "state": f.state,
+        "sla_state": row.sla,
+        "days_left": row.days_left,
+        "overdue_days": row.overdue_days,
+        "first_seen_at": fact.first_seen,
+        "response_started_at": f.response_started_at,
+        "done_at": f.done_at,
+        "due_date": f.due_date.isoformat() if f.due_date else None,
+        "location": f.location,
+        "source_run": {
+            "id": f.status_basis_run_id,
+            "label": (run_labels or {}).get(f.status_basis_run_id, ""),
+        }
+        if f.status_basis_run_id
+        else None,
+        "processing": f.processing,
+        "business_priority": f.business_priority,
+        "expected_completion": f.expected_completion.isoformat() if f.expected_completion else None,
+        "sla_adjusted": sla_policy_dict(app)["adjusted"] if app else False,
+        "row_version": f.row_version,
+    }
+
+
+def app_counts(facts: list[Fact], rng: DateRange, today: date, calendar: BusinessCalendar) -> dict[str, Any]:
+    k = compute(facts, rng, calendar, today=today)
+    next_due = min(
         (
-            or_(
-                Finding.fix_due_at < now,
-                and_(Finding.triaged_at.is_(None), Finding.ack_due_at < now),
-            ),
-            1,
+            f.finding.due_date
+            for f in facts
+            if f.is_todo and f.finding.due_date and f.finding.due_date >= today
         ),
-        else_=0,
+        default=None,
     )
-    active_due = case(
-        (and_(Finding.triaged_at.is_(None), Finding.ack_due_at.is_not(None)), Finding.ack_due_at),
-        else_=Finding.fix_due_at,
-    )
-    return stmt.order_by(
-        _priority_rank.desc(),
-        overdue.desc(),
-        active_due.asc().nulls_last(),
-        Finding.first_seen_at.asc(),
-        Finding.id.desc(),
-    )
-
-
-def lookup_names(session: Session) -> tuple[dict[str, str], dict[int, str]]:
-    apps = dict(session.execute(select(Application.id, Application.name)).all())
-    envs = dict(session.execute(select(Environment.id, Environment.name)).all())
-    return apps, envs
-
-
-def to_out(f: Finding, apps: dict[str, str], envs: dict[int, str], now: datetime) -> FindingOut:
-    state, overdue = sla_state(f, now, get_settings().sla_due_soon_days)
-    return FindingOut(
-        id=f.id,
-        key=f.key,
-        title=f.title,
-        finding_type=f.finding_type,
-        scanner=f.scanner,
-        rule_id=f.rule_id,
-        application_id=f.application_id,
-        application_name=apps.get(f.application_id, f.application_id),
-        environment=envs.get(f.environment_id) if f.environment_id else None,
-        status=f.status,
-        business_priority=f.business_priority,
-        scanner_severity=f.scanner_severity,
-        effective_priority=effective_priority(f),
-        first_seen_at=f.first_seen_at,
-        last_seen_at=f.last_seen_at,
-        ack_due_at=f.ack_due_at,
-        fix_due_at=f.fix_due_at,
-        sla_state=state,
-        overdue_days=overdue,
-        location=f.location,
-        latest_pr_url=f.latest_pr_url,
-        latest_commit_sha=f.latest_commit_sha,
-        observation_count=f.observation_count,
-        row_version=f.row_version,
-    )
-
-
-def exception_out(
-    session: Session, principal: Principal, exc: ExceptionRequest, finding: Finding
-) -> ExceptionOut:
-    dup_key = None
-    if exc.duplicate_of_id:
-        dup_key = f"F-{exc.duplicate_of_id:06d}"
-    can_decide = False
-    if exc.status == ExceptionStatus.PENDING:
-        decided = {d.approver_oid for d in exc.decisions}
-        if principal.oid not in decided:
-            if exc.type == ExceptionType.RISK_ACCEPTED:
-                is_owner = AppRole.OWNER in principal.app_roles.get(finding.application_id, frozenset())
-                can_decide = (
-                    principal.is_security_admin
-                    and exc.security_approved_by is None
-                    and exc.requested_by_oid != principal.oid
-                ) or (is_owner and exc.owner_approved_by is None)
-            else:
-                can_decide = principal.is_security_admin and exc.requested_by_oid != principal.oid
-    return ExceptionOut(
-        id=exc.id,
-        finding_id=finding.id,
-        finding_key=finding.key,
-        finding_title=finding.title,
-        application_id=finding.application_id,
-        type=exc.type,
-        status=exc.status,
-        reason=exc.reason,
-        requested_by=exc.requested_by,
-        expires_at=exc.expires_at,
-        duplicate_of_key=dup_key,
-        security_approved_by=exc.security_approved_by,
-        owner_approved_by=exc.owner_approved_by,
-        decided_at=exc.decided_at,
-        created_at=exc.created_at,
-        decisions=[ExceptionDecisionOut.model_validate(d) for d in exc.decisions],
-        can_decide=can_decide,
-        row_version=exc.row_version,
-    )
-
-
-def permissions(principal: Principal, f: Finding) -> FindingPermissions:
-    app = f.application_id
-    return FindingPermissions(
-        triage=can(principal, Cap.TRIAGE, app),
-        set_priority=can(principal, Cap.SET_PRIORITY, app),
-        update_remediation=can(principal, Cap.UPDATE_REMEDIATION, app),
-        submit_evidence=can(principal, Cap.SUBMIT_EVIDENCE, app),
-        request_retest=can(principal, Cap.REQUEST_RETEST, app),
-        close=can(principal, Cap.CLOSE, app),
-        request_exception=can(principal, Cap.REQUEST_EXCEPTION, app),
-        invalidate=can(principal, Cap.INVALIDATE, app),
-        merge_split=can(principal, Cap.MERGE_SPLIT, app),
-    )
-
-
-def detail_out(session: Session, principal: Principal, f: Finding) -> FindingDetailOut:
-    now = utcnow()
-    apps, envs = lookup_names(session)
-    base = to_out(f, apps, envs, now)
-    repo = session.get(Repository, f.repository_id) if f.repository_id else None
-
-    rows = session.execute(
-        select(Observation, ScanRun, Workflow.name)
-        .join(ScanRun, ScanRun.id == Observation.scan_run_id)
-        .join(Workflow, Workflow.id == ScanRun.workflow_id)
-        .where(Observation.finding_id == f.id)
-        .order_by(Observation.observed_at.desc(), Observation.id.desc())
-        .limit(500)
-    ).all()
-    obs_ids = [o.id for o, _, _ in rows]
-    corrections: dict[int, list[str]] = {}
-    if obs_ids:
-        for c in session.scalars(
-            select(ObservationCorrection).where(ObservationCorrection.observation_id.in_(obs_ids))
-        ):
-            corrections.setdefault(c.observation_id, []).append(c.kind)
-    observations = [
-        ObservationOut(
-            id=o.id,
-            scan_run_id=run.id,
-            github_run_id=run.github_run_id,
-            run_url=run.html_url,
-            workflow_name=wf,
-            head_branch=run.head_branch,
-            head_sha=run.head_sha,
-            observed_at=o.observed_at,
-            scanner=o.scanner,
-            tool_version=o.tool_version,
-            parser_name=o.parser_name,
-            parser_version=o.parser_version,
-            source_record_key=o.source_record_key,
-            rule_id=o.rule_id,
-            raw_severity=o.raw_severity,
-            severity_source=o.severity_source,
-            normalized_severity=o.normalized_severity,
-            title=o.title,
-            message=o.message,
-            file_path=o.file_path,
-            start_line=o.start_line,
-            end_line=o.end_line,
-            package_name=o.package_name,
-            package_version=o.package_version,
-            fixed_version=o.fixed_version,
-            endpoint=o.endpoint,
-            http_method=o.http_method,
-            parameter=o.parameter,
-            evidence=o.evidence or {},
-            is_preliminary=o.is_preliminary,
-            corrections=corrections.get(o.id, []),
-        )
-        for o, run, wf in rows
-    ]
-
-    history = session.scalars(
-        select(StatusHistory)
-        .where(StatusHistory.finding_id == f.id)
-        .order_by(StatusHistory.created_at, StatusHistory.id)
-    ).all()
-    prio = session.scalars(
-        select(PriorityChange).where(PriorityChange.finding_id == f.id).order_by(PriorityChange.id)
-    ).all()
-    assignments = session.scalars(
-        select(Assignment).where(Assignment.finding_id == f.id).order_by(Assignment.id)
-    ).all()
-    evidence = session.scalars(
-        select(Evidence).where(Evidence.finding_id == f.id).order_by(Evidence.id)
-    ).all()
-    exceptions = session.scalars(
-        select(ExceptionRequest).where(ExceptionRequest.finding_id == f.id).order_by(ExceptionRequest.id)
-    ).all()
-    links = session.scalars(
-        select(FindingLink)
-        .where(or_(FindingLink.source_finding_id == f.id, FindingLink.target_finding_id == f.id))
-        .order_by(FindingLink.id)
-    ).all()
-    link_out = []
-    for link in links:
-        outgoing = link.source_finding_id == f.id
-        other = link.target_finding_id if outgoing else link.source_finding_id
-        link_out.append(
-            FindingLinkOut(
-                kind=link.kind,
-                other_finding_id=other,
-                other_finding_key=f"F-{other:06d}",
-                direction="outgoing" if outgoing else "incoming",
-                reason=link.reason,
-                actor=link.actor,
-                created_at=link.created_at,
+    score = 0
+    for f in facts:
+        if f.is_todo:
+            score += SEVERITY_WEIGHT.get(f.severity, 0) + (
+                3 if f.finding.due_date and f.finding.due_date < today else 0
             )
-        )
+    return {
+        "to_do": k.to_do,
+        "critical": k.by_severity["critical"],
+        "high": k.by_severity["high"],
+        "medium": k.by_severity["medium"],
+        "low": k.by_severity["low"],
+        "overdue": k.overdue,
+        "due_soon": k.due_soon,
+        "done_in_period": k.done,
+        "remediation_rate": {"done": k.done, "denominator": k.denominator, "rate": k.rate},
+        "remediation_time_per_owner": {
+            "total_days": k.total_days,
+            "owners": k.owners,
+            "per_owner_days": k.per_owner_days,
+            "done": k.done,
+        },
+        "next_due": next_due.isoformat() if next_due else None,
+        "score": score,
+    }
 
-    allowed = states.allowed_transitions(principal, f)
-    blockers = states.close_blockers(session, f) if f.status == FindingStatus.READY_FOR_RETEST else []
-    return FindingDetailOut(
-        **base.model_dump(),
-        description=f.description,
-        recommendation=f.recommendation,
-        cwe=f.cwe,
-        category=f.category,
-        component=f.component,
-        repository=repo.full_name if repo else None,
-        fingerprint=f.fingerprint,
-        fingerprint_version=f.fingerprint_version,
-        triaged_at=f.triaged_at,
-        triaged_by=f.triaged_by,
-        confirmed_at=f.confirmed_at,
-        ready_for_retest_at=f.ready_for_retest_at,
-        ready_for_retest_by=f.ready_for_retest_by,
-        closed_at=f.closed_at,
-        closed_by=f.closed_by,
-        close_reason=f.close_reason,
-        reopen_count=f.reopen_count,
-        duplicate_of_key=f"F-{f.duplicate_of_id:06d}" if f.duplicate_of_id else None,
-        risk_accepted_until=f.risk_accepted_until,
-        owners=owners_of(session, [f.application_id]).get(f.application_id, []),
-        observations=observations,
-        history=[StatusHistoryOut.model_validate(h) for h in history],
-        priority_changes=[PriorityChangeOut.model_validate(p) for p in prio],
-        assignments=[AssignmentOut.model_validate(a) for a in assignments],
-        evidence=[EvidenceOut.model_validate(e) for e in evidence],
-        exceptions=[exception_out(session, principal, e, f) for e in exceptions],
-        links=link_out,
-        allowed_transitions=allowed,
-        close_blockers=blockers,
-        permissions=permissions(principal, f),
-    )
+
+def owners_list(app: AppInfo) -> list[dict[str, Any]]:
+    return [{"oid": o.oid, "name": o.name, "email": o.email} for o in app.owners]
+
+
+def app_header(app: AppInfo) -> dict[str, Any]:
+    return {
+        "id": app.id,
+        "name": app.name,
+        "importance": app.importance,
+        "owners": owners_list(app),
+        "onboarding_status": "onboarded" if app.onboarded else "not_onboarded",
+        "onboarded_at": app.onboarded_at,
+        "repository": app.repo,
+        "series_slot": app.slot,
+        "row_version": app.row_version,
+    }
+
+
+def iso(value: datetime | date | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def run_labels(session: Session, rows: list[Row]) -> dict[int, str]:
+    """``RUN-<GitHub run id>`` for the status-basis Runs of ``rows`` (one query)."""
+    ids = {r.fact.finding.status_basis_run_id for r in rows if r.fact.finding.status_basis_run_id}
+    if not ids:
+        return {}
+    return {
+        rid: f"RUN-{gh}"
+        for rid, gh in session.execute(select(ScanRun.id, ScanRun.github_run_id).where(ScanRun.id.in_(ids)))
+    }

@@ -39,9 +39,9 @@ def test_manual_system_endpoints_are_removed(client: TestClient, method: str, ur
     assert resp.status_code == 404
 
 
-@pytest.mark.parametrize("user", ["sec-admin", "df2-owner", "df2-dev", "auditor"])
-def test_health_badge_is_for_everyone(client: TestClient, user: str) -> None:
-    assert client.get("/api/system/health", headers=as_user(user)).status_code == 200
+@pytest.mark.parametrize(("user", "code"), [("dashboard-admin", 200), ("sec-admin", 403), ("df2-owner", 403)])
+def test_platform_health_is_dashboard_admin_only(client: TestClient, user: str, code: int) -> None:
+    assert client.get("/api/system/health", headers=as_user(user)).status_code == code
 
 
 def test_health_thresholds() -> None:
@@ -54,31 +54,31 @@ def test_health_thresholds() -> None:
 
 
 def test_health_endpoint_reflects_sync_state(client: TestClient, session: Session) -> None:
-    assert client.get("/api/system/health", headers=as_user("auditor")).json()["health"] == "never"
+    assert client.get("/api/system/health", headers=as_user("dashboard-admin")).json()["health"] == "never"
     system.set_state(session, system.KEY_LAST_RECONCILE_AT, (utcnow() - timedelta(minutes=5)).isoformat())
     session.commit()
-    body = client.get("/api/system/health", headers=as_user("auditor")).json()
+    body = client.get("/api/system/health", headers=as_user("dashboard-admin")).json()
     assert body["health"] == "healthy"
     system.set_state(session, system.KEY_RECONCILE_FAILURES, "3")
     session.commit()
-    assert client.get("/api/system/health", headers=as_user("auditor")).json()["health"] == "failing"
+    assert client.get("/api/system/health", headers=as_user("dashboard-admin")).json()["health"] == "failing"
 
 
-def test_backup_is_consistent_and_pruned(registry: Session, tmp_path: Path) -> None:
+def test_backup_is_consistent_and_pruned(world: Session, tmp_path: Path) -> None:
     settings = get_settings()
     settings.backup_dir = str(tmp_path / "backups")
     settings.backup_keep = 2
     try:
         for i in range(3):
-            result = system.backup_database(registry, settings, now=utcnow() + timedelta(seconds=i))
+            result = system.backup_database(world, settings, now=utcnow() + timedelta(seconds=i))
             assert result.bytes > 0
         files = sorted(p.name for p in Path(settings.backup_dir).glob("sscc-*.db"))
         assert len(files) == 2 and len(result.removed) == 1
         with closing(sqlite3.connect(f"file:{result.path}?mode=ro", uri=True)) as conn:
             assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-            assert conn.execute("SELECT count(*) FROM applications").fetchone()[0] == 2
+            assert conn.execute("SELECT count(*) FROM applications").fetchone()[0] == 3
             assert conn.execute("SELECT count(*) FROM application_owners").fetchone()[0] == 3
-        assert system.state(registry, system.KEY_LAST_BACKUP_PATH) == result.path
+        assert system.state(world, system.KEY_LAST_BACKUP_PATH) == result.path
     finally:
         settings.backup_dir = "./backups"
         settings.backup_keep = 30
@@ -96,14 +96,15 @@ def test_backup_job_kind_is_handled_by_worker(session: Session, tmp_path: Path) 
         assert claimed is not None and claimed.id == job.id
         handle_job(session, settings, claimed, None)
         session.expire_all()
-        assert session.get(Job, job.id).status == "done"  # type: ignore[union-attr]
+        done = session.get(Job, job.id)
+        assert done is not None and done.status == "done"
         assert list(Path(settings.backup_dir).glob("sscc-*.db"))
         assert system.state(session, system.KEY_LAST_BACKUP_AT) is not None
     finally:
         settings.backup_dir = "./backups"
 
 
-def test_worker_cli_keeps_backup_and_audit_chain(registry: Session, tmp_path: Path) -> None:
+def test_worker_cli_keeps_backup_and_audit_chain(world: Session, tmp_path: Path) -> None:
     from sscc.worker import main
 
     settings = get_settings()
@@ -111,6 +112,7 @@ def test_worker_cli_keeps_backup_and_audit_chain(registry: Session, tmp_path: Pa
     try:
         assert main(["backup"]) == 0
         assert main(["verify-audit-chain"]) == 0
+        assert main(["verify-projection"]) == 0
         assert list(Path(settings.backup_dir).glob("sscc-*.db"))
     finally:
         settings.backup_dir = "./backups"

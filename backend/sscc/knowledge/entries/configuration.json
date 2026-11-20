@@ -1,0 +1,48 @@
+[
+  {
+    "key": "CIS-4.1",
+    "kind": "config",
+    "raw_title": "Container runs as root",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "容器以 root 身份运行",
+      "en": "Container runs as root"
+    },
+    "summary": {
+      "zh-CN": "Dockerfile 没有指定普通用户，容器默认以 root 身份运行。",
+      "en": "The Dockerfile sets no non-root user, so the container runs as root."
+    },
+    "risk": {
+      "zh-CN": "应用一旦被攻破，攻击者直接拿到容器内最高权限，更容易逃逸到主机。",
+      "en": "A compromised app gets full privileges in the container and an easier path to the host."
+    },
+    "fix": {
+      "zh-CN": "在 Dockerfile 中创建普通用户，并用 USER 指令切换过去。",
+      "en": "Create an unprivileged user in the Dockerfile and switch to it with USER."
+    },
+    "references": []
+  },
+  {
+    "key": "DS001",
+    "kind": "config",
+    "raw_title": "':latest' tag used",
+    "default_severity": "low",
+    "name": {
+      "zh-CN": "基础镜像使用 latest 标签",
+      "en": "Base image uses :latest"
+    },
+    "summary": {
+      "zh-CN": "Dockerfile 的基础镜像使用了 latest 标签，没有固定版本。",
+      "en": "The Dockerfile's base image uses the :latest tag instead of a fixed version."
+    },
+    "risk": {
+      "zh-CN": "每次构建可能拉到不同的镜像，引入未经评估的漏洞或不兼容变更。",
+      "en": "Each build may pull a different image, bringing in untested changes or vulnerabilities."
+    },
+    "fix": {
+      "zh-CN": "固定到具体版本号或镜像摘要（digest）。",
+      "en": "Pin a specific version or image digest."
+    },
+    "references": []
+  }
+]

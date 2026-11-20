@@ -1,10 +1,13 @@
-"""ORM model - plan section 8.
+"""ORM model (v2: Spec 0008 / 0009 / 0010 / 0011 / 0012).
 
 Rules enforced here and in the services:
-* nothing in the business tables is hard-deleted (Invalidated / retired flags instead);
+* nothing in the business tables is hard-deleted (retired / revoked flags instead);
 * Observation facts are immutable - only the ``finding_id`` association can move, and every move is
   recorded in ``observation_corrections``;
-* audit, status history and decisions are append-only (DB triggers on Azure SQL, see migrations).
+* ``audit_events``, ``status_history``, ``priority_changes``, ``security_gate_decisions`` and
+  ``observation_corrections`` are append-only (DB triggers, see migrations);
+* Finding State (``to_do`` / ``done``) is a projection of Scan Series snapshots (Spec 0009) and is only
+  written by the projection engine.
 """
 
 from __future__ import annotations
@@ -43,18 +46,20 @@ class Application(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)  # stable ID, e.g. "datafabric2"
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(20), default="onboarding")  # onboarding|active|retired
+    importance: Mapped[str] = mapped_column(String(20), default="medium")  # critical|high|medium
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active|retired
+    # ADR 0025: the only scan-onboarding truth; written by the onboarding complete / reopen operations.
+    onboarding_status: Mapped[str] = mapped_column(String(20), default="not_onboarded")
+    onboarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     tracking_mode: Mapped[str] = mapped_column(String(20), default="dry_run")  # dry_run|official
-    escalation_contact: Mapped[str | None] = mapped_column(String(200))
-    escalation_contact_email: Mapped[str | None] = mapped_column(String(320))
-    sla_tier: Mapped[str] = mapped_column(String(20), default="standard")
-    auditor_group_id: Mapped[str | None] = mapped_column(String(64))  # Entra group -> scoped read-only
-    # True until a Security Admin confirms the Owners of an Application whose legacy owner contacts could
-    # not be mapped to people (ADR 0014).
-    owner_migration_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notify_emails: Mapped[list[str]] = mapped_column(JSON, default=list)
     teams_webhook_secret_name: Mapped[str | None] = mapped_column(String(127))  # Key Vault secret name
-    onboarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Application SLA setting (ADR 0024 D13): null = company default (PRD §10.3).
+    sla_days: Mapped[dict[str, int] | None] = mapped_column(JSON)
+    sla_clock_start: Mapped[date | None] = mapped_column(Date)
+    sla_reason: Mapped[str | None] = mapped_column(Text)
+    sla_changed_by: Mapped[str | None] = mapped_column(String(200))
+    sla_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     retired_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = _now_col()
     updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
@@ -70,12 +75,13 @@ class Application(Base):
 
     __mapper_args__ = {"version_id_col": row_version}
 
+    @property
+    def is_onboarded(self) -> bool:
+        return self.onboarding_status == "onboarded"
+
 
 class ApplicationOwner(Base):
-    """The 1-2 people accountable for an Application; the only source of the Owner role (ADR 0014).
-
-    Configuration, replaced as a whole by ``sscc.ownership.service.set_owners``; every change is audited
-    with the full before/after lists, which is where the history lives."""
+    """The 1-2 people accountable for an Application; the only source of the Owner role (ADR 0014)."""
 
     __tablename__ = "application_owners"
     __table_args__ = (UniqueConstraint("application_id", "person_oid", name="uq_application_owner"),)
@@ -136,11 +142,12 @@ class Workflow(Base):
     github_workflow_id: Mapped[int] = mapped_column(BigInteger)
     name: Mapped[str] = mapped_column(String(200))
     path: Mapped[str | None] = mapped_column(String(300))
+    pipeline: Mapped[str] = mapped_column(String(10), default="ci")  # ci|uat|cd
     expected_cadence_hours: Mapped[int | None] = mapped_column(Integer)
     required: Mapped[bool] = mapped_column(Boolean, default=True)
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id"))
-    # Glob patterns of artifact names this workflow must publish (input contract, plan 5.5).
-    expected_artifacts: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Artifact contract (ADR 0008): globs, {pattern, required_when_jobs} or {pattern, role: "copy", source}.
+    expected_artifacts: Mapped[list[Any]] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     repository: Mapped[Repository] = relationship(back_populates="workflows")
@@ -174,8 +181,7 @@ class ScanRun(Base):
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id"))
     is_default_branch: Mapped[bool] = mapped_column(Boolean, default=False)
     html_url: Mapped[str | None] = mapped_column(String(500))
-    display_title: Mapped[str | None] = mapped_column(String(500))  # e.g. "... | target=PRD | ..."
-    # [{name, conclusion}] from the Jobs API - decides which artifacts the contract requires.
+    display_title: Mapped[str | None] = mapped_column(String(500))
     jobs: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     gh_created_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     gh_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -246,55 +252,104 @@ class ArtifactParse(Base):
     artifact: Mapped[Artifact] = relationship(back_populates="parses")
 
 
+# --------------------------------------------------------------------------- scan series (Spec 0009 §4)
+
+
+class ScanSeries(Base):
+    """A group of scans that keeps producing comparable presence snapshots for one asset scope."""
+
+    __tablename__ = "scan_series"
+    __table_args__ = (UniqueConstraint("series_key", name="uq_scan_series_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    series_key: Mapped[str] = mapped_column(String(400))
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    asset_scope_key: Mapped[str] = mapped_column(String(200))
+    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id"))
+    scanner: Mapped[str] = mapped_column(String(50))
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id"))
+    retired_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    replaced_by_id: Mapped[int | None] = mapped_column(ForeignKey("scan_series.id"))
+    created_at: Mapped[datetime] = _now_col()
+
+
+class ScanSnapshot(Base):
+    """A valid presence snapshot of one Series produced by one Run (idempotent per Series × Run)."""
+
+    __tablename__ = "scan_snapshots"
+    __table_args__ = (
+        UniqueConstraint("series_id", "scan_run_id", name="uq_snapshot_series_run"),
+        Index("ix_snapshot_series_order", "series_id", "completed_at", "github_run_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
+    series_id: Mapped[int] = mapped_column(ForeignKey("scan_series.id"))
+    scan_run_id: Mapped[int] = mapped_column(ForeignKey("scan_runs.id"), index=True)
+    completed_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    github_run_id: Mapped[int] = mapped_column(BigInteger)
+    run_attempt: Mapped[int] = mapped_column(Integer, default=1)
+    artifact_lineage: Mapped[list[str]] = mapped_column(JSON, default=list)  # source artifact sha256s
+    present_count: Mapped[int] = mapped_column(Integer, default=0)
+    accepted_at: Mapped[datetime] = _now_col()
+
+
 # --------------------------------------------------------------------------- findings
 
 
 class Finding(Base):
     __tablename__ = "findings"
     __table_args__ = (
-        UniqueConstraint("fingerprint_version", "fingerprint", name="uq_finding_fingerprint"),
-        Index("ix_finding_app_status_priority", "application_id", "status", "business_priority"),
+        UniqueConstraint("asset_scope_key", "fingerprint", name="uq_finding_scope_fingerprint"),
+        Index("ix_finding_app_state", "application_id", "state", "severity"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
     application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"))
     repository_id: Mapped[int | None] = mapped_column(ForeignKey("repositories.id"))
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id"))
+    asset_scope_key: Mapped[str] = mapped_column(String(200))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    canonical_rule: Mapped[str] = mapped_column(String(500))
+    canonical_finding: Mapped[str] = mapped_column(String(500))
+    canonical_location: Mapped[str] = mapped_column(String(1200))
+    identity_quality: Mapped[str] = mapped_column(String(30), default="strong")
     finding_type: Mapped[str] = mapped_column(String(20))
     scanner: Mapped[str] = mapped_column(String(50))
     rule_id: Mapped[str | None] = mapped_column(String(255))
     cwe: Mapped[str | None] = mapped_column(String(50))
+    cve: Mapped[str | None] = mapped_column(String(50))
     category: Mapped[str | None] = mapped_column(String(100))
     title: Mapped[str] = mapped_column(String(500))
     description: Mapped[str | None] = mapped_column(Text)
     recommendation: Mapped[str | None] = mapped_column(Text)
     location: Mapped[str | None] = mapped_column(String(1000))
+    file_path: Mapped[str | None] = mapped_column(String(1000))
     component: Mapped[str | None] = mapped_column(String(500))
-    fingerprint: Mapped[str] = mapped_column(String(64))
-    fingerprint_version: Mapped[str] = mapped_column(String(10))
-    scanner_severity: Mapped[str] = mapped_column(String(10))
-    business_priority: Mapped[str | None] = mapped_column(String(10))
-    status: Mapped[str] = mapped_column(String(20), default="new")
+    package_name: Mapped[str | None] = mapped_column(String(300))
+    package_version: Mapped[str | None] = mapped_column(String(100))
+    fixed_version: Mapped[str | None] = mapped_column(String(200))
+    ecosystem: Mapped[str | None] = mapped_column(String(50))
+    endpoint: Mapped[str | None] = mapped_column(String(1000))
+    pipeline: Mapped[str | None] = mapped_column(String(10))  # pipeline of the first observing workflow
+    severity: Mapped[str] = mapped_column(String(10))  # latest normalized scanner severity
+    # --- scan-driven projection (Spec 0009 §5); written by the projection engine only
+    state: Mapped[str] = mapped_column(String(10), default="to_do")
+    cycle_no: Mapped[int] = mapped_column(Integer, default=1)
+    response_started_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    done_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    projection_revision: Mapped[int] = mapped_column(Integer, default=1)
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime())
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime())
     last_observed_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
+    status_basis_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
     observation_count: Mapped[int] = mapped_column(Integer, default=0)
-    triaged_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    triaged_by: Mapped[str | None] = mapped_column(String(200))
-    confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    fix_clock_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    ack_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    fix_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    ready_for_retest_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    ready_for_retest_by: Mapped[str | None] = mapped_column(String(200))
-    closed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    closed_by: Mapped[str | None] = mapped_column(String(200))
-    close_reason: Mapped[str | None] = mapped_column(Text)
-    reopen_count: Mapped[int] = mapped_column(Integer, default=0)
-    duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"))
-    risk_accepted_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    latest_pr_url: Mapped[str | None] = mapped_column(String(500))
-    latest_commit_sha: Mapped[str | None] = mapped_column(String(40))
+    # --- SLA (PRD §10.3 + ADR 0024 D13): HKT calendar date of the current cycle's deadline
+    due_date: Mapped[date | None] = mapped_column(Date)
+    # --- manual work fields (never lifecycle)
+    business_priority: Mapped[str | None] = mapped_column(String(4))  # P0..P3
+    expected_completion: Mapped[date | None] = mapped_column(Date)
+    work_note: Mapped[str | None] = mapped_column(Text)
+    processing: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = _now_col()
     updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -302,7 +357,6 @@ class Finding(Base):
     application: Mapped[Application] = relationship()
     repository: Mapped[Repository | None] = relationship()
     environment: Mapped[Environment | None] = relationship()
-    duplicate_of: Mapped[Finding | None] = relationship(remote_side="Finding.id")
 
     __mapper_args__ = {"version_id_col": row_version}
 
@@ -317,19 +371,26 @@ class Observation(Base):
         UniqueConstraint("artifact_id", "parser_version", "source_record_key", name="uq_obs_source"),
         Index("ix_obs_finding_observed", "finding_id", "observed_at"),
         Index("ix_obs_run", "scan_run_id"),
-        Index("ix_obs_fingerprint", "fingerprint_version", "fingerprint"),
+        Index("ix_obs_series_run", "series_id", "scan_run_id"),
+        Index("ix_obs_fingerprint", "asset_scope_key", "fingerprint"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
     finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"))
     scan_run_id: Mapped[int] = mapped_column(ForeignKey("scan_runs.id"))
+    series_id: Mapped[int | None] = mapped_column(ForeignKey("scan_series.id"))
     artifact_id: Mapped[int] = mapped_column(ForeignKey("artifacts.id"))
     artifact_parse_id: Mapped[int] = mapped_column(ForeignKey("artifact_parses.id"))
     source_record_key: Mapped[str] = mapped_column(String(500))
     parser_name: Mapped[str] = mapped_column(String(50))
     parser_version: Mapped[str] = mapped_column(String(20))
+    asset_scope_key: Mapped[str] = mapped_column(String(200))
     fingerprint: Mapped[str] = mapped_column(String(64))
-    fingerprint_version: Mapped[str] = mapped_column(String(10))
+    canonical_rule: Mapped[str] = mapped_column(String(500))
+    canonical_finding: Mapped[str] = mapped_column(String(500))
+    canonical_location: Mapped[str] = mapped_column(String(1200))
+    identity_quality: Mapped[str] = mapped_column(String(30))
+    normalization_trace: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     finding_type: Mapped[str] = mapped_column(String(20))
     scanner: Mapped[str] = mapped_column(String(50))
     tool_version: Mapped[str | None] = mapped_column(String(100))
@@ -363,7 +424,7 @@ class Observation(Base):
 
 
 class ObservationCorrection(Base):
-    """Append-only corrections: superseded by a newer parser, re-linked by merge/split, invalidated."""
+    """Append-only corrections: superseded by a newer parser, re-linked, invalidated."""
 
     __tablename__ = "observation_corrections"
 
@@ -378,60 +439,88 @@ class ObservationCorrection(Base):
 
 
 class FindingLink(Base):
-    """Merge / split / related-root-cause records between findings."""
+    """``duplicate_suggestion`` between near-identical identity triples (Spec 0009 §3); display only."""
 
     __tablename__ = "finding_links"
+    __table_args__ = (UniqueConstraint("kind", "source_finding_id", "target_finding_id", name="uq_link"),)
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
-    kind: Mapped[str] = mapped_column(String(20))  # merge|split|related|duplicate_suggestion
+    kind: Mapped[str] = mapped_column(String(30))
     source_finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
     target_finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
     reason: Mapped[str | None] = mapped_column(Text)
-    actor: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = _now_col()
 
 
-class Assignment(Base):
-    """Legacy Finding assignment history (ADR 0014). Read-only: kept for the Timeline and audit; the
-    ownership migration closed every open row and nothing writes this table any more."""
+class FindingScanBinding(Base):
+    """Finding × Series latest presence (Spec 0009 §4). Created on the first presence in that Series."""
 
-    __tablename__ = "assignments"
-
-    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
-    finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
-    assignee_oid: Mapped[str] = mapped_column(String(64))
-    assignee_name: Mapped[str] = mapped_column(String(200))
-    assigned_by: Mapped[str] = mapped_column(String(200))
-    started_at: Mapped[datetime] = _now_col()
-    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-
-
-class Evidence(Base):
-    __tablename__ = "evidence"
+    __tablename__ = "finding_scan_bindings"
+    __table_args__ = (UniqueConstraint("finding_id", "series_id", name="uq_binding"),)
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
     finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
-    type: Mapped[str] = mapped_column(String(30))
-    uri: Mapped[str | None] = mapped_column(String(1000))
-    sha256: Mapped[str | None] = mapped_column(String(64))
-    description: Mapped[str | None] = mapped_column(Text)
-    result: Mapped[str | None] = mapped_column(String(20))  # retest evidence: passed|failed
-    visibility: Mapped[str] = mapped_column(String(20), default="internal")  # internal|restricted
-    submitted_by: Mapped[str] = mapped_column(String(200))
-    submitted_by_oid: Mapped[str | None] = mapped_column(String(64))
+    series_id: Mapped[int] = mapped_column(ForeignKey("scan_series.id"), index=True)
+    presence: Mapped[str] = mapped_column(String(10))  # present|absent
+    first_present_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    last_present_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    last_present_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
+    # First valid absent snapshot after the last presence ("cleared"); null while present.
+    cleared_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    cleared_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
+    last_absent_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    watermark_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    watermark_github_run_id: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = _now_col()
+    updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
+
+
+class FindingResponseCycle(Base):
+    """One To do → Done round. Rows of superseded projection revisions are kept (Spec 0009 §6)."""
+
+    __tablename__ = "finding_response_cycles"
+    __table_args__ = (
+        UniqueConstraint("finding_id", "projection_revision", "cycle_no", name="uq_cycle_revision"),
+        Index("ix_cycle_done", "done_at"),
+        Index("ix_cycle_started", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"))
+    cycle_no: Mapped[int] = mapped_column(Integer)
+    projection_revision: Mapped[int] = mapped_column(Integer, default=1)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    start_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
+    done_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    done_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
+    response_seconds: Mapped[int | None] = mapped_column(BigInteger)
+    due_date: Mapped[date | None] = mapped_column(Date)  # deadline in force when the cycle ended
+    owner_oids: Mapped[list[str]] = mapped_column(JSON, default=list)  # Owners when Done (人均整改耗时)
+    superseded: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = _now_col()
 
 
 class StatusHistory(Base):
+    """Append-only projection events: appeared / reappeared / done / projection_corrected."""
+
     __tablename__ = "status_history"
-    __table_args__ = (Index("ix_status_history_finding_ts", "finding_id", "created_at"),)
+    __table_args__ = (
+        UniqueConstraint("finding_id", "projection_revision", "cycle_no", "kind", name="uq_status_event"),
+        Index("ix_status_history_finding_ts", "finding_id", "event_at"),
+    )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
     finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"))
-    from_status: Mapped[str | None] = mapped_column(String(20))
-    to_status: Mapped[str] = mapped_column(String(20))
-    actor: Mapped[str] = mapped_column(String(200))
-    reason: Mapped[str | None] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(30))
+    from_state: Mapped[str | None] = mapped_column(String(10))
+    to_state: Mapped[str] = mapped_column(String(10))
+    cycle_no: Mapped[int] = mapped_column(Integer)
+    projection_revision: Mapped[int] = mapped_column(Integer, default=1)
+    scan_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
+    event_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    automation_version: Mapped[str] = mapped_column(String(20))
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     request_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = _now_col()
 
@@ -441,47 +530,46 @@ class PriorityChange(Base):
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
     finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
-    from_priority: Mapped[str | None] = mapped_column(String(10))
-    to_priority: Mapped[str] = mapped_column(String(10))
-    reason: Mapped[str] = mapped_column(Text)
+    from_priority: Mapped[str | None] = mapped_column(String(4))
+    to_priority: Mapped[str | None] = mapped_column(String(4))
+    reason: Mapped[str | None] = mapped_column(Text)
     actor: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = _now_col()
 
 
-class ExceptionRequest(Base):
-    __tablename__ = "exception_requests"
+class SecurityGateDecision(Base):
+    """Dashboard Admin decision on a Run's security gate; never changes Finding State."""
+
+    __tablename__ = "security_gate_decisions"
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
-    finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
-    type: Mapped[str] = mapped_column(String(20))
-    status: Mapped[str] = mapped_column(String(20), default="pending")
-    reason: Mapped[str] = mapped_column(Text)
-    requested_by: Mapped[str] = mapped_column(String(200))
-    requested_by_oid: Mapped[str] = mapped_column(String(64))
-    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # Risk Accepted only
-    duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"))
-    security_approved_by: Mapped[str | None] = mapped_column(String(200))
-    owner_approved_by: Mapped[str | None] = mapped_column(String(200))
-    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    created_at: Mapped[datetime] = _now_col()
-    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-
-    decisions: Mapped[list[ExceptionDecision]] = relationship(order_by="ExceptionDecision.id")
-
-    __mapper_args__ = {"version_id_col": row_version}
-
-
-class ExceptionDecision(Base):
-    __tablename__ = "exception_decisions"
-
-    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
-    exception_id: Mapped[int] = mapped_column(ForeignKey("exception_requests.id"), index=True)
-    approver: Mapped[str] = mapped_column(String(200))
-    approver_oid: Mapped[str] = mapped_column(String(64))
-    approver_role: Mapped[str] = mapped_column(String(30))
+    scan_run_id: Mapped[int] = mapped_column(ForeignKey("scan_runs.id"), index=True)
     decision: Mapped[str] = mapped_column(String(20))  # approve|reject
-    comment: Mapped[str | None] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    actor_oid: Mapped[str] = mapped_column(String(64))
+    actor_name: Mapped[str] = mapped_column(String(200))
+    request_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = _now_col()
+
+
+class RemediationPackage(Base):
+    """A generated remediation ZIP (Spec 0010 §整改包下载); the archive itself lives in the blob store."""
+
+    __tablename__ = "remediation_packages"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    finding_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    language: Mapped[str] = mapped_column(String(10))
+    filters: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    blob_uri: Mapped[str] = mapped_column(String(1000))
+    file_name: Mapped[str] = mapped_column(String(200))
+    manifest: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    generated_by_oid: Mapped[str] = mapped_column(String(64))
+    generated_by_name: Mapped[str] = mapped_column(String(200))
+    generated_at: Mapped[datetime] = _now_col()
 
 
 # --------------------------------------------------------------------------- notifications & identity
@@ -513,32 +601,83 @@ class Notification(Base):
     created_at: Mapped[datetime] = _now_col()
 
 
-class UserRole(Base):
-    """Explicit role grants in addition to Entra group mappings."""
-
-    __tablename__ = "user_roles"
-    __table_args__ = (UniqueConstraint("entra_oid", "role", "application_id", name="uq_user_role"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    entra_oid: Mapped[str] = mapped_column(String(64), index=True)
-    display_name: Mapped[str | None] = mapped_column(String(200))
-    email: Mapped[str | None] = mapped_column(String(320))
-    role: Mapped[str] = mapped_column(String(30))
-    application_id: Mapped[str | None] = mapped_column(ForeignKey("applications.id"))  # null = global
-    granted_by: Mapped[str] = mapped_column(String(200))
-    created_at: Mapped[datetime] = _now_col()
-    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-
-
 class Person(Base):
-    """Directory cache of people (SSO sign-ins, Registry owners), used for owner pickers and notifications."""
+    """Directory of people (SSO / test sign-ins, Auth Gateway additions, Registry owners).
+
+    ``entra_oid`` is the stable principal ID: the Entra object ID, ``local:<email>`` for test accounts, or
+    ``gateway:<email>`` for a user added in the Auth Gateway before their first SSO sign-in.
+    """
 
     __tablename__ = "people"
 
-    entra_oid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    entra_oid: Mapped[str] = mapped_column(String(80), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(200))
-    email: Mapped[str | None] = mapped_column(String(320))
+    email: Mapped[str | None] = mapped_column(String(320), index=True)
+    source: Mapped[str] = mapped_column(String(20), default="registry")  # entra|gateway|registry|local
+    added_by: Mapped[str | None] = mapped_column(String(200))
+    added_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_seen_at: Mapped[datetime] = _now_col()
+
+
+class UserRole(Base):
+    """Global role grants made in the Auth Gateway (Dashboard Admin / IT Head / Security Admin)."""
+
+    __tablename__ = "user_roles"
+    __table_args__ = (Index("ix_user_role_active", "person_oid", "role", "revoked_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    person_oid: Mapped[str] = mapped_column(ForeignKey("people.entra_oid"), index=True)
+    role: Mapped[str] = mapped_column(String(30))
+    granted_by: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = _now_col()
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    revoked_by: Mapped[str | None] = mapped_column(String(200))
+
+
+class UserAccess(Base):
+    """Page bundle and Application Scope of a user (Spec 0010 Auth Gateway). Absent row = role defaults."""
+
+    __tablename__ = "user_access"
+
+    person_oid: Mapped[str] = mapped_column(ForeignKey("people.entra_oid"), primary_key=True)
+    pages: Mapped[list[str] | None] = mapped_column(JSON)  # null = every page of the user's roles
+    scope_all: Mapped[bool] = mapped_column(Boolean, default=True)
+    application_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    updated_by: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    __mapper_args__ = {"version_id_col": row_version}
+
+
+class AuthSession(Base):
+    """Server-side session behind the ``HttpOnly`` cookie (ADR 0026 D8). Only the token hash is stored."""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(token)
+    person_oid: Mapped[str] = mapped_column(ForeignKey("people.entra_oid"), index=True)
+    email: Mapped[str] = mapped_column(String(320))
+    auth_mode: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = _now_col()
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    last_seen_at: Mapped[datetime] = _now_col()
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    revoke_reason: Mapped[str | None] = mapped_column(String(30))  # signed_out|expired|access_removed
+
+
+class AuthAttempt(Base):
+    """Failed sign-in counter per keyed identifier / source hash (ADR 0026 D7)."""
+
+    __tablename__ = "auth_attempts"
+    __table_args__ = (UniqueConstraint("kind", "key_hash", name="uq_auth_attempt"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # account|source
+    key_hash: Mapped[str] = mapped_column(String(64))
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
 
 
 class AuditEvent(Base):
@@ -546,13 +685,16 @@ class AuditEvent(Base):
     __table_args__ = (
         Index("ix_audit_app_ts", "application_id", "created_at"),
         Index("ix_audit_actor_ts", "actor_oid", "created_at"),
+        Index("ix_audit_category_ts", "category", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
     created_at: Mapped[datetime] = _now_col()
-    actor_oid: Mapped[str] = mapped_column(String(64))
+    actor_oid: Mapped[str] = mapped_column(String(80))
     actor_name: Mapped[str] = mapped_column(String(200))
+    actor_role: Mapped[str | None] = mapped_column(String(30))  # active role when the event happened
     action: Mapped[str] = mapped_column(String(80))
+    category: Mapped[str] = mapped_column(String(20))
     target_type: Mapped[str] = mapped_column(String(50))
     target_id: Mapped[str | None] = mapped_column(String(100))
     application_id: Mapped[str | None] = mapped_column(String(64))
@@ -563,6 +705,10 @@ class AuditEvent(Base):
     client_ip: Mapped[str | None] = mapped_column(String(64))
     prev_hash: Mapped[str] = mapped_column(String(64))
     hash: Mapped[str] = mapped_column(String(64))
+
+    @property
+    def key(self) -> str:
+        return f"AUD-{self.id}"
 
 
 # --------------------------------------------------------------------------- platform
@@ -612,7 +758,7 @@ class SavedView(Base):
     __tablename__ = "saved_views"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    owner_oid: Mapped[str] = mapped_column(String(64), index=True)
+    owner_oid: Mapped[str] = mapped_column(String(80), index=True)
     page: Mapped[str] = mapped_column(String(30), default="findings")
     name: Mapped[str] = mapped_column(String(100))
     query: Mapped[str] = mapped_column(String(2000))

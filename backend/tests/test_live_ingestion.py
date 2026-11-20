@@ -19,12 +19,24 @@ from sscc.domain import DQStatus
 from sscc.github.client import GitHubClient
 from sscc.ingestion.blobstore import get_blob_store
 from sscc.ingestion.pipeline import Pipeline
-from sscc.models import Finding, Repository, ScanRun
-from sscc.seed import DF2_REPO_ID, INSTALLATION_ID, WF_CI, WF_UAT
-from tests.conftest import Importer
+from sscc.models import Finding, Repository, ScanRun, Workflow
+from tests.conftest import DF2_REPO_ID, INSTALLATION_ID, WF, Importer
+
+WF_CI, WF_UAT = WF[("datafabric2", "ci")], WF[("datafabric2", "uat")]
 
 RUN_ID, ARTIFACT_ID = 41041834745, 12970133239
 BLOB_URL = "https://pipelinesghubeus.blob.core.windows.net/artifact.zip?sig=signed"
+
+
+@pytest.fixture(autouse=True)
+def datafabric2_contract(importer: Importer) -> None:
+    """The verified datafabric2 artifact contract (docs/input-contract.md) instead of the test defaults."""
+    for wf in importer.session.scalars(select(Workflow)):
+        if wf.github_workflow_id == WF_CI:
+            wf.expected_artifacts = samples.CONTRACT_CI
+        elif wf.github_workflow_id == WF_UAT:
+            wf.expected_artifacts = samples.CONTRACT_DAILY
+    importer.session.commit()
 
 
 @pytest.fixture
@@ -77,7 +89,9 @@ def test_live_ci_ingestion_downloads_without_leaking_token(
     importer: Importer, app_settings: Settings
 ) -> None:
     s = importer.session
-    package = importer.ci_package(samples.SEMGREP_RESULTS)
+    package = samples.ci_security_package(
+        samples.semgrep_sarif(samples.SEMGREP_RESULTS), samples.trivy_sarif(), samples.gitleaks_sarif([])
+    )
     seen: list[httpx.Request] = []
     data = {
         "run": _run(WF_CI, "Fix connector retry handling (#42)"),

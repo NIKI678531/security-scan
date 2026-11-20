@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-DEV_GROUP_SECURITY_ADMIN = "dev-grp-security-admin"
-DEV_GROUP_AUDITOR = "dev-grp-auditors"
+from sscc.domain import Role
 
 
 @dataclass(frozen=True)
@@ -14,7 +13,7 @@ class DevPersona:
     oid: str
     name: str
     email: str
-    groups: tuple[str, ...]
+    roles: tuple[str, ...]
     description: str
 
 
@@ -22,52 +21,52 @@ DEV_PERSONAS: dict[str, DevPersona] = {
     p.key: p
     for p in (
         DevPersona(
+            "dashboard-admin",
+            "local:niki.li@csopasset.com",
+            "Niki Li",
+            "niki.li@csopasset.com",
+            (Role.DASHBOARD_ADMIN,),
+            "Dashboard Admin - four pages, Auth Gateway, all applications",
+        ),
+        DevPersona(
+            "it-head",
+            "00000000-0000-4000-8000-00000000a002",
+            "Kelvin Ng",
+            "kelvin.ng@example.invalid",
+            (Role.IT_HEAD,),
+            "IT Head - Overview, Findings, Reports & Audit",
+        ),
+        DevPersona(
             "sec-admin",
             "00000000-0000-4000-8000-00000000a001",
             "Grace Ho",
             "grace.ho@example.invalid",
-            (DEV_GROUP_SECURITY_ADMIN,),
-            "Security Admin - all applications",
+            (Role.SECURITY_ADMIN,),
+            "Security Admin - Overview, Findings, Reports & Audit",
         ),
         DevPersona(
             "df2-owner",
             "00000000-0000-4000-8000-00000000b001",
             "Daniel Chan",
             "daniel.chan@example.invalid",
-            ("dev-grp-df2-owners",),
-            "Application Owner - datafabric2",
+            (),
+            "Application Owner - Datafabric2 (role from application_owners)",
         ),
         DevPersona(
-            "df2-coowner",
-            "00000000-0000-4000-8000-00000000c001",
+            "gold-owner",
+            "00000000-0000-4000-8000-00000000b003",
             "Priya Nair",
             "priya.nair@example.invalid",
             (),
-            "Application Owner - datafabric2 (co-owner)",
+            "Application Owner - Gold Bar management system",
         ),
         DevPersona(
-            "df2-dev",
+            "no-role",
             "00000000-0000-4000-8000-00000000c002",
             "Ken Wong",
             "ken.wong@example.invalid",
-            ("dev-grp-df2-engineers",),
-            "Engineer - no SSCC role (former Assignee)",
-        ),
-        DevPersona(
-            "auditor",
-            "00000000-0000-4000-8000-00000000d001",
-            "Mei Lin",
-            "mei.lin@example.invalid",
-            (DEV_GROUP_AUDITOR,),
-            "Management / Auditor - read only",
-        ),
-        DevPersona(
-            "pay-owner",
-            "00000000-0000-4000-8000-00000000e001",
-            "Sam Lee",
-            "sam.lee@example.invalid",
-            ("dev-grp-pay-owners",),
-            "Application Owner - payments-portal (cross-application isolation checks)",
+            (),
+            "No SSCC role",
         ),
     )
 }

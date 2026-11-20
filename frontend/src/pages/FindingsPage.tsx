@@ -1,401 +1,267 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+// Findings (Spec 0010 §Findings, Spec 0011 §Findings): one filter card, 「集中问题 / 隐患」 summary, the list
+// heading and the Application groups; 「扫描运行」 is the second view. No remediation package entry here.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
-import type { QueryParams } from "../api/client";
+import { apiDownload } from "../api/client";
+import { useFindingGroups, useFindingsSummary } from "../api/hooks";
+import type { AppHeader, FindingRow } from "../api/types";
+import { useMeRequired } from "../auth/context";
+import { Icon } from "../components/Icon";
+import { useToast } from "../components/toast";
+import { DataUpdated, EmptyState, PageHead, Seg } from "../components/ui";
+import { useI18n } from "../i18n";
 import {
-  useApplications,
-  useCreateSavedView,
-  useDeleteSavedView,
-  useRunHealth,
-  useSavedViews,
-  useScanRunGroups,
-  useScanRuns,
-} from "../api/hooks";
-import type { DQStatus, RunApplicationGroupOut, RunHealthItem, RunHealthRun } from "../api/types";
-import { ConclusionText, DqBadge, FreshnessBadge } from "../components/Badges";
-import { ExternalLink, MultiSelect, Pagination, SearchInput } from "../components/Controls";
-import { FormDialog } from "../components/Dialog";
-import { PageHeader } from "../components/Layout";
-import {
-  ExpandButton,
-  OwnerList,
-  ProgressMeter,
-  RunProgress,
-  RunResultCell,
-  SeverityCount,
-} from "../components/Portfolio";
-import { ImportedCell } from "../components/RunCells";
-import { BlockSkeleton, EmptyState, ErrorState, TableSkeleton } from "../components/States";
-import { useToast } from "../components/toastContext";
-import { fmtDateTime, fmtInt, fmtRelative, shortSha } from "../lib/format";
-import { runLink } from "../lib/links";
-import { useUrlFilters } from "../lib/url";
-import { useDismiss } from "../lib/useDismiss";
-import { DQ_META } from "../lib/vocab";
+  filterDefaults,
+  filterQuery,
+  listActive,
+  listQuery,
+  readListFilter,
+  readPageFilter,
+  rememberSearch,
+  writeListFilter,
+  writePageFilter,
+  type ListFilterState,
+  type PageFilterState,
+} from "../lib/filters";
+import { clearedList } from "../lib/filters";
+import { hkToday } from "../lib/format";
+import { useRefreshState } from "../lib/useRefreshState";
+import { FindingsFilterCard } from "./findings/FilterCard";
+import { GroupCard, PendingGroup } from "./findings/Groups";
+import { BatchModal, OwnerModal, SlaBulkModal } from "./findings/Modals";
+import { RunsCard } from "./findings/RunsCard";
+import { FindingsSummaryCard } from "./findings/Summary";
 
-const DEFAULT_QUERY = "within_days=30";
-const FILTER_KEYS = [
-  "q",
-  "application_id",
-  "conclusion",
-  "import_state",
-  "dq_status",
-  "within_days",
-  "date_from",
-  "date_to",
-] as const;
-const GROUP_PAGE_SIZE = 20;
-const ROWS_PAGE_SIZE = 20;
-
-const RESULT_OPTIONS = [
-  ["success", "Success"],
-  ["failure", "Failure"],
-  ["timed_out", "Timed out"],
-  ["cancelled", "Cancelled"],
-  ["skipped", "Skipped"],
-  ["in_progress", "In progress"],
-] as const;
-const IMPORT_OPTIONS = [
-  ["imported", "Imported"],
-  ["pending", "Pending"],
-  ["failed", "Failed"],
-  ["skipped", "Skipped"],
-] as const;
-
-function sameQuery(a: string, b: string): boolean {
-  const norm = (query: string) => {
-    const params = new URLSearchParams(query);
-    params.delete("page");
-    params.delete("expand");
-    params.delete("expand_workflow");
-    params.sort();
-    return params.toString();
-  };
-  return norm(a) === norm(b);
-}
+type View = "list" | "runs";
 
 export default function FindingsPage() {
-  const filters = useUrlFilters();
-  const applications = useApplications();
+  const { t } = useI18n();
+  const me = useMeRequired();
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const view: View = params.get("view") === "runs" ? "runs" : "list";
+  const filter = readPageFilter("findings", params);
+  const list = readListFilter(params);
+  const listParams = { ...filterQuery("findings", filter), ...listQuery(list) };
+  const groups = useFindingGroups(listParams);
+  const summary = useFindingsSummary(filterQuery("findings", filter));
+  const refresh = useRefreshState(groups);
+  // Finding id → the row_version seen when it was ticked; the bulk save sends it back (409 when stale).
+  const [selected, setSelected] = useState<Map<number, number>>(new Map());
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [restOpen, setRestOpen] = useState(false);
+  const [ownerApp, setOwnerApp] = useState<AppHeader | null>(null);
+  const [slaOpen, setSlaOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const autoKey = useRef<string | null>(null);
+  const filterKey = JSON.stringify([filter, { ...list, sort: "", dir: "", groupSort: "" }]);
 
+  useEffect(() => rememberSearch("findings", params.toString()), [params]);
   useEffect(() => {
-    if (!filters.raw) filters.replaceAll(DEFAULT_QUERY, { replace: true });
-  }, [filters]);
+    if (view !== "runs") return;
+    const hash = window.location.hash.slice(1);
+    if (hash) window.setTimeout(() => document.getElementById(hash)?.scrollIntoView({ block: "center" }), 200);
+  }, [view]);
 
-  const page = filters.getNumber("page", 1);
-  const expandedApplications = filters.getList("expand");
-  const expandedWorkflows = filters.getList("expand_workflow");
-  const runFilters = useMemo(() => {
-    const params: QueryParams = {};
-    for (const key of FILTER_KEYS) {
-      const value = filters.get(key);
-      if (value) params[key] = value;
-    }
-    return params;
-  }, [filters]);
-  const groups = useScanRunGroups({ ...runFilters, page, page_size: GROUP_PAGE_SIZE });
-  const items = groups.data?.items ?? [];
+  const data = groups.data;
+  // Groups open by default: the riskiest one; after a filter change the first three with matches.
+  useEffect(() => {
+    if (!data || autoKey.current === filterKey) return;
+    const first = autoKey.current === null;
+    autoKey.current = filterKey;
+    const targets = (first ? data.groups.slice(0, 1) : data.groups.filter((g) => g.matched).slice(0, 3)).map((g) => g.application.id);
+    setOpen(Object.fromEntries(targets.map((id) => [id, true])));
+  }, [data, filterKey]);
 
-  const toggleApplication = (applicationId: string) =>
-    filters.update({
-      expand: expandedApplications.includes(applicationId)
-        ? expandedApplications.filter((id) => id !== applicationId)
-        : [...expandedApplications, applicationId],
-      page,
-    });
-  const toggleWorkflow = (workflowId: number) => {
-    const id = String(workflowId);
-    filters.update({
-      expand_workflow: expandedWorkflows.includes(id)
-        ? expandedWorkflows.filter((value) => value !== id)
-        : [...expandedWorkflows, id],
-      page,
-    });
+  const update = (nextFilter: PageFilterState, nextList: ListFilterState) =>
+    setParams(writeListFilter(nextList, writePageFilter("findings", nextFilter, new URLSearchParams(params))));
+  const setView = (v: View) => {
+    const next = new URLSearchParams(params);
+    if (v === "runs") next.set("view", "runs");
+    else next.delete("view");
+    setParams(next);
   };
-  const updateDate = (key: "date_from" | "date_to", value: string) => {
-    const otherKey = key === "date_from" ? "date_to" : "date_from";
-    const hasCustomRange = Boolean(value || filters.get(otherKey));
-    filters.update({ [key]: value || null, within_days: hasCustomRange ? null : 30 });
-  };
+  const filtered = Boolean(data?.filtered);
+  const shown = useMemo(() => data?.groups ?? [], [data]);
+  const allOpen = shown.length > 0 && shown.every((g) => open[g.application.id]);
+  const canSla = me.capabilities.includes("set_application_sla");
+  const canOwners = me.capabilities.includes("maintain_application");
+  const matchedIds = useMemo(() => shown.map((g) => g.application.id), [shown]);
+
+  const select = (rows: FindingRow[], on: boolean) =>
+    setSelected((s) => {
+      const next = new Map(s);
+      rows.forEach((f) => (on ? next.set(f.id, f.row_version) : next.delete(f.id)));
+      return next;
+    });
+  const onSort = (key: string) => update(filter, { ...list, sort: key, dir: list.sort === key && list.dir === "asc" ? "desc" : "asc" });
+
+  async function exportCsv() {
+    await apiDownload("/api/findings/export", listParams, `sscc-findings-${hkToday()}.csv`);
+    toast(t("toast.exported"), t("toast.exportedSub", { n: data?.total ?? 0 }));
+  }
+
+  const seg = (
+    <Seg<View>
+      label={t("page.findings")}
+      value={view}
+      onChange={setView}
+      options={[
+        { value: "list", label: t("fv.list") },
+        { value: "runs", label: t("fv.runs") },
+      ]}
+    />
+  );
 
   return (
     <div className="page">
-      <PageHeader
-        title="Findings"
+      <PageHead
+        title={t("page.findings")}
         actions={
           <>
-            <Link className="btn" to="/reports?tab=approvals">Pending approvals</Link>
-            <SavedViews currentQuery={filters.raw} onApply={(query) => filters.replaceAll(query || DEFAULT_QUERY)} />
+            <DataUpdated at={data?.data_updated_at} failedSince={refresh.failedSince} />
+            {seg}
           </>
         }
       />
-
-      <div className="toolbar run-monitor-toolbar" role="search" aria-label="Filter workflow runs">
-        <SearchInput
-          value={filters.get("q")}
-          onCommit={(value) => filters.update({ q: value })}
-          placeholder="Workflow, run, branch or commit"
-          label="Search workflow runs"
-        />
-        <MultiSelect
-          label="Application"
-          options={(applications.data ?? []).map((app) => ({ value: app.id, label: app.name }))}
-          selected={filters.getList("application_id")}
-          onChange={(value) => filters.update({ application_id: value })}
-        />
-        <MultiSelect
-          label="Result"
-          options={RESULT_OPTIONS.map(([value, label]) => ({ value, label }))}
-          selected={filters.getList("conclusion")}
-          onChange={(value) => filters.update({ conclusion: value })}
-        />
-        <label className="run-date-filter">
-          <span>From</span>
-          <input className="input" type="date" value={filters.get("date_from")} onChange={(event) => updateDate("date_from", event.target.value)} />
-        </label>
-        <label className="run-date-filter">
-          <span>To</span>
-          <input className="input" type="date" value={filters.get("date_to")} onChange={(event) => updateDate("date_to", event.target.value)} />
-        </label>
-        <MultiSelect
-          label="Imported"
-          options={IMPORT_OPTIONS.map(([value, label]) => ({ value, label }))}
-          selected={filters.getList("import_state")}
-          onChange={(value) => filters.update({ import_state: value })}
-        />
-        <MultiSelect
-          label="Data quality"
-          options={(Object.keys(DQ_META) as DQStatus[]).map((value) => ({ value, label: DQ_META[value].label }))}
-          selected={filters.getList("dq_status")}
-          onChange={(value) => filters.update({ dq_status: value })}
-        />
-        <span className="spacer" />
-        <button type="button" className="btn btn--sm btn--ghost" onClick={() => filters.replaceAll(DEFAULT_QUERY)}>Clear filters</button>
-      </div>
-
-      {groups.isPending ? (
-        <section className="card" aria-label="Runs by application"><TableSkeleton cols={6} rows={4} /></section>
-      ) : groups.isError ? (
-        <section className="card" aria-label="Runs by application"><ErrorState error={groups.error} onRetry={() => void groups.refetch()} /></section>
-      ) : items.length === 0 ? (
-        <section className="card" aria-label="Runs by application">
-          <EmptyState title="No workflow runs match"><button type="button" className="link-btn" onClick={() => filters.replaceAll(DEFAULT_QUERY)}>Clear filters</button></EmptyState>
-        </section>
+      {view === "runs" ? (
+        <RunsCard />
       ) : (
-        <div className={`stack finding-groups${groups.isFetching ? " is-refreshing" : ""}`} aria-label="Runs by application" role="list">
-          {items.map((group) => (
-            <RunApplicationGroup
-              key={group.application.id}
-              group={group}
-              expanded={expandedApplications.includes(group.application.id)}
-              onToggle={() => toggleApplication(group.application.id)}
-              filters={runFilters}
-              expandedWorkflows={expandedWorkflows}
-              onToggleWorkflow={toggleWorkflow}
-            />
-          ))}
-          {groups.data.total > GROUP_PAGE_SIZE && (
-            <div className="card"><Pagination page={groups.data.page} pageSize={groups.data.page_size} total={groups.data.total} onPage={(next) => filters.update({ page: next })} /></div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RunApplicationGroup({ group, expanded, onToggle, filters, expandedWorkflows, onToggleWorkflow }: {
-  group: RunApplicationGroupOut;
-  expanded: boolean;
-  onToggle: () => void;
-  filters: QueryParams;
-  expandedWorkflows: string[];
-  onToggleWorkflow: (workflowId: number) => void;
-}) {
-  const app = group.application;
-  const bodyId = useId();
-  return (
-    <section className="card finding-group" role="listitem" aria-label={app.name}>
-      <div className="finding-group__summary">
-        <ExpandButton expanded={expanded} onToggle={onToggle} controls={bodyId} label={`${expanded ? "Collapse" : "Expand"} ${app.name}`} />
-        <div className="finding-group__name">
-          <Link to={`/applications/${encodeURIComponent(app.id)}`} className="finding-group__title">{app.name}</Link>
-          {app.tracking_mode === "dry_run" && <span className="tag tag--inline">DRY RUN</span>}
-          <span className="finding-group__owners"><OwnerList owners={app.owners} required={app.owner_migration_required} /></span>
-        </div>
-        <div className="finding-group__metric"><span className="finding-group__label">30 d progress</span><ProgressMeter progress={app.progress_30d} compact /></div>
-        <div className="finding-group__metric">
-          <span className="finding-group__label">Open</span>
-          <span className="sev-nums"><SeverityCount level="critical" value={app.open_critical} /><SeverityCount level="high" value={app.open_high} /><SeverityCount level="medium" value={app.open_medium} /></span>
-        </div>
-        <div className="finding-group__metric"><span className="finding-group__label">Overdue</span><span className={`num${app.overdue > 0 ? " mismatch" : ""}`}>{fmtInt(app.overdue)}</span></div>
-        <div className="finding-group__metric">
-          <span className="finding-group__label">Scans</span>
-          <span className="row"><FreshnessBadge value={app.scans.freshness} /><span className="num muted" title="Healthy required workflows">{fmtInt(app.scans.healthy_required)}/{fmtInt(app.scans.required_total)}</span></span>
-        </div>
-        <div className="finding-group__metric finding-group__metric--end"><span className="finding-group__label">Matching runs</span><strong className="num">{fmtInt(group.matched)}</strong></div>
-      </div>
-      {expanded && (
-        <div className="finding-group__body" id={bodyId}>
-          <div className="finding-group__section run-monitor-section">
-            <GroupRunHealth applicationId={app.id} filters={filters} expandedWorkflows={expandedWorkflows} onToggleWorkflow={onToggleWorkflow} />
-          </div>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function GroupRunHealth({ applicationId, filters, expandedWorkflows, onToggleWorkflow }: {
-  applicationId: string;
-  filters: QueryParams;
-  expandedWorkflows: string[];
-  onToggleWorkflow: (workflowId: number) => void;
-}) {
-  const health = useRunHealth(applicationId);
-  if (health.isPending) return <BlockSkeleton height={160} />;
-  if (health.isError) return <ErrorState error={health.error} onRetry={() => void health.refetch()} />;
-  if (health.data.length === 0) return <EmptyState title="No required workflows" />;
-  return (
-    <div className="table-wrap table-wrap--auto workflow-monitor">
-      <table className="dt run-health" aria-label="Workflow run health">
-        <thead><tr><th className="col-expand"><span className="visually-hidden">Run history</span></th><th>Workflow</th><th>Run</th><th>Completed</th><th>Progress</th><th>Result</th><th>Conclusion</th><th>DQ Status</th></tr></thead>
-        <tbody>
-          {health.data.map((item) => {
-            const expanded = expandedWorkflows.includes(String(item.workflow_id));
-            const bodyId = `workflow-runs-${item.workflow_id}`;
-            return (
-              <Fragment key={item.workflow_id}>
-                <tr className="workflow-monitor__summary">
-                  <td className="col-expand"><ExpandButton expanded={expanded} onToggle={() => onToggleWorkflow(item.workflow_id)} controls={bodyId} label={`${expanded ? "Collapse" : "Expand"} ${item.workflow_name} runs`} /></td>
-                  <td className="run-health__workflow">
-                    <span className="cell-title" title={item.workflow_name}>{item.workflow_name}</span>
-                    <span className="sub row-wrap"><span className="truncate">{item.repository}{item.environment ? ` · ${item.environment}` : ""}</span><FreshnessBadge value={item.freshness} /></span>
-                  </td>
-                  {item.latest ? <HealthRunCells run={item.latest} /> : <EmptyHealthCells />}
-                </tr>
-                {expanded && <tr className="workflow-monitor__history"><td colSpan={8} id={bodyId}><WorkflowRuns applicationId={applicationId} workflow={item} filters={filters} /></td></tr>}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function HealthRunCells({ run }: { run: RunHealthRun }) {
-  return (
-    <>
-      <td className="nowrap">
-        <Link to={runLink(run.id)} className="cell-title">#{run.run_number ?? run.github_run_id}{run.run_attempt > 1 ? ` · attempt ${run.run_attempt}` : ""}</Link>
-        <span className="sub">{run.event ?? "—"} · <ExternalLink href={run.html_url}>GitHub</ExternalLink></span>
-      </td>
-      <td className="tabular nowrap" title={run.completed_at ? `${fmtDateTime(run.completed_at)} HKT` : undefined}>{run.completed_at ? fmtRelative(run.completed_at) : <span className="muted">—</span>}</td>
-      <td><RunProgress progress={run.progress} /></td><td className="nowrap"><RunResultCell run={run} /></td><td><ConclusionText value={run.status === "completed" ? run.conclusion : null} /></td><td><DqBadge value={run.dq_status} /></td>
-    </>
-  );
-}
-
-function EmptyHealthCells() {
-  return <><td className="muted">No runs</td><td className="muted">—</td><td className="muted">—</td><td className="muted">—</td><td className="muted">—</td><td className="muted">—</td></>;
-}
-
-function WorkflowRuns({ applicationId, workflow, filters }: { applicationId: string; workflow: RunHealthItem; filters: QueryParams }) {
-  const navigate = useNavigate();
-  const [page, setPage] = useState(1);
-  const filterKey = JSON.stringify(filters);
-  useEffect(() => setPage(1), [filterKey, workflow.workflow_id]);
-  const runs = useScanRuns({ ...filters, application_id: applicationId, workflow_id: workflow.workflow_id, sort: "-completed_at", page, page_size: ROWS_PAGE_SIZE });
-  if (runs.isPending) return <TableSkeleton cols={6} rows={3} />;
-  if (runs.isError) return <ErrorState error={runs.error} onRetry={() => void runs.refetch()} />;
-  if (runs.data.items.length === 0) return <EmptyState title="No runs match this workflow" />;
-  return (
-    <div className="stack-sm workflow-runs">
-      <div className={`table-wrap table-wrap--auto${runs.isFetching ? " is-fetching" : ""}`}>
-        <table className="dt" aria-label={`${workflow.workflow_name} runs`}>
-          <thead><tr><th>Run</th><th>Branch · commit</th><th>Completed</th><th>Conclusion</th><th className="num">Imported</th><th>Data quality</th></tr></thead>
-          <tbody>
-            {runs.data.items.map((run) => (
-              <tr key={run.id} className="is-clickable" onClick={(event) => { if ((event.target as HTMLElement).closest("a,button")) return; navigate(runLink(run.id)); }}>
-                <td className="nowrap"><Link to={runLink(run.id)}>#{run.run_number ?? run.github_run_id}{run.run_attempt > 1 ? ` · attempt ${run.run_attempt}` : ""}</Link><span className="sub">{run.event ?? "—"} · <ExternalLink href={run.html_url}>GitHub</ExternalLink></span></td>
-                <td className="nowrap"><span className="mono">{run.head_branch ?? "—"}</span>{run.is_default_branch && <span className="tag tag--inline">DEFAULT</span>}<span className="sub mono">{shortSha(run.head_sha)}</span></td>
-                <td className="tabular nowrap">{fmtDateTime(run.completed_at)}</td><td><ConclusionText value={run.conclusion} /></td><td className="num nowrap"><ImportedCell run={run} /></td><td><DqBadge value={run.dq_status} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {runs.data.total > ROWS_PAGE_SIZE && <Pagination page={page} pageSize={ROWS_PAGE_SIZE} total={runs.data.total} onPage={setPage} />}
-    </div>
-  );
-}
-
-function SavedViews({ currentQuery, onApply }: { currentQuery: string; onApply: (query: string) => void }) {
-  const views = useSavedViews();
-  const remove = useDeleteSavedView();
-  const [open, setOpen] = useState(false);
-  const [saveOpen, setSaveOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
-  const ref = useDismiss(open, close);
-  const runViews = (views.data ?? []).filter((view) => view.page === "scan_runs");
-  const legacyViews = (views.data ?? []).filter((view) => view.page === "findings");
-  return (
-    <>
-      <div className="popover-anchor" ref={ref}>
-        <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen((value) => !value)}>Saved views{runViews.length > 0 && <span className="count">{runViews.length}</span>}<span aria-hidden="true" className="btn__caret">▾</span></button>
-        {open && (
-          <div className="popover popover--right saved-views">
-            {views.isPending && <div className="option muted">Loading…</div>}
-            {!views.isPending && runViews.length === 0 && legacyViews.length === 0 && <div className="option muted">No saved views yet</div>}
-            {runViews.map((view) => (
-              <div key={view.id} className="row saved-views__row">
-                <button type="button" className="option" aria-selected={sameQuery(view.query, currentQuery)} onClick={() => { onApply(view.query); setOpen(false); }}>{view.name}</button>
-                <DeleteViewButton id={view.id} name={view.name} pending={remove.isPending} onDelete={(id) => remove.mutate(id)} />
+        <>
+          <FindingsFilterCard
+            filter={filter}
+            list={list}
+            onFilter={(next) => update(next, list)}
+            onList={(next) => update(filter, next)}
+            onClear={() => update(filterDefaults("findings"), clearedList(list))}
+            canBulkSla={canSla}
+            onBulkSla={() => setSlaOpen(true)}
+          />
+          <FindingsSummaryCard
+            data={summary.data}
+            activeQ={list.q}
+            onCard={(key) => {
+              update(filter, { ...list, q: list.q === key ? "" : key, preset: "all" });
+              window.setTimeout(() => document.getElementById("findingList")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+            }}
+            onJump={(id) => document.getElementById(`grp-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+          />
+          <div className="agroups">
+            <div className="lhead" id="findingList">
+              <div className="lhead__title">
+                <h2>{t("fv.list")}</h2>
+                <span className="muted num">{t("ff.countApps", { n: data?.total ?? 0, a: data?.applications_with_matches ?? 0 })}</span>
               </div>
-            ))}
-            {legacyViews.map((view) => (
-              <div key={view.id} className="row saved-views__row">
-                <span className="option muted" title="Legacy Finding filters are incompatible with workflow run monitoring">{view.name} <span className="tag tag--inline">Incompatible</span></span>
-                <DeleteViewButton id={view.id} name={view.name} pending={remove.isPending} onDelete={(id) => remove.mutate(id)} />
+              <div className="toolbar__group">
+                <label className="toolbar__group">
+                  <span className="toolbar__label">{t("grp.sort")}</span>
+                  <select className="select select--inline" value={list.groupSort} onChange={(e) => update(filter, { ...list, groupSort: e.target.value })}>
+                    {(["risk", "todo", "overdue", "name"] as const).map((k) => (
+                      <option key={k} value={k}>
+                        {t(`grp.s.${k}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="btn btn--sm btn--ghost"
+                  type="button"
+                  onClick={() => setOpen(Object.fromEntries(shown.map((g) => [g.application.id, !allOpen])))}
+                >
+                  {t(allOpen ? "grp.collapseAll" : "grp.expandAll")}
+                </button>
+                <button className="btn btn--sm" type="button" onClick={() => void exportCsv()}>
+                  <Icon name="download" />
+                  {t("ff.export")}
+                </button>
               </div>
+            </div>
+            {selected.size ? (
+              <div className="batch batch--strip">
+                <strong>{t("batch.selected", { n: selected.size })}</strong>
+                <div className="toolbar__group">
+                  <button className="btn btn--sm" type="button" onClick={() => setBatchOpen(true)}>
+                    {t("batch.edit")}
+                  </button>
+                  <button className="btn btn--sm" type="button" onClick={() => setSelected(new Map())}>
+                    {t("batch.clear")}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            {shown.map((g) => (
+              <GroupCard
+                key={g.application.id}
+                group={g}
+                open={Boolean(open[g.application.id])}
+                onToggle={() => setOpen((o) => ({ ...o, [g.application.id]: !o[g.application.id] }))}
+                filtered={filtered}
+                selected={selected}
+                onSelect={select}
+                sort={list.sort}
+                dir={list.dir}
+                onSort={onSort}
+                listParams={listParams}
+                onEditOwners={canOwners ? setOwnerApp : null}
+              />
             ))}
-            <div className="popover__footer"><button type="button" className="btn btn--sm btn--block" onClick={() => { setOpen(false); setSaveOpen(true); }}>Save current filters as a view…</button></div>
+            {data && !shown.length && !data.not_onboarded.length ? (
+              <section className="card">
+                <EmptyState title={t("list.empty")}>
+                  {listActive(list) ? (
+                    <button className="btn btn--sm" type="button" onClick={() => update(filterDefaults("findings"), clearedList(list))}>
+                      {t("ff.clear")}
+                    </button>
+                  ) : null}
+                </EmptyState>
+              </section>
+            ) : null}
+            {data?.rest.length ? (
+              <>
+                <div className="agroup-rest">
+                  <button className="link" type="button" aria-expanded={restOpen} onClick={() => setRestOpen((v) => !v)}>
+                    {t(restOpen ? "grp.restHide" : "grp.rest", { n: data.rest.length })}
+                  </button>
+                </div>
+                {restOpen
+                  ? data.rest.map((g) => (
+                      <GroupCard
+                        key={g.application.id}
+                        group={g}
+                        open={false}
+                        onToggle={() => undefined}
+                        filtered={filtered}
+                        selected={selected}
+                        onSelect={select}
+                        sort={list.sort}
+                        dir={list.dir}
+                        onSort={onSort}
+                        listParams={listParams}
+                        onEditOwners={canOwners ? setOwnerApp : null}
+                      />
+                    ))
+                  : null}
+              </>
+            ) : null}
+            {(data?.not_onboarded ?? []).map((a) => (
+              <PendingGroup key={a.id} app={a} onEditOwners={canOwners ? setOwnerApp : null} />
+            ))}
           </div>
-        )}
-      </div>
-      <SaveViewDialog open={saveOpen} query={currentQuery} onClose={() => setSaveOpen(false)} />
-    </>
-  );
-}
-
-function DeleteViewButton({ id, name, pending, onDelete }: { id: number; name: string; pending: boolean; onDelete: (id: number) => void }) {
-  return <button type="button" className="icon-btn" aria-label={`Delete view ${name}`} disabled={pending} onClick={() => onDelete(id)}><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg></button>;
-}
-
-function SaveViewDialog({ open, query, onClose }: { open: boolean; query: string; onClose: () => void }) {
-  const create = useCreateSavedView();
-  const toast = useToast();
-  const [name, setName] = useState("");
-  const cleaned = useMemo(() => {
-    const params = new URLSearchParams(query);
-    params.delete("page");
-    params.delete("expand");
-    params.delete("expand_workflow");
-    return params.toString() || DEFAULT_QUERY;
-  }, [query]);
-  return (
-    <FormDialog
-      open={open}
-      title="Save view"
-      onClose={() => { create.reset(); onClose(); }}
-      onSubmit={() => create.mutate({ name: name.trim(), page: "scan_runs", query: cleaned }, { onSuccess: () => { toast(`View “${name.trim()}” saved`); setName(""); onClose(); } })}
-      submitLabel="Save view"
-      submitDisabled={!name.trim()}
-      busy={create.isPending}
-      error={create.error}
-    >
-      <div className="field"><label htmlFor="view-name" className="req">Name</label><input id="view-name" className="input" value={name} maxLength={100} autoFocus onChange={(event) => setName(event.target.value)} /></div>
-      <div className="field"><span className="field__label">Filters</span><code className="code-block">{cleaned}</code></div>
-    </FormDialog>
+        </>
+      )}
+      {ownerApp ? <OwnerModal app={ownerApp} onClose={() => setOwnerApp(null)} /> : null}
+      {slaOpen ? <SlaBulkModal matchedIds={matchedIds} onClose={() => setSlaOpen(false)} /> : null}
+      {batchOpen ? (
+        <BatchModal
+          items={[...selected].map(([id, row_version]) => ({ id, row_version }))}
+          onClose={() => setBatchOpen(false)}
+          onDone={() => {
+            setBatchOpen(false);
+            setSelected(new Map());
+          }}
+        />
+      ) : null}
+    </div>
   );
 }

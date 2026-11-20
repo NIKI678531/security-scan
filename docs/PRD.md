@@ -9,19 +9,22 @@
 > 每项需求标注与当前代码的对应关系：**已实现** / **部分实现** / **待实现**。
 >
 > 变更记录：
-> - 1.10（2026-11-20，ADR 0024 第六轮与 ADR 0027，Proposed）：Reports & Audit 报告视图只保留周期对比与整改效率，已保存快照、快照对比与报告快照的
+> - 1.11（2026-11-20，Spec 0011 / 0012 批准并实施）：ADR 0024 / 0026 / 0027 改为 Accepted；§11 接口清单按实现更新——人工字段统一为
+>   `PATCH /api/findings/{id}`，应用 SLA 只保留批量预览与批量提交（天数为 §10.3 的香港工作日），删除保存视图与单个 Application 的 SLA 接口；
+>   新增登录、视角切换、权限门户、接入状态与整改包下载接口。见 Spec 0011 / 0012「实施记录」。
+> - 1.10（2026-11-20，ADR 0024 第六轮与 ADR 0027）：Reports & Audit 报告视图只保留周期对比与整改效率，已保存快照、快照对比与报告快照的
 >   按日期重新下载移出范围，导出只写审计、不生成快照；Reports & Audit 开放给 Application Owner，只含本人负责的 Application 与本人执行的事件；
 >   Applications 的 Application 多选改为勾选后点「应用」生效，指标带为所应用 Application 的合计，整改看板按 Application 分节（每节自己的整改包下载），
 >   不再有看板自己的应用选择器。见 [ADR 0024](adr/0024-v2-ui-redesign-zh-default-and-owner-first.md) D7、D10、D14，
 >   [ADR 0027](adr/0027-owner-access-to-reports-and-audit.md)，[Spec 0011](specs/0011-v2-ui-redesign-and-i18n.md)。
-> - 1.9（2026-11-20，ADR 0024 第五轮，Proposed）：Findings 页面顶部只有一张筛选卡（页面筛选 + SLA 状态 + 搜索、快捷视图、更多筛选、批量调整 SLA），
+> - 1.9（2026-11-20，ADR 0024 第五轮）：Findings 页面顶部只有一张筛选卡（页面筛选 + SLA 状态 + 搜索、快捷视图、更多筛选、批量调整 SLA），
 >   集中问题卡片的修复方式移入提示；应用 SLA 只从「批量调整 SLA」修改，分组头只读显示「SLA 已调整」；Applications 页面筛选的 Application 字段可多选，
 >   整改看板两个 lane 默认折叠；Reports & Audit 分报告 / 审计两个视图（周期对比、整改效率、已保存快照、快照对比；审计事件与审计活动），导出时另存「导出」快照。
 >   见 [ADR 0024](adr/0024-v2-ui-redesign-zh-default-and-owner-first.md) D6、D7、D10、D13、D14，[Spec 0011](specs/0011-v2-ui-redesign-and-i18n.md)。
 > - 1.8（2026-11-19）：取消「全局筛选」，四个业务页面各有一条相同字段的页面筛选，互不同步，钻取只写入目标页的初始值；
 >   Overview / Applications 指标带只突出严重、高危、中危三格，Applications 指标带跟随整改看板所选 Application，Reports & Audit
 >   删除指标带并把「生成报告」并入页面筛选；Findings 集中问题恢复为卡片；应用 SLA 设置开放给 IT Head 与 Security Admin，并可在
->   Findings 列表顶端批量调整（Proposed）；侧栏与标题采用 DESIGN (2) 品牌蓝。见 [ADR 0024](adr/0024-v2-ui-redesign-zh-default-and-owner-first.md)
+>   Findings 列表顶端批量调整；侧栏与标题采用 DESIGN (2) 品牌蓝。见 [ADR 0024](adr/0024-v2-ui-redesign-zh-default-and-owner-first.md)
 >   D6、D10、D13–D15，[Spec 0011](specs/0011-v2-ui-redesign-and-i18n.md)。
 > - 1.7（2026-11-18）：整改包生成与下载、整改完成反馈统一归入 Applications / Application Detail；Findings 与
 >   Finding Detail 不再提供整改包入口。Owner 无需上传完成材料，Finding 仍只由后续有效扫描判定 To do / Done；数据缺失、
@@ -107,7 +110,7 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 | Dashboard Admin | 管理角色和 Application 范围；维护 Application、Owner、Repository、Workflow、通知和扫描周期；执行 Priority 调整、Replay Run 与安全门禁审批 | 四个业务页面 + 独立权限管理门户；全部 Application |
 | IT Head | 查看组合风险、整改趋势、热点、运行异常、周期报告和审计记录 | Overview、Findings、Reports & Audit；全部获授权 Application |
 | Security Admin | 管理 Finding、核对扫描证据、查看 Run、调整 Priority、执行安全运维和审计 | Overview、Findings、Reports & Audit；全部获授权 Application |
-| Application Owner | 处理自己负责 Application 的 Finding，查看整改进度、扫描摘要并下载整改包；导出本人 Application 的周期报告并核对相关审计记录（ADR 0027，Proposed） | Applications、Reports & Audit（ADR 0027，Proposed）；仅自己负责的 Application |
+| Application Owner | 处理自己负责 Application 的 Finding，查看整改进度、扫描摘要并下载整改包；导出本人 Application 的周期报告并核对相关审计记录（ADR 0027） | Applications、Reports & Audit（ADR 0027）；仅自己负责的 Application |
 
 ### 2.2 页面级权限包
 
@@ -116,11 +119,11 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 | Overview | 是 | 是 | 是 | 否 |
 | Findings | 是 | 是 | 是 | 否 |
 | Applications | 是 | 否 | 否 | 是 |
-| Reports & Audit | 是 | 是 | 是 | 是（仅本人 Application；ADR 0027，Proposed） |
+| Reports & Audit | 是 | 是 | 是 | 是（仅本人 Application；ADR 0027） |
 | 权限管理门户（Auth Gateway 管理入口） | 是 | 否 | 否 | 否 |
 
 - 登录后只显示当前角色可以访问的业务导航；Dashboard Admin、IT Head、Security Admin 默认进入 Overview，Application Owner 默认进入 Applications。
-- Application Owner 的 Reports & Audit（ADR 0027，Proposed）：报告视图的选项、数字与 CSV / PDF 只来自本人负责的 Application；审计视图只显示
+- Application Owner 的 Reports & Audit（ADR 0027）：报告视图的选项、数字与 CSV / PDF 只来自本人负责的 Application；审计视图只显示
   `application_id` 属于本人范围的事件与本人执行的事件，不显示其他 Application 或其他人无 Application 的登录与权限事件；服务端过滤，范围外的
   `application_id` 返回 404；Owner 在该页只能筛选、查看与导出。
 - 具有多个角色的用户可切换视角，并按当前视角重新计算导航与 Application Scope。
@@ -135,7 +138,7 @@ SSCC 是一个内部安全整改工作台。它**自己不扫描**：定时从 G
 Dashboard Admin 在门户管理入口搜索用户、分配或撤销角色、配置页面访问组合、维护 SSO 与角色映射。登录、角色切换、
 角色或 Application Scope 变化、导出和权限变更均写审计；会话过期后必须重新登录。
 
-登录页与测试账号（ADR 0026 / Spec 0012，Proposed）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限。
+登录页与测试账号（ADR 0026 / Spec 0012）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限。
 
 ---
 
@@ -194,7 +197,7 @@ Dashboard Admin 在门户管理入口搜索用户、分配或撤销角色、配�
 | N1 | Dashboard Admin、IT Head、Security Admin 看组合风险与整改情况 | 页面筛选（本页独立）、核心指标、整改率、人均整改耗时、趋势、Application List、热点、AI 风险总结、运行异常提示 | Overview | Finding、SLA、Application、异常 Run |
 | N2 | Security/IT 集中处理问题并核对扫描证据 | Finding 列表、筛选排序、Priority / 工作说明、批量更新、Scan Runs 总览、Run 详情与 Replay | Findings、Finding Detail、Run Detail | Finding、Observation、Run、Artifact、审计 |
 | N3 | Application Owner 处理责任范围内的问题 | Owner 当前工作概览、Application 列表、To do / Done 看板、集中整改机会、扫描摘要、整改包、扫描驱动的整改完成反馈 | Applications、Application Detail、Finding Detail | Owner Scope、Finding、SLA、Run 摘要 |
-| N4 | 管理者复核周期结果和操作历史；Application Owner 复核本人 Application（ADR 0027，Proposed） | 周期报告（周期对比、整改效率）、CSV / PDF 导出、审计记录；报告快照库按 ADR 0024 第六轮移出范围（Proposed） | Reports & Audit | `audit_events`、导出记录 |
+| N4 | 管理者复核周期结果和操作历史；Application Owner 复核本人 Application（ADR 0027） | 周期报告（周期对比、整改效率）、CSV / PDF 导出、审计记录；报告快照库按 ADR 0024 第六轮移出范围 | Reports & Audit | `audit_events`、导出记录 |
 | N5 | 所有角色只看到获授权页面与 Application | SSO、角色识别、视角切换、页面访问组合、服务端 Scope 校验 | Auth Gateway、全部业务页面 | Principal、Role、Page bundle、Application Scope |
 
 ### 5.2 页面数量
@@ -203,11 +206,11 @@ Dashboard Admin 在门户管理入口搜索用户、分配或撤销角色、配�
 
 | 类型 | 页面 | 路由 | 主要角色 |
 |---|---|---|---|
-| 独立入口 | 权限验证门户 | 由公司 SSO / Auth Gateway 提供；登录页见 ADR 0026 / Spec 0012（Proposed） | 全部用户；管理入口仅 Dashboard Admin |
+| 独立入口 | 权限验证门户 | 由公司 SSO / Auth Gateway 提供；登录页见 ADR 0026 / Spec 0012 | 全部用户；管理入口仅 Dashboard Admin |
 | 主导航 | Overview | `/` | Dashboard Admin、IT Head、Security Admin |
 | 主导航 | Findings | `/findings` | Dashboard Admin、IT Head、Security Admin |
 | 主导航 | Applications | `/applications` | Dashboard Admin、Application Owner |
-| 主导航 | Reports & Audit | `/reports` | Dashboard Admin、IT Head、Security Admin；Application Owner（仅本人 Application，ADR 0027，Proposed） |
+| 主导航 | Reports & Audit | `/reports` | Dashboard Admin、IT Head、Security Admin；Application Owner（仅本人 Application，ADR 0027） |
 | 详情 | Finding Detail | `/findings/:id` | 从 Findings 进入，或 Owner 从 Applications 进入同一详情；仍受 Application Scope 限制 |
 | 详情 | Run Detail | `/findings/runs/:id` | Dashboard Admin、IT Head、Security Admin；Owner 仅可查看自己 Application 的授权入口 |
 | 详情 | Application Detail | `/applications/:id` | Dashboard Admin、该 Application 的 Owner |
@@ -229,7 +232,7 @@ Dashboard Admin / Application Owner（按上表显示）
 └── Applications      /applications         Owner 工作概览、Application 与整改看板
     └── Application Detail /applications/:id
 
-Application Owner 另有 Reports & Audit（/reports，仅本人 Application；ADR 0027，Proposed）
+Application Owner 另有 Reports & Audit（/reports，仅本人 Application；ADR 0027）
 
 重定向：/scan-runs → /findings；/scan-runs/:id → /findings/runs/:id；/system → Not found
 ```
@@ -269,8 +272,8 @@ Run health 表或 CI / CD / UAT 三条 Pipeline 状态。System 页保持删除�
 近 14 天、本周、自选）、Application、负责人、严重程度、Finding State。每页的筛选只作用于本页，互不同步，从导航切换页面不带走筛选；
 跨页钻取把来源页条件与钻取条件写入目标页 URL 作为初始值，之后两页各自变化。Findings 的 Finding State 默认 To do，其余页默认 To do 和 Done。
 Scan Runs 与 Audit 视图不显示页面筛选。Findings 的页面筛选与列表筛选合并为页面顶部一张筛选卡，第一行另加 SLA 状态；Applications 的 Application
-字段可多选，其余三页为单选；从 Applications 钻取到 Findings 时，只选了一个 Application 则带入该 Application，否则为全部（ADR 0024 第五轮，Proposed）。
-Applications 的多选先勾选草稿、点「应用」后才生效；「取消」、Esc 或点击弹层外丢弃草稿（ADR 0024 第六轮，Proposed）。
+字段可多选，其余三页为单选；从 Applications 钻取到 Findings 时，只选了一个 Application 则带入该 Application，否则为全部（ADR 0024 第五轮）。
+Applications 的多选先勾选草稿、点「应用」后才生效；「取消」、Esc 或点击弹层外丢弃草稿（ADR 0024 第六轮）。
 
 ### 6.1 Overview（`/`）— spec 0010
 
@@ -300,10 +303,10 @@ Overview **不显示** Run health 表，也不显示 CI、CD、UAT 三条 Pipeli
 | 模块 | 内容与规则 |
 |---|---|
 | Findings 列表 | 标题、Application、Rule / CVE、严重程度、Finding State、负责人、发现时间、到期日、剩余工作日和来源 Run。默认优先显示 Critical / High / Medium / Low、Overdue 与 Due soon |
-| 页面筛选 | 时间、Application、负责人、严重程度、Finding State（默认 To do），只作用于本页；时间按所选期间内曾处于 To do 过滤。与 SLA 状态同在页面顶部筛选卡的第一行（ADR 0024 第五轮，Proposed） |
-| 集中问题与隐患 | 集中问题按 Rule / CVE 以卡片展示：中文名、Rule / CVE、Application 数、To do 数、Overdue 数和涉及的 Application，点击即筛选列表；修复方式与全部涉及 Application 在悬停 / 键盘聚焦的提示中（ADR 0024 D6 第五轮，Proposed）；隐患列出未接入、超期未运行与结果未计入的范围（ADR 0024 D6） |
-| 筛选与排序 | 筛选卡第二行为搜索、快捷视图（全部、严重和高危、已逾期、即将到期、最近完成）、清除筛选、更多筛选（扫描类型、Workflow、发现时间）与批量调整 SLA；摘要下方的问题列表标题行显示结果计数、排序、全部展开 / 收起和当前结果导出。原摘要与分组之间的列表卡删除，功能不变（ADR 0024 第五轮，Proposed） |
-| 应用 SLA 设置 | Dashboard Admin、IT Head、Security Admin 只从筛选卡的「批量调整 SLA」调整一个或多个 Application 的各严重度到期天数与逾期起算日（只改一个即只勾选一个）；原因必填，按 Application 写审计；Application 分组头不再有设置按钮，只在偏离公司默认时显示只读「SLA 已调整」，所有角色可见；Owner 只读。待 ADR 0024 D13 批准后替代 §10.3 的相关条款（Proposed；入口按第五轮评审） |
+| 页面筛选 | 时间、Application、负责人、严重程度、Finding State（默认 To do），只作用于本页；时间按所选期间内曾处于 To do 过滤。与 SLA 状态同在页面顶部筛选卡的第一行（ADR 0024 第五轮） |
+| 集中问题与隐患 | 集中问题按 Rule / CVE 以卡片展示：中文名、Rule / CVE、Application 数、To do 数、Overdue 数和涉及的 Application，点击即筛选列表；修复方式与全部涉及 Application 在悬停 / 键盘聚焦的提示中（ADR 0024 D6 第五轮）；隐患列出未接入、超期未运行与结果未计入的范围（ADR 0024 D6） |
+| 筛选与排序 | 筛选卡第二行为搜索、快捷视图（全部、严重和高危、已逾期、即将到期、最近完成）、清除筛选、更多筛选（扫描类型、Workflow、发现时间）与批量调整 SLA；摘要下方的问题列表标题行显示结果计数、排序、全部展开 / 收起和当前结果导出。原摘要与分组之间的列表卡删除，功能不变（ADR 0024 第五轮） |
+| 应用 SLA 设置 | Dashboard Admin、IT Head、Security Admin 只从筛选卡的「批量调整 SLA」调整一个或多个 Application 的各严重度到期天数与逾期起算日（只改一个即只勾选一个）；原因必填，按 Application 写审计；Application 分组头不再有设置按钮，只在偏离公司默认时显示只读「SLA 已调整」，所有角色可见；Owner 只读。待 ADR 0024 D13 批准后替代 §10.3 的相关条款（入口按第五轮评审） |
 | 人工处理 | 可记录 Priority、预计完成时间、工作说明和处理中信号；To do / Done 只由有效扫描决定，不能人工标记 Done |
 | 批量更新 | 对同一 Application 或 Rule 下的 Finding 批量更新负责人、Priority、工作说明和非生命周期处理信号；操作前显示范围并写审计；不提供整改包操作 |
 | Scan Runs 总览 | 每个 Application 最近一次 CI、CD、UAT Workflow 的运行时间、状态、结果数量和失败原因；可按 Workflow 或 Application 查看历史 |
@@ -336,10 +339,10 @@ Dashboard Admin 查看全部 Application 并维护配置。
 
 | 模块 | 内容与规则 |
 |---|---|
-| 页面筛选 | 时间、Application、负责人、严重程度、Finding State，只作用于本页；Owner 的选项只含自己负责的 Application。Application 字段可多选（全部 / 1–2 个名称 / 已选 n 个），勾选后点「应用」生效，没有勾选时不能应用，应用全部等同不筛选；所应用的范围决定指标带、看板分节、Application 列表与集中整改机会（ADR 0024 第五、六轮，Proposed） |
-| 指标带 | 统计所应用的全部 Application 的合计（与下方看板列出的 Application 相同；ADR 0024 D10 第六轮，Proposed，取代「只统计整改看板当前选中的 Application」）：Critical、High、Medium 三格在前并突出，其后为 Low、To do、Due soon、Overdue、本期 Done、整改率、人均整改耗时；所应用的 Application 都未接入时显示 `—`（ADR 0024 D10）；点击严重度、To do 或 Overdue 格筛选看板的全部分节；最近到期和最需要处理的问题由整改看板 To do lane 按风险与到期排序给出 |
+| 页面筛选 | 时间、Application、负责人、严重程度、Finding State，只作用于本页；Owner 的选项只含自己负责的 Application。Application 字段可多选（全部 / 1–2 个名称 / 已选 n 个），勾选后点「应用」生效，没有勾选时不能应用，应用全部等同不筛选；所应用的范围决定指标带、看板分节、Application 列表与集中整改机会（ADR 0024 第五、六轮） |
+| 指标带 | 统计所应用的全部 Application 的合计（与下方看板列出的 Application 相同；ADR 0024 D10 第六轮，取代「只统计整改看板当前选中的 Application」）：Critical、High、Medium 三格在前并突出，其后为 Low、To do、Due soon、Overdue、本期 Done、整改率、人均整改耗时；所应用的 Application 都未接入时显示 `—`（ADR 0024 D10）；点击严重度、To do 或 Overdue 格筛选看板的全部分节；最近到期和最需要处理的问题由整改看板 To do lane 按风险与到期排序给出 |
 | Application 列表 | 名称、负责人、最近扫描时间、CI / CD / UAT 状态、To do、各严重级别、Overdue、整改率和人均整改耗时（口径同 §6.1，范围为单个 Application）；点击行展开并滚动到该 Application 的看板分节 |
-| 整改看板 | 按所应用的 Application 分节（已接入按风险从高到低，未接入置底且没有 lane），不再有看板自己的 Application 选择器；每节头部为名称、负责人、To do / Overdue / Done 计数与本节的整改包下载，展开后为该 Application 的 AI 一句话与 To do、Done 两个 lane；所应用 ≤ 3 个时全部分节展开，否则只展开第一节（ADR 0024 D7 第六轮，Proposed）。Due soon、Overdue 和处理中仅作为标签或工作信号；可按严重程度或负责人分组。两个 lane 默认折叠，各只显示第一张卡（To do 最紧急一张、Done 最近一张），可按分节展开全部；从指标带严重度格钻取时展开每个分节的 To do lane；Application Detail 为同一组件的一个始终展开的分节（ADR 0024 D7 第五、六轮，Proposed） |
+| 整改看板 | 按所应用的 Application 分节（已接入按风险从高到低，未接入置底且没有 lane），不再有看板自己的 Application 选择器；每节头部为名称、负责人、To do / Overdue / Done 计数与本节的整改包下载，展开后为该 Application 的 AI 一句话与 To do、Done 两个 lane；所应用 ≤ 3 个时全部分节展开，否则只展开第一节（ADR 0024 D7 第六轮）。Due soon、Overdue 和处理中仅作为标签或工作信号；可按严重程度或负责人分组。两个 lane 默认折叠，各只显示第一张卡（To do 最紧急一张、Done 最近一张），可按分节展开全部；从指标带严重度格钻取时展开每个分节的 To do lane；Application Detail 为同一组件的一个始终展开的分节（ADR 0024 D7 第五、六轮） |
 | Finding 操作 | 打开完整详情、更新工作说明、填写预计完成时间；可对单个 Finding 或同一 Application 内选中的 Finding 生成并下载整改包；不得拖拽或手工改 To do / Done |
 | 整改完成判定 | Owner 修改代码后无需在 SSCC 重复上传材料；系统用后续有效扫描反馈结果。问题仍出现时保持 To do，确认消失后进入 Done；数据缺失、扫描失败、解析异常或 DQ 异常不能作为完成依据 |
 | 集中整改机会 | 识别多个 Application 中重复的 Rule、CVE 或组件，展示可能统一升级依赖、模板或公共配置的影响范围；具体整改由 Owner 确认 |
@@ -375,18 +378,18 @@ Application Owner 只读配置摘要并处理自己 Application 的 Finding；Da
 
 ### 6.7 Reports & Audit（`/reports`）— spec 0010
 
-**角色**：Dashboard Admin、IT Head、Security Admin；Application Owner 也可访问，只含本人负责的 Application（ADR 0027，Proposed，取代「Application Owner 不显示该导航」）。
+**角色**：Dashboard Admin、IT Head、Security Admin；Application Owner 也可访问，只含本人负责的 Application（ADR 0027，取代「Application Owner 不显示该导航」）。
 
-- 页头以「报告 / 审计」切换两个视图；两个视图都用 12 列网格、每行 8 : 4 分栏，卡片边缘对齐（ADR 0024 D10 第五轮，Proposed）。
+- 页头以「报告 / 审计」切换两个视图；两个视图都用 12 列网格、每行 8 : 4 分栏，卡片边缘对齐（ADR 0024 D10 第五轮）。
 - 报告视图顶部为页面筛选（时间、Application、负责人、严重程度、Finding State），CSV / PDF 在页头，按本页筛选导出；导出写审计，记录导出人、时间、筛选条件、角色范围和数据口径。
 - 报告视图只有一行：周期对比（本期 / 上期按严重度的 To do 构成；To do、Overdue、本期新增、本期 Done 的变化）与整改效率（整改率与人均整改耗时的本期 / 上期），
-  不显示指标带（ADR 0024 D10，布局按第五、六轮，Proposed）；导出的周期报告包含当前 To do、Critical / High / Medium / Low、Overdue、本期 Done、整改率、人均整改耗时、Application 重要程度、主要变化和待跟进事项。
-- 报告快照库移出范围（ADR 0024 D10 第六轮，Proposed，取代「每次生成报告时保存数据快照和统计口径，可按日期重新下载和比较」与第五轮的已保存快照、快照对比和「导出」快照）：
+  不显示指标带（ADR 0024 D10，布局按第五、六轮）；导出的周期报告包含当前 To do、Critical / High / Medium / Low、Overdue、本期 Done、整改率、人均整改耗时、Application 重要程度、主要变化和待跟进事项。
+- 报告快照库移出范围（ADR 0024 D10 第六轮，取代「每次生成报告时保存数据快照和统计口径，可按日期重新下载和比较」与第五轮的已保存快照、快照对比和「导出」快照）：
   不保存、不按日期重新下载报告快照；周期之间的比较由周期对比的本期 / 上期给出；导出不生成快照，提示「导出内容与当前筛选一致，已写入审计」。
 - 审计记录覆盖登录、角色切换、角色与 Application Scope 变更、Priority / 工作说明修改、整改包下载、负责人调整、报告导出、提醒发送、安全门禁审批和 Run Replay。
 - 审计视图不显示页面筛选，有自己的时间（近 7 / 14 / 30 天）、操作人、事件类型与内容筛选；事件按登录与权限、问题处理、整改包、导出、提醒、门禁与重放六类显示，
-  扫描导入结果在 Run 记录中查看；右侧「审计活动」显示每日事件数与按类型分布（ADR 0024 第五轮，Proposed）。
-- Application Owner（ADR 0027，Proposed）：报告视图的 Application / 负责人选项、数字与导出只来自本人负责的 Application；审计视图只显示 `application_id`
+  扫描导入结果在 Run 记录中查看；右侧「审计活动」显示每日事件数与按类型分布（ADR 0024 第五轮）。
+- Application Owner（ADR 0027）：报告视图的 Application / 负责人选项、数字与导出只来自本人负责的 Application；审计视图只显示 `application_id`
   属于本人范围的事件与本人执行的事件；只能筛选、查看与导出。
 
 ### 6.8 System 页（已删除，ADR 0013）
@@ -725,31 +728,33 @@ Response time，只有有效扫描确认 Done 才停止计时。
 
 | 方法 / 路径 | 用途 |
 |---|---|
-| `GET /api/config`、`GET /api/me` | 当前用户、四角色、当前视角、页面访问组合和 Application Scope |
-| `GET /api/people?q=` | Dashboard Admin 在权限门户和 Application 配置中搜索用户 |
-| `GET /api/overview` | Overview 页面筛选（时间 / Application / 负责人 / 严重程度 / 状态）；核心指标、整改率、人均整改耗时、趋势、Application List、热点、AI 风险总结和 `run_anomalies`；响应不得含 Overview Run health 或 Pipeline 状态表 |
-| `GET /api/scan-runs/groups` | Findings 的 Scan Runs 总览；按 Application 汇总 CI / CD / UAT 最近 Run 与失败原因 |
-| `GET /api/scan-runs`、`GET /api/scan-runs/{id}`、`POST /api/scan-runs/{id}/replay` | Run 列表（`conclusion` CSV、`import_state` 分类、DQ、时间、`workflow_id` 与分页）、详情、重放；路径不变 |
-| `GET /api/findings`、`GET /api/findings/{id}` | Finding 列表、筛选、排序与详情；Owner 从 Applications 调用同一详情但受 Scope 限制 |
-| `GET /api/findings/groups` | 按 Application 分组分页，接受 Finding 筛选，返回 `{ application: ApplicationPortfolioItem, matched }` |
-| `POST /api/findings/{id}/priority`、`/work-note`、`/expected-completion` | 人工记录；不得直接写 To do / Done |
-| `POST /api/findings/bulk` | 批量更新负责人、Priority、工作说明或非生命周期处理信号；不得批量写 To do / Done |
+| `GET /api/auth/config`、`POST /api/auth/login`、`POST /api/auth/logout` | 登录页配置、测试账号登录（HttpOnly Cookie 会话，失败计数与锁定）与退出（Spec 0012） |
+| `GET /api/config`、`GET /api/me`、`POST /api/me/active-role` | 当前用户、四角色、当前视角（`X-SSCC-Role` 服务端校验，切换写审计）、页面访问组合和 Application Scope |
+| `GET /api/scope` | 页面筛选可选的 Application（含接入状态）与负责人 |
+| `GET /api/people?q=` | Dashboard Admin 在 Application 配置中搜索用户 |
+| `GET /api/overview`、`GET /api/overview/risk-series` | Overview 页面筛选（时间 / Application / 负责人 / 严重程度 / 状态）；核心指标与上期、整改率、人均整改耗时、Application List、热点、AI 风险总结和 `run_anomalies`；应用风险趋势按周 / 月返回每个已接入 Application 的序列（未接入或 DQ 阻断的点为 `null`）；响应不得含 Run health 或 Pipeline 状态表 |
+| `GET /api/scan-runs/groups` | Findings 的 Scan Runs 总览；按 Application 汇总 CI / UAT / CD 最近 Run、四阶段与异常 |
+| `GET /api/scan-runs`、`GET /api/scan-runs/{id}`、`POST /api/scan-runs/{id}/replay` | Run 历史、详情（四阶段、DQ、失败阶段、影响范围、关联问题）、重放（理由必填，幂等键，写审计） |
 | `POST /api/security-gates/{id}/decision` | Dashboard Admin 安全门禁审批；理由必填，写审计，不改变 Finding State |
-| `GET/POST/DELETE /api/saved-views` | 保存视图 |
-| `GET /api/applications` | ApplicationPortfolioItem 列表 |
-| `GET /api/applications/remediation-dashboard` | Owner 当前工作概览、Application 列表、最近扫描与 CI / CD / UAT 摘要、集中整改机会；`application_id` 可重复以支持多选（ADR 0024 第五轮，Proposed）；指标为所应用 Application 的合计，看板按 Application 分节返回（ADR 0024 第六轮，Proposed） |
-| `GET /api/applications/remediation-board`、`GET /api/applications/{id}/remediation-lanes/{lane}` | 分 App 两 lane（To do / Done）看板与 lane 内风险顺序分页 |
-| `POST /api/applications/{id}/remediation-package` | 对该 Application 的单个或选中 Finding 生成整改包；生成时重新校验 Scope，记录下载人、范围与校验值 |
-| `GET/PATCH /api/applications/{id}` | Application 详情；仅 Dashboard Admin 维护名称、重要程度、Owner、Repository、Workflow、通知对象和扫描周期 |
-| `PUT /api/applications/{id}/sla-policy`、`PUT /api/applications/sla-policy` | 应用 SLA 设置：单个或批量（Dashboard Admin、IT Head、Security Admin）；`row_version`、原因必填、批量全部成功或全部失败，每个 Application 写 `application.sla_policy_changed`（ADR 0024 D13，Proposed）。第五轮评审后界面只调用批量接口；单个接口无界面入口，去留见 Spec 0011 未决（建议删除） |
+| `GET /api/findings`、`GET /api/findings/{id}` | Finding 列表、筛选、排序与详情（中文说明、证据、生命周期、Series 绑定、相关运行）；Owner 从 Applications 调用同一详情但受 Scope 限制 |
+| `GET /api/findings/groups`、`GET /api/findings/summary`、`GET /api/findings/export` | 按 Application 分组（未接入置底）；集中问题与隐患摘要；CSV 导出（防公式注入，写审计） |
+| `PATCH /api/findings/{id}` | 人工字段：Business Priority（Owner）、预计完成、工作说明、处理中；`row_version`；不得写 To do / Done |
+| `POST /api/findings/bulk` | 批量更新 Priority、预计完成、工作说明或处理中；`items` 为每个 Finding 的 `{id, row_version}`，任一过期返回 409 且全部不写入；不得批量写 To do / Done |
+| `GET /api/applications`、`GET/PATCH /api/applications/{id}` | Application 列表与详情；仅 Dashboard Admin 维护名称、重要程度、通知对象和扫描周期 |
+| `GET /api/applications/remediation-dashboard` | 所应用 Application（`application_id` 可重复）的合计指标、按 Application 分节的看板头、应用列表、集中整改机会 |
+| `GET /api/applications/{id}/remediation-board`、`GET /api/applications/{id}/remediation-lanes/{lane}`、`GET /api/applications/{id}/risk-summary` | 一节看板：AI 一句话与引用、To do / Done 两 lane |
+| `POST /api/applications/{id}/remediation-package`、`GET /api/applications/{id}/remediation-packages/{pid}/download` | 对该 Application 选中的 To do Finding 生成整改包（ZIP + SHA-256 清单）；生成与下载重新校验 Scope 并写审计 |
+| `GET /api/applications/sla-policy/preview`、`PUT /api/applications/sla-policy` | 应用 SLA 设置，只有批量接口（Dashboard Admin、IT Head、Security Admin）：预览不写入；提交需 `row_version` 与原因，全部成功或全部失败，重算 To do 到期日，每个 Application 写 `application.sla_policy_changed`（ADR 0024 D13） |
 | `PUT /api/applications/{id}/owners` | `{ row_version, owner_oids }` 指定 1–2 位 Owner（仅 Dashboard Admin）；404 / 403 / 422 / 409；审计 `application.owners_changed` |
-| `GET /api/reports`、`GET /api/reports/{key}` | 报表与导出；报告视图的周期对比与整改效率；导出写审计、不生成快照（ADR 0024 第六轮，Proposed，取代第五轮的已保存快照与「导出」快照）；Application Owner 按其 Scope 过滤，范围外 `application_id` 返回 404（ADR 0027，Proposed） |
-| `GET /api/audit-events` | 审计查询；按时间、操作人、事件类型（六类）与内容筛选，返回每日与按类型计数（ADR 0024 第五轮，Proposed）；Application Owner 只返回本人 Application 的事件与本人执行的事件（ADR 0027，Proposed） |
-| `GET /api/system/health` | 平台健康检查；不形成 Overview Run health 或 Pipeline 状态模块 |
+| `POST /api/applications/{id}/onboarding/complete`、`/onboarding/reopen` | Dashboard Admin 置为已接入 / 退回未接入（ADR 0025），写审计 |
+| `GET /api/reports`、`GET /api/reports/export` | 报告视图的周期对比与整改效率；CSV / PDF 导出写审计、不生成快照；Application Owner 按其 Scope 过滤，范围外 `application_id` 返回 404（ADR 0027） |
+| `GET /api/audit-events` | 审计查询；按时间、操作人、事件类型（六类）与内容筛选，返回每日与按类型计数；Application Owner 只返回本人 Application 的事件与本人执行的事件（ADR 0027） |
+| `GET /api/gateway/users`、`POST /api/gateway/users`、`PUT /api/gateway/users/{oid}/access` | 权限门户（Dashboard Admin）：用户列表、添加用户、角色 / 页面组合 / Application Scope；`row_version`，写审计 |
+| `GET /api/system/health` | 平台健康检查（Dashboard Admin）；不形成 Overview Run health 或 Pipeline 状态模块 |
 | `POST /api/webhooks/github` | Webhook（本地关闭） |
 | `GET /health/live`、`GET /health/ready` | 健康检查 |
 
-已删除或按 spec 0008 退役（返回 404）：`POST /api/findings/{id}/assign`、`/transition`、`/retest`、bulk `assign` / `retest`、`/api/admin/sync-status`、
+已删除或按 spec 0008 / 0011 退役（返回 404）：`POST /api/findings/{id}/assign`、`/transition`、`/retest`、`/priority`、`/work-note`、`/expected-completion`（由 `PATCH /api/findings/{id}` 取代）、bulk `assign` / `retest`、`/api/saved-views`、单个 Application 的 `PUT /api/applications/{id}/sla-policy`、`/api/admin/sync-status`、
 `/api/admin/sync`、`/api/admin/jobs`、`/api/admin/jobs/{id}/retry`、`/api/admin/backup`、`/api/admin/audit-chain`、
 `/api/admin/holidays`。审计链校验改用 CLI `verify-audit-chain`（Worker 每日自动执行）。
 
@@ -832,7 +837,7 @@ Critical / High / Medium / Low、Due soon、Overdue、整改率、人均整改�
 | R4 | Overview 范围 | 只显示问题、整改、趋势、Application、热点、AI 总结与运行异常；不显示 Run health 表或 CI / CD / UAT Pipeline 状态 |
 | R5 | 无法映射 Owner 的应用 | 标记 `owner_migration_required`，仅管理员处理；active / official 应用全部处理前不执行 Schema 清理 |
 | R6 | 公司假期维护 | 现有数据与内置香港日历保留，不提供产品内维护入口（G14） |
-| R7 | Reports & Audit | 仅 Dashboard Admin、IT Head、Security Admin；周期报告、快照、导出和审计记录（ADR 0027 Proposed：Application Owner 亦可访问本人 Application；ADR 0024 第六轮 Proposed：报告快照库移出范围） |
+| R7 | Reports & Audit | Dashboard Admin、IT Head、Security Admin；Application Owner 仅本人 Application（ADR 0027）；周期报告、导出和审计记录（报告快照库按 ADR 0024 第六轮移出范围） |
 | R8 | SSCC 与工程任务系统边界 | 不判断 PR / commit / Work Item 是否修复问题；Evidence 可展示但不驱动状态；GitHub 只读且不需要 PR 自动关联（ADR 0020） |
 | R9 | 状态模型 | Finding 只有 To do / Done 两态；没有独立 Review / In progress / Verifying 状态轴（ADR 0020） |
 | R10 | 自动 Done | 任一 active Series Binding 最新有效快照仍出现即 To do；所有 active、曾发现该 Fingerprint 的 Series 都有更新且有效的 absent 快照才 Done |
@@ -891,7 +896,7 @@ Reports & Audit）与详情钻取可用；SLA、审批、证据、To do / Done �
 4. Overview 的运行异常提示只显示失败、长期未运行、解析失败或结果不完整，并可进入授权范围内的 Run 详情。
 5. Findings 保留 Finding 列表、筛选排序、允许的人工字段和批量更新，并包含 Scan Runs 总览、四阶段处理状态、Run Detail 与 Replay；不显示整改包入口。
 6. Applications 只对 Dashboard Admin 和 Owner 可见；Owner 只见自己 Application，列表可显示最近扫描和 CI / CD / UAT 摘要，并在本页或 Application Detail 使用整改包和查看整改完成反馈。
-7. Reports & Audit 对 Dashboard Admin、IT Head、Security Admin 可见，并对 Application Owner 开放本人 Application 的报告与审计（ADR 0027，Proposed）；报告视图不显示指标带，导出与报告视图筛选、审计 Scope 和页面一致；报告 / 审计两个视图按 8 : 4 网格对齐（ADR 0024 第五轮，Proposed）；报告视图没有快照库，导出只写审计（ADR 0024 第六轮，Proposed）。
+7. Reports & Audit 对 Dashboard Admin、IT Head、Security Admin 可见，并对 Application Owner 开放本人 Application 的报告与审计（ADR 0027）；报告视图不显示指标带，导出与报告视图筛选、审计 Scope 和页面一致；报告 / 审计两个视图按 8 : 4 网格对齐（ADR 0024 第五轮）；报告视图没有快照库，导出只写审计（ADR 0024 第六轮）。
 8. Dashboard Admin 可在独立 Auth Gateway 管理角色 / 页面组合，并在 Applications 管理 Application / Owner / Workflow 配置；所有变更写审计。
 
 ### 16.4 整改与报告功能（spec 0010）

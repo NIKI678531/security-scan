@@ -15,6 +15,7 @@ dependencies = [
   "pyjwt[crypto]>=2.8",
   "reportlab>=4.2",
   "tzdata>=2024.1",
+  "argon2-cffi>=23.1",
 ]
 
 [project.optional-dependencies]
@@ -32,8 +33,10 @@ dev = [
 ]
 
 [project.scripts]
+sscc-api = "sscc.main:main"
 sscc-worker = "sscc.worker:main"
 sscc-seed = "sscc.seed:main"
+sscc-auth = "sscc.auth_cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -59,6 +62,10 @@ ignore = ["S101", "B008", "PTH123", "S311", "UP046", "UP047"]
 "tests/**" = ["S105", "S106", "S108"]
 "migrations/**" = ["E501", "S608", "W291"]
 "sscc/samples.py" = ["E501"]
+"sscc/seed.py" = ["E501"]
+"sscc/analytics/narrative.py" = ["E501"]
+"sscc/applications/packages.py" = ["E501"]
+"sscc/knowledge/kb.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

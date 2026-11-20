@@ -1,431 +1,284 @@
+// Application Detail (Spec 0010): one always-open board section, KPIs, facts, opportunities and run history;
+// Dashboard Admin configures name, importance, Owners, notifications and scan cadence (audited, row_version).
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { useApplication, useUpdateApplication } from "../api/hooks";
-import type { ApplicationDetailOut, ApplicationUpdate, OwnerOut } from "../api/types";
-import { DqBadge, FreshnessBadge } from "../components/Badges";
-import { StatTile } from "../components/charts/Bars";
-import { ChartCard } from "../components/charts/ChartCard";
-import { HeatMatrix } from "../components/charts/HeatMatrix";
-import { TrendChart, TrendTable, type Series } from "../components/charts/TrendChart";
-import { FormDialog } from "../components/Dialog";
-import { PageHeader } from "../components/Layout";
-import { OwnerEditor } from "../components/OwnerEditor";
-import { OwnerList } from "../components/Portfolio";
-import { BlockSkeleton, EmptyState, ErrorState } from "../components/States";
-import { useToast } from "../components/toastContext";
-import { useAccess } from "../lib/access";
-import { fmtDateTime, fmtInt, fmtPct, fmtRelative } from "../lib/format";
-import { applicationBoardLink, workflowRunMonitoringLink } from "../lib/links";
-import { envTypeLabel, humanize } from "../lib/vocab";
+import { ApiError } from "../api/client";
+import { useAppDetail, usePatchApp } from "../api/hooks";
+import type { AppDetail, AppHeader, BoardCard } from "../api/types";
+import { PIPELINES } from "../api/types";
+import { Icon } from "../components/Icon";
+import { NarrativeProvider } from "../components/Narrative";
+import { Modal } from "../components/Overlays";
+import { useToast } from "../components/toast";
+import { EmptyState, Fact, PageHead } from "../components/ui";
+import { useI18n, type MessageKey } from "../i18n";
+import { fmtDate, fmtDateTime, fmtPct } from "../lib/format";
+import { NotFoundBody } from "./FindingDetailPage";
+import { BoardCardView, type BoardFilter } from "./applications/Board";
+import { OpportunitiesCard, PackageModal } from "./applications/Parts";
+import { allSevs } from "./applications/boardState";
+import { OwnerModal } from "./findings/Modals";
+import { RunStatusTag, Stages } from "./findings/RunsCard";
+
+function cadence(t: (k: MessageKey) => string, hours: number | null): string {
+  const h = hours ?? 24;
+  return h >= 168 ? t("cad.week") : h >= 72 ? t("cad.3d") : t("cad.day");
+}
 
 export default function ApplicationDetailPage() {
   const { id = "" } = useParams();
-  const app = useApplication(id);
-  const [editing, setEditing] = useState(false);
-
-  if (app.isPending)
-    return (
-      <div className="page">
-        <BlockSkeleton height={320} />
-      </div>
-    );
-  if (app.isError)
-    return (
-      <div className="page">
-        <PageHeader title="Application" crumbs={[{ label: "Applications", to: "/applications" }, { label: id }]} />
-        <div className="card">
-          <ErrorState error={app.error} onRetry={() => void app.refetch()} />
-        </div>
-      </div>
-    );
-
-  const a = app.data;
-  const scope = { application_id: a.id };
-  const periods = a.trend.map((t) => t.period_start);
-  const series: Series[] = [
-    { key: "new", label: "New", color: "var(--series-1)", values: a.trend.map((t) => t.new) },
-    { key: "closed", label: "Closed", color: "var(--series-2)", values: a.trend.map((t) => t.closed) },
-    { key: "reopened", label: "Reopened", color: "var(--series-3)", values: a.trend.map((t) => t.reopened) },
-  ];
-  const progress = a.progress_30d;
-
-  return (
-    <div className="page">
-      <PageHeader
-        crumbs={[{ label: "Applications", to: "/applications" }, { label: a.name }]}
-        title={a.name}
-        badges={
-          <>
-            <span className="tag mono">{a.id}</span>
-            <span className={`chip chip--${a.status === "active" ? "good" : a.status === "retired" ? "muted" : "warn"}`}>{humanize(a.status)}</span>
-            {a.tracking_mode === "dry_run" && (
-              <span className="tag" title="Dry run: results are not counted in official KPIs">
-                DRY RUN
-              </span>
-            )}
-            <FreshnessBadge value={a.scans.freshness} />
-          </>
-        }
-        actions={
-          <>
-            <Link className="btn" to={applicationBoardLink(a.id)}>
-              Open findings
-            </Link>
-            {a.can_edit && (
-              <button type="button" className="btn btn--primary" onClick={() => setEditing(true)}>
-                Edit…
-              </button>
-            )}
-          </>
-        }
-      />
-
-      <section className="stats" aria-label="Key indicators">
-        <StatTile
-          label="30 d progress"
-          value={fmtPct(progress.rate, 0)}
-          context={progress.rate === null ? undefined : `${fmtInt(progress.completed)} of ${fmtInt(progress.total)} closed`}
-        />
-        <StatTile label="Open critical" glyph="◆" tone={a.open_critical ? "critical" : undefined} value={fmtInt(a.open_critical)} to={applicationBoardLink(a.id, { priority: "critical" })} />
-        <StatTile label="Open high" glyph="▲" tone={a.open_high ? "high" : undefined} value={fmtInt(a.open_high)} to={applicationBoardLink(a.id, { priority: "high" })} />
-        <StatTile label="Open medium" glyph="●" value={fmtInt(a.open_medium)} to={applicationBoardLink(a.id, { priority: "medium" })} />
-        <StatTile label="Backlog" value={fmtInt(a.backlog)} to={applicationBoardLink(a.id)} />
-        <StatTile label="Overdue" glyph="!" tone={a.overdue ? "bad" : undefined} value={fmtInt(a.overdue)} to={applicationBoardLink(a.id, { sla_state: "overdue" })} />
-        <StatTile
-          label="SLA met"
-          value={fmtPct(a.sla.rate)}
-          context={a.sla.total ? `${fmtInt(a.sla.met)} of ${fmtInt(a.sla.total)} · 90 d` : undefined}
-        />
-        <StatTile label="Closed 30 d" value={fmtInt(a.closed_30d)} />
-      </section>
-
-      <div className="grid grid-wide-narrow">
-        <ChartCard title="Risk trend" table={<TrendTable periods={periods} series={series} />}>
-          <TrendChart periods={periods} series={series} ariaLabel={`${a.name}: weekly new, closed and reopened findings`} />
-        </ChartCard>
-        <ChartCard title="Priority × status">
-          <HeatMatrix cells={a.matrix} linkFor={(priority, status) => applicationBoardLink(a.id, { ...scope, priority, status })} />
-        </ChartCard>
-      </div>
-
-      <section className="card" aria-label="Required workflow coverage">
-        <div className="card__header">
-          <h2 className="card__title">Workflow coverage</h2>
-        </div>
-        {a.workflows.length === 0 ? (
-          <EmptyState title="No workflows registered" />
-        ) : (
-          <div className="table-wrap table-wrap--auto">
-            <table className="dt">
-              <thead>
-                <tr>
-                  <th>Workflow</th>
-                  <th className="col-opt">Repository</th>
-                  <th>Required</th>
-                  <th className="num col-opt">Cadence</th>
-                  <th>Last run</th>
-                  <th>Last import</th>
-                  <th>Data quality</th>
-                  <th>Freshness</th>
-                </tr>
-              </thead>
-              <tbody>
-                {a.workflows.map((w) => (
-                  <tr key={w.workflow_id}>
-                    <td>
-                      <Link to={workflowRunMonitoringLink(a.id, w.workflow_id)} className="cell-title">
-                        {w.name}
-                      </Link>
-                      {w.environment && <span className="sub">Environment: {w.environment}</span>}
-                    </td>
-                    <td className="col-opt muted">{w.repository}</td>
-                    <td>{w.required ? "Required" : <span className="muted">Optional</span>}</td>
-                    <td className="num col-opt">{w.expected_cadence_hours ? `${w.expected_cadence_hours} h` : "—"}</td>
-                    <td className="tabular nowrap" title={`${fmtDateTime(w.last_run_at)} HKT`}>
-                      {w.last_run_at ? fmtRelative(w.last_run_at) : "never"}
-                      {w.last_run_conclusion && <span className="sub">{humanize(w.last_run_conclusion)}</span>}
-                    </td>
-                    <td className="tabular nowrap" title={`${fmtDateTime(w.last_import_at)} HKT`}>
-                      {w.last_import_at ? fmtRelative(w.last_import_at) : "never"}
-                    </td>
-                    <td>{w.last_dq_status ? <DqBadge value={w.last_dq_status} /> : <span className="muted">—</span>}</td>
-                    <td>
-                      <FreshnessBadge value={w.freshness} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <div className="grid grid-3">
-        <section className="card" aria-label="People">
-          <div className="card__header">
-            <h2 className="card__title">People</h2>
-          </div>
-          <div className="card__body">
-            <dl className="kv">
-              <dt>Owners</dt>
-              <dd>
-                {a.can_manage_owners ? <OwnerEditor app={a} /> : <Owners owners={a.owners} required={a.owner_migration_required} />}
-              </dd>
-              <dt>Escalation</dt>
-              <dd>
-                <Person name={a.escalation_contact} email={a.escalation_contact_email} />
-              </dd>
-            </dl>
-          </div>
-        </section>
-        <section className="card" aria-label="Configuration">
-          <div className="card__header">
-            <h2 className="card__title">Repositories & environments</h2>
-          </div>
-          <div className="card__body stack">
-            <div>
-              <h3 className="section-title">Repositories</h3>
-              {a.repositories.length === 0 ? (
-                <p className="muted">None</p>
-              ) : (
-                <ul className="plain-list">
-                  {a.repositories.map((r) => (
-                    <li key={r.id}>
-                      <span className="mono">{r.full_name}</span> <span className="muted">· default {r.default_branch}</span>
-                      {!r.active && <span className="tag tag--inline">INACTIVE</span>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div>
-              <h3 className="section-title">Environments</h3>
-              {a.environments.length === 0 ? (
-                <p className="muted">None</p>
-              ) : (
-                <ul className="plain-list">
-                  {a.environments.map((e) => (
-                    <li key={e.id}>
-                      {e.name} <span className="muted">· {envTypeLabel(e.type)}</span>
-                      {!e.active && <span className="tag tag--inline">INACTIVE</span>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </section>
-        <section className="card" aria-label="Details and policy">
-          <div className="card__header">
-            <h2 className="card__title">Details & policy</h2>
-          </div>
-          <div className="card__body">
-            <dl className="kv">
-              <dt>Description</dt>
-              <dd>{a.description ?? <span className="muted">—</span>}</dd>
-              <dt>SLA tier</dt>
-              <dd>{humanize(a.sla_tier)}</dd>
-              <dt>Tracking</dt>
-              <dd>{a.tracking_mode === "official" ? "Official" : "Dry run"}</dd>
-              <dt>Teams channel</dt>
-              <dd>{a.teams_channel_configured ? "Configured" : <span className="muted">Not configured</span>}</dd>
-              <dt>Email</dt>
-              <dd>{a.notify_emails.length ? a.notify_emails.join(", ") : <span className="muted">None</span>}</dd>
-              <dt>Auditor group</dt>
-              <dd className="mono text-xs">{a.auditor_group_id ?? "—"}</dd>
-              <dt>Onboarded</dt>
-              <dd className="num">{fmtDateTime(a.onboarded_at)}</dd>
-            </dl>
-          </div>
-        </section>
-      </div>
-
-      <section className="card" aria-label="Recent activity">
-        <div className="card__header">
-          <h2 className="card__title">Recent activity</h2>
-          <span className="spacer" />
-          <Link className="btn btn--sm btn--ghost" to={`/reports?tab=audit&application_id=${encodeURIComponent(a.id)}`}>
-            Full audit log
-          </Link>
-        </div>
-        {a.recent_activity.length === 0 ? (
-          <EmptyState title="No recent activity" />
-        ) : (
-          <div className="table-wrap table-wrap--auto">
-            <table className="dt dt--compact">
-              <thead>
-                <tr>
-                  <th>When (HKT)</th>
-                  <th>Actor</th>
-                  <th>Action</th>
-                  <th>Target</th>
-                </tr>
-              </thead>
-              <tbody>
-                {a.recent_activity.map((e) => (
-                  <tr key={e.id}>
-                    <td className="tabular nowrap">{fmtDateTime(e.created_at)}</td>
-                    <td className="nowrap">{e.actor_name}</td>
-                    <td>
-                      <code>{e.action}</code>
-                    </td>
-                    <td className="nowrap">
-                      {e.target_type === "finding" && e.target_id ? (
-                        <Link to={`/findings/${e.target_id}`}>{`F-${e.target_id.padStart(6, "0")}`}</Link>
-                      ) : (
-                        `${humanize(e.target_type)} ${e.target_id ?? ""}`
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {editing && <EditDialog app={a} onClose={() => setEditing(false)} />}
-    </div>
-  );
+  const query = useAppDetail(id);
+  if (query.isError && !query.data) return <NotFoundBody />;
+  if (!query.data) return <div className="page" aria-busy="true" />;
+  return <Body a={query.data} />;
 }
 
-function Owners({ owners, required }: { owners: OwnerOut[]; required: boolean }) {
-  if (owners.length === 0 || required) return <OwnerList owners={owners} required={required} />;
-  return (
-    <ul className="plain-list">
-      {owners.map((o) => (
-        <li key={o.oid}>
-          <Person name={o.name} email={o.email} />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Person({ name, email }: { name: string | null; email: string | null }) {
-  if (!name) return <span className="muted">Not set</span>;
-  return (
+function Body({ a }: { a: AppDetail }) {
+  const { t, lang } = useI18n();
+  const [configure, setConfigure] = useState(false);
+  const [owners, setOwners] = useState(false);
+  const [filter, setFilter] = useState<BoardFilter>({ sevs: allSevs(true), overdue: false });
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [todoOpen, setTodoOpen] = useState(false);
+  const [pkg, setPkg] = useState<{ app: AppHeader; cards: BoardCard[] } | null>(null);
+  const onboarded = a.onboarding_status === "onboarded";
+  const actions = a.permissions.configure ? (
     <>
-      {name}
-      {email && <span className="person__email">{email}</span>}
+      <button className="btn" type="button" onClick={() => setOwners(true)}>
+        <Icon name="users" />
+        {t("ad.owners")}
+      </button>
+      <button className="btn" type="button" onClick={() => setConfigure(true)}>
+        {t("ad.configure")}
+      </button>
     </>
+  ) : null;
+  const crumbs = [{ label: t("page.applications"), to: "/applications" }, { label: a.name }];
+  const facts = (
+    <section className="card" aria-labelledby="afTitle">
+      <div className="card__head">
+        <h2 id="afTitle">{t("ad.facts")}</h2>
+      </div>
+      <dl className="facts">
+        <Fact label={t("ad.importance")}>{t(`imp.${a.importance as "critical" | "high" | "medium"}`)}</Fact>
+        <Fact label={t("ad.owners")}>{a.owners.map((o) => o.name).join(", ") || "—"}</Fact>
+        <Fact label={t("ad.repo")}>
+          <span className="mono">{a.repository ?? "—"}</span>
+        </Fact>
+        <Fact label={t("ad.onboarded")}>{onboarded ? fmtDate(a.onboarded_at, lang) : <span className="tag">{t("ad.notOnboarded")}</span>}</Fact>
+        {onboarded
+          ? PIPELINES.map((p) => {
+              const wf = a.workflows[p];
+              return wf ? (
+                <Fact key={p} label={p.toUpperCase()}>
+                  {wf.name} <span className="faint">· {cadence(t, wf.cadence_hours)}</span>
+                </Fact>
+              ) : null;
+            })
+          : null}
+      </dl>
+    </section>
+  );
+
+  if (!onboarded)
+    return (
+      <div className="page">
+        <PageHead title={a.name} crumbs={crumbs} actions={actions} />
+        {facts}
+        <section className="card">
+          <EmptyState title={t("board.pending")} icon="plug" />
+        </section>
+        {configure ? <ConfigureModal app={a} onClose={() => setConfigure(false)} /> : null}
+        {owners ? <OwnerModal app={a} onClose={() => setOwners(false)} /> : null}
+      </div>
+    );
+
+  const k = a.kpis;
+  return (
+    <NarrativeProvider value={{ openApp: () => undefined, drill: () => undefined }}>
+      <div className="page">
+        <PageHead title={a.name} crumbs={crumbs} actions={actions} />
+        <BoardCardView
+          sections={[{ application: a, onboarded: true, counts: a.metrics ? { to_do: a.metrics.to_do, overdue: a.metrics.overdue, done_in_period: a.metrics.done_in_period } : null, score: 0 }]}
+          sevCounts={{ critical: a.metrics?.critical ?? 0, high: a.metrics?.high ?? 0, medium: a.metrics?.medium ?? 0, low: a.metrics?.low ?? 0 }}
+          fixed
+          params={{}}
+          state="all"
+          filter={filter}
+          onFilter={setFilter}
+          selected={selected}
+          onSelect={(ids, on) =>
+            setSelected((s) => {
+              const next = new Set(s);
+              ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+              return next;
+            })
+          }
+          onPackage={(app, cards) => (a.permissions.package ? setPkg({ app, cards }) : undefined)}
+          open={{ [a.id]: true }}
+          onOpen={() => undefined}
+          todoOpen={{ [a.id]: todoOpen }}
+          onTodoOpen={(_, on) => setTodoOpen(on)}
+          scopedPeriod={false}
+        />
+        <section className="card kpis kpis--4" aria-label="KPI">
+          {[
+            { label: t("kpi.todo"), value: k ? k.to_do : "—" },
+            { label: t("kpi.done"), value: k ? k.done_in_period : "—" },
+            { label: t("kpi.overdue"), value: k ? k.overdue : "—" },
+            { label: t("kpi.rate"), value: k ? fmtPct(k.remediation_rate.rate) : "—", foot: k ? `${k.remediation_rate.done} / ${k.remediation_rate.denominator}` : "", title: t("kpi.rateTitle") },
+          ].map((c) => (
+            <div className="kpi" key={c.label} title={c.title}>
+              <span className="kpi__label">{c.label}</span>
+              <span className="kpi__value">{c.value}</span>
+              <span className="kpi__foot">{c.foot ? <span className="num">{c.foot}</span> : null}</span>
+            </div>
+          ))}
+        </section>
+        <div className="grid-2">
+          {facts}
+          <OpportunitiesCard items={a.opportunities} />
+        </div>
+        <section className="card" aria-labelledby="ahTitle">
+          <div className="card__head">
+            <h2 id="ahTitle">{t("ad.history")}</h2>
+          </div>
+          <div className="card__body card__body--flush">
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>{t("rd.id")}</th>
+                    <th>{t("rd.wf")}</th>
+                    <th>{t("rd.time")}</th>
+                    <th>{t("rd.stages")}</th>
+                    <th>{t("rd.dq")}</th>
+                    <th className="r">{t("rd.counts")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {a.history.map((r) => {
+                    const counted = r.results !== null;
+                    return (
+                      <tr key={r.id}>
+                        <td>
+                          <Link className="mono" to={`/findings/runs/${r.id}`}>
+                            {r.label}
+                          </Link>
+                        </td>
+                        <td>{`${r.pipeline.toUpperCase()} · ${r.workflow}`}</td>
+                        <td className="num muted">{fmtDateTime(r.completed_at, lang)}</td>
+                        <td>
+                          <Stages stages={r.stages} />
+                        </td>
+                        <td>
+                          <RunStatusTag run={{ status: r.conclusion === "failure" && !counted ? "failed" : "ok", counted, dq_status: r.dq_status }} />
+                        </td>
+                        <td className="r num">{counted ? r.results : t("sr.notCounted")}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+      {configure ? <ConfigureModal app={a} onClose={() => setConfigure(false)} /> : null}
+      {owners ? <OwnerModal app={a} onClose={() => setOwners(false)} /> : null}
+      {pkg ? (
+        <PackageModal
+          app={pkg.app}
+          items={pkg.cards}
+          filters={{ source: "application_detail" }}
+          onClose={() => setPkg(null)}
+          onDone={() => {
+            setSelected(new Set());
+            setPkg(null);
+          }}
+        />
+      ) : null}
+    </NarrativeProvider>
   );
 }
 
-type EditForm = {
-  name: string;
-  description: string;
-  escalation_contact: string;
-  escalation_contact_email: string;
-  notify_emails: string;
-  status: NonNullable<ApplicationUpdate["status"]>;
-  tracking_mode: NonNullable<ApplicationUpdate["tracking_mode"]>;
-  sla_tier: string;
-  auditor_group_id: string;
-};
-
-function EditDialog({ app, onClose }: { app: ApplicationDetailOut; onClose: () => void }) {
-  const update = useUpdateApplication(app.id);
+function ConfigureModal({ app, onClose }: { app: AppDetail; onClose: () => void }) {
+  const { t } = useI18n();
   const toast = useToast();
-  const { isAdmin } = useAccess();
-  const [form, setForm] = useState<EditForm>({
-    name: app.name,
-    description: app.description ?? "",
-    escalation_contact: app.escalation_contact ?? "",
-    escalation_contact_email: app.escalation_contact_email ?? "",
-    notify_emails: app.notify_emails.join(", "),
-    status: app.status as EditForm["status"],
-    tracking_mode: app.tracking_mode as EditForm["tracking_mode"],
-    sla_tier: app.sla_tier,
-    auditor_group_id: app.auditor_group_id ?? "",
-  });
-  const set = (key: keyof EditForm) => (e: { target: { value: string } }) => setForm((prev) => ({ ...prev, [key]: e.target.value }));
-
-  const submit = () => {
-    const emails = form.notify_emails
-      .split(/[,;\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const body: ApplicationUpdate = {
-      row_version: app.row_version,
-      name: form.name.trim(),
-      description: form.description || null,
-      escalation_contact: form.escalation_contact || null,
-      escalation_contact_email: form.escalation_contact_email || null,
-      notify_emails: emails,
-    };
-    if (isAdmin) {
-      body.status = form.status;
-      body.tracking_mode = form.tracking_mode;
-      body.sla_tier = form.sla_tier;
-      body.auditor_group_id = form.auditor_group_id || null;
-    }
-    update.mutate(body, {
-      onSuccess: () => {
-        toast("Application updated");
-        onClose();
-      },
-    });
-  };
-
-  const text = (key: keyof EditForm, label: string, type = "text") => (
-    <div className="field">
-      <label htmlFor={`app-${key}`}>{label}</label>
-      <input id={`app-${key}`} className="input" type={type} value={form[key]} maxLength={320} onChange={set(key)} />
-    </div>
+  const patch = usePatchApp(app.id);
+  const [name, setName] = useState(app.name);
+  const [importance, setImportance] = useState(app.importance);
+  const [emails, setEmails] = useState(app.notify_emails.join(", "));
+  const [cad, setCad] = useState<Record<string, string>>(
+    Object.fromEntries(PIPELINES.filter((p) => app.workflows[p]).map((p) => [p, String(app.workflows[p]?.cadence_hours ?? 24)])),
   );
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setError(null);
+    const cadence_hours = Object.fromEntries(Object.entries(cad).map(([k, v]) => [k, Number(v)]));
+    if (Object.values(cadence_hours).some((v) => !Number.isInteger(v) || v < 1 || v > 1440)) return setError(t("cfg.badCadence"));
+    try {
+      await patch.mutateAsync({
+        row_version: app.row_version,
+        name: name.trim() || app.name,
+        importance,
+        notify_emails: emails.split(",").map((e) => e.trim()).filter(Boolean),
+        cadence_hours,
+      });
+      toast(t("save"), app.name);
+      onClose();
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 409 ? t("own.conflict") : e instanceof Error ? e.message : String(e));
+    }
+  }
 
   return (
-    <FormDialog
-      open
-      wide
-      title={`Edit ${app.name}`}
-      onClose={() => {
-        update.reset();
-        onClose();
-      }}
-      onSubmit={submit}
-      submitLabel="Save changes"
-      submitDisabled={!form.name.trim()}
-      busy={update.isPending}
-      error={update.error}
+    <Modal
+      title={t("ad.configure")}
+      sub={app.name}
+      onClose={onClose}
+      foot={
+        <>
+          <button className="btn" type="button" onClick={onClose}>
+            {t("cancel")}
+          </button>
+          <button className="btn btn--primary" type="button" disabled={patch.isPending} onClick={() => void save()}>
+            {t("save")}
+          </button>
+        </>
+      }
     >
-      <div className="grid grid-2">
-        {text("name", "Name")}
-        {text("description", "Description")}
-        {text("escalation_contact", "Escalation contact")}
-        {text("escalation_contact_email", "Escalation email", "email")}
+      <div className="field">
+        <label htmlFor="cfName">{t("f.app")}</label>
+        <input className="input" id="cfName" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
       <div className="field">
-        <label htmlFor="app-notify">Notification emails</label>
-        <input id="app-notify" className="input" value={form.notify_emails} onChange={set("notify_emails")} />
-        <div className="field__hint">Comma separated, up to 20.</div>
+        <label htmlFor="cfImp">{t("ad.importance")}</label>
+        <select className="select" id="cfImp" value={importance} onChange={(e) => setImportance(e.target.value)}>
+          {(["critical", "high", "medium"] as const).map((x) => (
+            <option key={x} value={x}>
+              {t(`imp.${x}`)}
+            </option>
+          ))}
+        </select>
       </div>
-      {isAdmin && (
-        <>
-          <div className="section-title">Security Admin</div>
-          <div className="grid grid-2">
-            <div className="field">
-              <label htmlFor="app-status">Status</label>
-              <select id="app-status" className="select" value={form.status} onChange={set("status")}>
-                <option value="onboarding">Onboarding</option>
-                <option value="active">Active</option>
-                <option value="retired">Retired</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="app-tracking">Tracking</label>
-              <select id="app-tracking" className="select" value={form.tracking_mode} onChange={set("tracking_mode")}>
-                <option value="dry_run">Dry run (not counted)</option>
-                <option value="official">Official</option>
-              </select>
-            </div>
-            {text("sla_tier", "SLA tier")}
-            {text("auditor_group_id", "Auditor Entra group ID")}
-          </div>
-        </>
-      )}
-    </FormDialog>
+      <div className="field">
+        <label htmlFor="cfMail">{t("cfg.notify")}</label>
+        <input className="input" id="cfMail" value={emails} onChange={(e) => setEmails(e.target.value)} />
+      </div>
+      {Object.keys(cad).map((p) => (
+        <div className="field" key={p}>
+          <label htmlFor={`cfCad-${p}`}>{t("cfg.cadence", { p: p.toUpperCase() })}</label>
+          <input className="input input--num" type="number" min={1} max={1440} id={`cfCad-${p}`} value={cad[p]} onChange={(e) => setCad((c) => ({ ...c, [p]: e.target.value }))} />
+        </div>
+      ))}
+      {error ? (
+        <span className="field__error" role="alert">
+          {error}
+        </span>
+      ) : null}
+    </Modal>
   );
 }

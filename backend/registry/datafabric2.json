@@ -4,9 +4,9 @@
     {
       "id": "datafabric2",
       "name": "DataFabric 2",
-      "status": "onboarding",
+      "status": "active",
       "tracking_mode": "dry_run",
-      "_verify_tracking": "Switch to official after the dry run and Owner sign-off (plan 22 steps 7-9).",
+      "_verify_tracking": "Dashboard Admin completes onboarding (ADR 0025) after the dry run and Owner sign-off; that sets onboarding_status=onboarded and tracking_mode=official.",
       "description": "Enterprise data platform (svr + web services).",
       "owners": [
         {
@@ -16,9 +16,6 @@
         }
       ],
       "_owners_note": "1-2 Application Owners (ADR 0014). They are accountable for remediation and get the Owner role for this application.",
-      "escalation_contact": "<escalation contact>",
-      "escalation_contact_email": "<escalation@csopasset.com>",
-      "sla_tier": "standard",
       "notify_emails": [],
       "environments": [
         {
@@ -44,7 +41,10 @@
               "_triggers": "push and pull_request to main (paths-ignore **/*.md), workflow_dispatch (also dispatched by the CD pipeline)",
               "expected_cadence_hours": 168,
               "required": true,
-              "expected_artifacts": ["ci-security-reports-package"]
+              "expected_artifacts": [
+                "ci-security-reports-package"
+              ],
+              "pipeline": "ci"
             },
             {
               "github_workflow_id": 363877354,
@@ -55,12 +55,37 @@
               "required": true,
               "environment": "UAT",
               "expected_artifacts": [
-                {"pattern": "ci-static-security-reports", "role": "copy", "source": "CI Security Build Pipeline"},
-                {"pattern": "dynamic-security-report", "required_when_jobs": ["UAT Dynamic Security Baseline*", "Pre-UAT DAST Baseline Summary*"]},
-                {"pattern": "penetration-test-report", "required_when_jobs": ["UAT Penetration Review (Claude Code)*", "Claude Code Penetration Review Summary*"]},
-                {"pattern": "*-fallback-dast-report", "role": "copy", "source": "dynamic-security-report (consolidated)"},
-                {"pattern": "*-fallback-claude-reviewed", "role": "copy", "source": "penetration-test-report (consolidated)"}
-              ]
+                {
+                  "pattern": "ci-static-security-reports",
+                  "role": "copy",
+                  "source": "CI Security Build Pipeline"
+                },
+                {
+                  "pattern": "dynamic-security-report",
+                  "required_when_jobs": [
+                    "UAT Dynamic Security Baseline*",
+                    "Pre-UAT DAST Baseline Summary*"
+                  ]
+                },
+                {
+                  "pattern": "penetration-test-report",
+                  "required_when_jobs": [
+                    "UAT Penetration Review (Claude Code)*",
+                    "Claude Code Penetration Review Summary*"
+                  ]
+                },
+                {
+                  "pattern": "*-fallback-dast-report",
+                  "role": "copy",
+                  "source": "dynamic-security-report (consolidated)"
+                },
+                {
+                  "pattern": "*-fallback-claude-reviewed",
+                  "role": "copy",
+                  "source": "penetration-test-report (consolidated)"
+                }
+              ],
+              "pipeline": "cd"
             },
             {
               "github_workflow_id": 364966805,
@@ -71,14 +96,30 @@
               "required": true,
               "environment": "UAT",
               "expected_artifacts": [
-                {"pattern": "daily-uat-static-security-report", "role": "copy", "source": "CD Security Scan Release Pipeline"},
-                {"pattern": "daily-uat-dynamic-security-report", "role": "copy", "source": "CD Security Scan Release Pipeline"},
-                {"pattern": "daily-uat-penetration-test-report", "required_when_jobs": ["Run Claude Code penetration review"]}
-              ]
+                {
+                  "pattern": "daily-uat-static-security-report",
+                  "role": "copy",
+                  "source": "CD Security Scan Release Pipeline"
+                },
+                {
+                  "pattern": "daily-uat-dynamic-security-report",
+                  "role": "copy",
+                  "source": "CD Security Scan Release Pipeline"
+                },
+                {
+                  "pattern": "daily-uat-penetration-test-report",
+                  "required_when_jobs": [
+                    "Run Claude Code penetration review"
+                  ]
+                }
+              ],
+              "pipeline": "uat"
             }
           ]
         }
-      ]
+      ],
+      "onboarding_status": "not_onboarded",
+      "importance": "critical"
     }
   ]
 }

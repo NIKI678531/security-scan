@@ -3,7 +3,7 @@
 Authority: `docs/PRD.md`, `docs/specs/0010-v2-functional-scope-and-page-access.md`, and ADR-0022.
 This script validates only the confirmed v2 scope. It does not validate retired workflow-state or exception features.
 Steps that cite ADR 0024 / Spec 0011 layouts (Findings filter card, Bulk-edit SLA, Applications multi-select and lane fold, Reports & Audit views)
-follow review rounds 5–6 (2026-11-20, Proposed); Application Owner steps in Reports & Audit follow ADR 0027 (Proposed).
+follow review rounds 5–6 (2026-11-20); Application Owner steps in Reports & Audit follow ADR 0027 .
 
 ## 0. Preparation
 
@@ -25,7 +25,7 @@ Record screenshots, request IDs, and audit-event IDs in the result column.
 | AUTH-01 | Sign in as Dashboard Admin | Default page is Overview; Overview, Findings, Applications, Reports & Audit, and Auth Gateway are available | |
 | AUTH-02 | Sign in as IT Head | Default page is Overview; Overview, Findings, and Reports & Audit are available; Applications and Auth Gateway are unavailable | |
 | AUTH-03 | Sign in as Security Admin | Default page is Overview; Overview, Findings, and Reports & Audit are available; Applications and Auth Gateway are unavailable | |
-| AUTH-04 | Sign in as Application Owner | Default page is Applications; navigation shows Applications and Reports & Audit (ADR 0027, Proposed); only owned Applications and their Findings/details are visible; Overview, Findings, and Auth Gateway are unavailable | |
+| AUTH-04 | Sign in as Application Owner | Default page is Applications; navigation shows Applications and Reports & Audit (ADR 0027); only owned Applications and their Findings/details are visible; Overview, Findings, and Auth Gateway are unavailable | |
 | AUTH-05 | Sign in as a multi-role user | User can switch among views granted by the assigned roles without receiving additional permissions | |
 | AUTH-06 | Dashboard Admin changes a user's role/page bundle in Auth Gateway | Change is audited and takes effect according to session policy | |
 | AUTH-07 | Non-Dashboard Admin calls Auth Gateway or configuration APIs directly | Request is denied and audited | |
@@ -96,7 +96,7 @@ Record screenshots, request IDs, and audit-event IDs in the result column.
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | RPT-01 | Dashboard Admin, IT Head, and Security Admin open Reports & Audit | Reports and audit records are available; the page head has the Reports / Audit switch and, on Reports, CSV and PDF | |
-| RPT-02 | Application Owner opens Reports & Audit from the navigation (ADR 0027, Proposed) | The page opens; Application and Owner options list only owned Applications; Period comparison and Remediation pace count only owned Applications | |
+| RPT-02 | Application Owner opens Reports & Audit from the navigation (ADR 0027) | The page opens; Application and Owner options list only owned Applications; Period comparison and Remediation pace count only owned Applications | |
 | RPT-03 | Export a report and compare it with the page | Export uses the Reports page filters, timezone, and lifecycle definitions; the Reports view shows no KPI band; the toast reads "Export matches the current filters and is audited"; an export event appears in the Audit view; no snapshot is created | |
 | RPT-04 | Look for a snapshot library, snapshot comparison or periods-covered strip in the Reports view | None is present (removed in review round 6); there is no way to re-download a saved report snapshot | |
 | RPT-05 | Query audit history | Role/page changes, configuration, priority, replay, gate, and other privileged actions are attributable | |

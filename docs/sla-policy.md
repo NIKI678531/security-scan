@@ -76,8 +76,9 @@ clock. Spec 0010 does not expose a new Risk Accepted workflow; the v2 approval s
   company holidays (`source = company`) are kept; HK general holidays ship in `backend/sscc/findings/holidays.py`
   and are loaded idempotently by `sscc-seed --registry …`. A controlled CLI for company holidays is pending
   (PRD G14); until then a code/registry release is the only path. Changing the calendar does **not** retroactively move
-  deadlines already computed; first run `python -m sscc.worker recompute-sla-policy` to review the dry-run,
-  then `python -m sscc.worker recompute-sla-policy --apply` only if Security/IT approves the audited recompute.
+  deadlines already computed. To re-date the To do Findings of an Application after a calendar change, Security/IT
+  re-saves its SLA policy through Findings → 批量调整 SLA (preview first; the save recomputes To do due dates and writes
+  `application.sla_policy_changed`). Done Findings are never re-dated.
 * `/health/ready` reports a warning when the next 60 days are not covered by any configured holiday year —
   add next year's holidays every **November** (owner: Security/IT; reminder in the operations calendar).
 * Black-rainstorm / typhoon-signal-8 closures are **not** automatically excluded; Security/IT may add an

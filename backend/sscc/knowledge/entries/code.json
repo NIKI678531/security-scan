@@ -1,0 +1,209 @@
+[
+  {
+    "key": "unverified-jwt-decode",
+    "kind": "code",
+    "raw_title": "JWT token decoded with verify=False",
+    "default_severity": "critical",
+    "name": {
+      "zh-CN": "JWT 令牌未校验签名",
+      "en": "JWT signature not verified"
+    },
+    "summary": {
+      "zh-CN": "代码在解析 JWT 登录令牌时关闭了签名校验，只解码、不验证。",
+      "en": "The code decodes JWT login tokens with signature verification turned off."
+    },
+    "risk": {
+      "zh-CN": "任何人都可以自己伪造令牌，冒充任意用户（包括管理员）调用接口。",
+      "en": "Anyone can forge a token and act as any user, including administrators."
+    },
+    "fix": {
+      "zh-CN": "用密钥校验签名，并检查过期时间、签发方和受众，例如 jwt.decode(token, key, algorithms=[\"RS256\"])。",
+      "en": "Verify the signature with the key and check expiry, issuer and audience, e.g. jwt.decode(token, key, algorithms=[\"RS256\"])."
+    },
+    "references": []
+  },
+  {
+    "key": "formatted-sql-query",
+    "kind": "code",
+    "raw_title": "Possible formatted SQL query",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "SQL 语句拼接（注入风险）",
+      "en": "SQL built by string formatting"
+    },
+    "summary": {
+      "zh-CN": "SQL 语句是用字符串拼接或格式化生成的。",
+      "en": "The SQL statement is assembled with string concatenation or formatting."
+    },
+    "risk": {
+      "zh-CN": "如果其中的值来自用户输入，攻击者可以改写查询，读取、修改或删除数据库数据（SQL 注入）。",
+      "en": "If any value comes from user input, attackers can rewrite the query and read, change or delete data (SQL injection)."
+    },
+    "fix": {
+      "zh-CN": "改用参数化查询或 ORM 绑定参数，不要把变量直接拼进 SQL。",
+      "en": "Use parameterised queries or ORM bind parameters instead of splicing variables into SQL."
+    },
+    "references": []
+  },
+  {
+    "key": "subprocess-shell-true",
+    "kind": "code",
+    "raw_title": "Subprocess function uses shell=True",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "子进程使用 shell=True",
+      "en": "Subprocess with shell=True"
+    },
+    "summary": {
+      "zh-CN": "代码用 shell=True 启动系统命令，命令字符串会交给 shell 解释执行。",
+      "en": "The code runs system commands with shell=True, so the string is interpreted by a shell."
+    },
+    "risk": {
+      "zh-CN": "如果命令里包含外部输入，攻击者可以追加任意命令在服务器上执行（命令注入）。",
+      "en": "If the command includes external input, attackers can append arbitrary commands (command injection)."
+    },
+    "fix": {
+      "zh-CN": "改为传入参数列表并去掉 shell=True，例如 subprocess.run([\"cmd\", arg])。",
+      "en": "Pass an argument list without shell=True, e.g. subprocess.run([\"cmd\", arg])."
+    },
+    "references": []
+  },
+  {
+    "key": "disabled-cert-validation",
+    "kind": "code",
+    "raw_title": "Certificate verification explicitly disabled",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "关闭了 HTTPS 证书校验",
+      "en": "TLS certificate verification disabled"
+    },
+    "summary": {
+      "zh-CN": "对外 HTTPS 请求显式关闭了证书校验（verify=False）。",
+      "en": "Outbound HTTPS calls explicitly disable certificate verification (verify=False)."
+    },
+    "risk": {
+      "zh-CN": "通信可能被中间人窃听或篡改，例如把行情数据或凭据替换成伪造内容。",
+      "en": "Traffic can be read or altered by a man in the middle, e.g. replacing market data or credentials."
+    },
+    "fix": {
+      "zh-CN": "删除 verify=False；对方使用公司内部证书时，配置公司 CA 证书路径。",
+      "en": "Remove verify=False; for internal endpoints point verify at the company CA bundle."
+    },
+    "references": []
+  },
+  {
+    "key": "avoid-pickle",
+    "kind": "code",
+    "raw_title": "Unsafe pickle deserialization",
+    "default_severity": "medium",
+    "name": {
+      "zh-CN": "不安全的 pickle 反序列化",
+      "en": "Unsafe pickle deserialization"
+    },
+    "summary": {
+      "zh-CN": "代码用 pickle 读取可能被外部修改的数据。",
+      "en": "The code loads data with pickle that may be modified externally."
+    },
+    "risk": {
+      "zh-CN": "pickle 数据可以携带代码，攻击者替换缓存或文件后，读取时就会在服务器上执行。",
+      "en": "Pickle data can carry code; a tampered cache or file executes on load."
+    },
+    "fix": {
+      "zh-CN": "改用 JSON 等纯数据格式；必须使用 pickle 时，对数据做签名校验并限制来源。",
+      "en": "Switch to a data-only format such as JSON; if pickle is required, sign and verify the data."
+    },
+    "references": []
+  },
+  {
+    "key": "oauth-wildcard-redirect",
+    "kind": "code",
+    "raw_title": "OAuth redirect URI accepts wildcard",
+    "default_severity": "critical",
+    "name": {
+      "zh-CN": "OAuth 回调地址允许通配符",
+      "en": "OAuth redirect URI wildcard"
+    },
+    "summary": {
+      "zh-CN": "OAuth 登录的回调地址校验使用了通配符匹配。",
+      "en": "OAuth redirect URIs are matched with a wildcard."
+    },
+    "risk": {
+      "zh-CN": "攻击者可以把授权码跳转到自己控制的地址，冒用用户身份登录。",
+      "en": "Attackers can redirect the authorisation code to a host they control and sign in as the user."
+    },
+    "fix": {
+      "zh-CN": "改为与已登记的回调地址逐字精确匹配。",
+      "en": "Match redirect URIs exactly against the registered list."
+    },
+    "references": []
+  },
+  {
+    "key": "xxe-documentbuilderfactory",
+    "kind": "code",
+    "raw_title": "DocumentBuilderFactory without disallow-doctype-decl",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "XML 外部实体注入（XXE）",
+      "en": "XML external entity (XXE)"
+    },
+    "summary": {
+      "zh-CN": "Java 代码解析 XML 时没有禁用 DOCTYPE 和外部实体。",
+      "en": "Java XML parsing does not disable DOCTYPE and external entities."
+    },
+    "risk": {
+      "zh-CN": "攻击者上传特制 XML 即可读取服务器文件，或让服务器访问内网地址。",
+      "en": "A crafted XML upload can read server files or make the server call internal hosts."
+    },
+    "fix": {
+      "zh-CN": "为 DocumentBuilderFactory 开启 disallow-doctype-decl 特性，或使用默认安全的解析配置。",
+      "en": "Enable disallow-doctype-decl on DocumentBuilderFactory or use a secure-by-default parser configuration."
+    },
+    "references": []
+  },
+  {
+    "key": "tainted-sql-string",
+    "kind": "code",
+    "raw_title": "SQL string built from request parameter",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "SQL 注入（请求参数直接拼接）",
+      "en": "SQL injection from request parameter"
+    },
+    "summary": {
+      "zh-CN": "Java 代码把 HTTP 请求参数直接拼进 SQL 字符串再执行。",
+      "en": "Java code splices an HTTP request parameter into an SQL string and executes it."
+    },
+    "risk": {
+      "zh-CN": "攻击者可以通过参数改写查询，读取或篡改数据库。",
+      "en": "Attackers can rewrite the query through the parameter and read or modify the database."
+    },
+    "fix": {
+      "zh-CN": "改用 PreparedStatement 绑定参数。",
+      "en": "Use a PreparedStatement with bound parameters."
+    },
+    "references": []
+  },
+  {
+    "key": "unserialize-use",
+    "kind": "code",
+    "raw_title": "unserialize() on user-controlled data",
+    "default_severity": "high",
+    "name": {
+      "zh-CN": "PHP 反序列化用户数据",
+      "en": "PHP unserialize on user data"
+    },
+    "summary": {
+      "zh-CN": "PHP 代码对 Cookie 或请求参数调用了 unserialize()。",
+      "en": "PHP code calls unserialize() on cookies or request parameters."
+    },
+    "risk": {
+      "zh-CN": "攻击者可以构造对象触发魔术方法，导致文件被删除或代码被执行（对象注入）。",
+      "en": "Crafted objects can trigger magic methods that delete files or execute code (object injection)."
+    },
+    "fix": {
+      "zh-CN": "改用 json_decode()；确实需要反序列化时，传入 allowed_classes => false。",
+      "en": "Use json_decode(); if unserialize is unavoidable, pass allowed_classes => false."
+    },
+    "references": []
+  }
+]

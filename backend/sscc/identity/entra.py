@@ -15,8 +15,11 @@ from sscc.config import Settings
 log = logging.getLogger(__name__)
 
 # App roles that may be used instead of (or alongside) group claims; avoids the groups overage problem.
-APP_ROLE_SECURITY_ADMIN = "SSCC.SecurityAdmin"
-APP_ROLE_AUDITOR = "SSCC.Auditor"
+APP_ROLES: dict[str, str] = {
+    "SSCC.DashboardAdmin": "dashboard_admin",
+    "SSCC.ITHead": "it_head",
+    "SSCC.SecurityAdmin": "security_admin",
+}
 
 
 class TokenError(Exception):

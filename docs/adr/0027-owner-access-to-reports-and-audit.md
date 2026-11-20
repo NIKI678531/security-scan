@@ -1,6 +1,6 @@
 # ADR 0027 — Application Owner 开放 Reports & Audit（仅本人负责的 Application）
 
-* Status: Proposed（2026-11-20，第六轮评审）
+* Status: Accepted（2026-11-20，第六轮评审提出，随 Spec 0011 工单 11 实施）
 * Related: [ADR 0022](0022-v2-page-boundaries-and-access.md)、[ADR 0014](0014-application-ownership-replaces-assignment.md)、
   [ADR 0024](0024-v2-ui-redesign-zh-default-and-owner-first.md)、[Spec 0010](../specs/0010-v2-functional-scope-and-page-access.md)、
   [rbac-matrix.md](../rbac-matrix.md)、[PRD §2.2](../PRD.md)

@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sscc.context import client_ip_var, request_id_var
+from sscc.domain import audit_category
 from sscc.identity.principal import Principal
 from sscc.models import AuditEvent, SyncState
 from sscc.timeutil import utcnow
@@ -44,7 +45,9 @@ def _hash_fields(event: AuditEvent) -> dict[str, Any]:
     return {
         "actor_oid": event.actor_oid,
         "actor_name": event.actor_name,
+        "actor_role": event.actor_role,
         "action": event.action,
+        "category": event.category,
         "target_type": event.target_type,
         "target_id": event.target_id,
         "application_id": event.application_id,
@@ -67,6 +70,7 @@ def record(
     before: Any = None,
     after: Any = None,
     details: dict[str, Any] | None = None,
+    actor_name: str | None = None,
 ) -> AuditEvent:
     """Add an audit event to the current transaction (caller commits with the business change)."""
     head = session.execute(
@@ -80,8 +84,10 @@ def record(
     event = AuditEvent(
         created_at=created_at,
         actor_oid=actor.oid,
-        actor_name=actor.name,
+        actor_name=actor_name or actor.name,
+        actor_role=actor.active_role,
         action=action,
+        category=audit_category(action),
         target_type=target_type,
         target_id=None if target_id is None else str(target_id),
         application_id=application_id,

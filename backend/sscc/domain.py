@@ -1,4 +1,4 @@
-"""Domain vocabulary shared by the API, engine and UI."""
+"""Domain vocabulary shared by the API, engine and UI (v2: Spec 0008 / 0009 / 0010 / 0011 / 0012)."""
 
 from __future__ import annotations
 
@@ -29,55 +29,47 @@ SEVERITY_RANK: dict[str, int] = {
     Severity.INFO: 1,
 }
 
-
-class FindingStatus(StrEnum):
-    NEW = "new"
-    TRIAGE = "triage"
-    IN_REMEDIATION = "in_remediation"
-    READY_FOR_RETEST = "ready_for_retest"
-    CLOSED = "closed"
-    REOPENED = "reopened"
-    FALSE_POSITIVE = "false_positive"
-    RISK_ACCEPTED = "risk_accepted"
-    DUPLICATE = "duplicate"
-    INVALIDATED = "invalidated"
+# The four severities that carry an SLA and appear in every KPI band; Info is backlog only.
+GRADED_SEVERITIES: tuple[str, ...] = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW)
+LEAD_SEVERITIES: tuple[str, ...] = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM)
+# Risk weights used to order Applications and groups ("risk first").
+SEVERITY_WEIGHT: dict[str, int] = {"critical": 10, "high": 5, "medium": 2, "low": 1, "info": 0}
 
 
-# Retired by ADR 0014. Still present in status_history / audit_events written before the ownership
-# migration; never a current status afterwards.
-LEGACY_ASSIGNED = "assigned"
+class FindingState(StrEnum):
+    """The only lifecycle (Spec 0008 / 0009): scan presence decides, nobody sets it by hand."""
 
-OPEN_STATUSES: frozenset[str] = frozenset(
-    {
-        FindingStatus.NEW,
-        FindingStatus.TRIAGE,
-        FindingStatus.IN_REMEDIATION,
-        FindingStatus.READY_FOR_RETEST,
-        FindingStatus.REOPENED,
-    }
-)
+    TO_DO = "to_do"
+    DONE = "done"
 
-# Open statuses as they may appear when replaying history (legacy Assigned was open).
-HISTORICAL_OPEN_STATUSES: frozenset[str] = OPEN_STATUSES | {LEGACY_ASSIGNED}
 
-# Statuses where the SLA clock is running (Risk Accepted / False Positive pause it by definition).
-SLA_ACTIVE_STATUSES = OPEN_STATUSES
+class Priority(StrEnum):
+    P0 = "P0"
+    P1 = "P1"
+    P2 = "P2"
+    P3 = "P3"
 
-REMEDIATION_TO_DO: frozenset[str] = frozenset(
-    {FindingStatus.NEW, FindingStatus.TRIAGE, FindingStatus.REOPENED}
-)
-REMEDIATION_IN_PROGRESS: frozenset[str] = frozenset(
-    {FindingStatus.IN_REMEDIATION, FindingStatus.READY_FOR_RETEST}
-)
-REMEDIATION_DONE: frozenset[str] = frozenset(
-    {
-        FindingStatus.CLOSED,
-        FindingStatus.FALSE_POSITIVE,
-        FindingStatus.RISK_ACCEPTED,
-        FindingStatus.DUPLICATE,
-        FindingStatus.INVALIDATED,
-    }
-)
+
+SEVERITY_PRIORITY: dict[str, str] = {
+    "critical": "P0",
+    "high": "P1",
+    "medium": "P2",
+    "low": "P3",
+    "info": "P3",
+}
+
+
+class StatusEventKind(StrEnum):
+    APPEARED = "appeared"
+    REAPPEARED = "reappeared"
+    DONE = "done"
+    PROJECTION_CORRECTED = "projection_corrected"
+
+
+class IdentityQuality(StrEnum):
+    STRONG = "strong"
+    FALLBACK_REVIEW = "fallback_review"
+    AMBIGUOUS = "identity_ambiguous"
 
 
 class DQStatus(StrEnum):
@@ -114,68 +106,120 @@ class ArtifactStatus(StrEnum):
     NOT_EXPECTED = "not_expected"
 
 
-class GlobalRole(StrEnum):
+class Pipeline(StrEnum):
+    """The three required workflows of an Application (Findings → Scan Runs)."""
+
+    CI = "ci"
+    UAT = "uat"
+    CD = "cd"
+
+
+PIPELINES: tuple[str, ...] = (Pipeline.CI, Pipeline.UAT, Pipeline.CD)
+
+
+class OnboardingStatus(StrEnum):
+    """ADR 0025: server-owned, two states; never derived from Runs."""
+
+    NOT_ONBOARDED = "not_onboarded"
+    ONBOARDED = "onboarded"
+
+
+class Role(StrEnum):
+    DASHBOARD_ADMIN = "dashboard_admin"
+    IT_HEAD = "it_head"
     SECURITY_ADMIN = "security_admin"
-    AUDITOR = "auditor"  # Management / Auditor
-    NONE = "none"
+    APPLICATION_OWNER = "application_owner"
 
 
-class AppRole(StrEnum):
-    OWNER = "app_owner"  # derived from application_owners only (ADR 0014)
-    AUDITOR = "auditor"
+# Order used when a user holds several roles and has not chosen a view yet.
+ROLE_ORDER: tuple[str, ...] = (
+    Role.DASHBOARD_ADMIN,
+    Role.SECURITY_ADMIN,
+    Role.IT_HEAD,
+    Role.APPLICATION_OWNER,
+)
+# Roles granted in the Auth Gateway; Application Owner comes from application_owners only (ADR 0014).
+GRANTABLE_ROLES: tuple[str, ...] = (Role.DASHBOARD_ADMIN, Role.IT_HEAD, Role.SECURITY_ADMIN)
 
 
-# user_roles grants that no longer authorise anything (ADR 0014); the ownership migration revokes them.
-RETIRED_GRANT_ROLES: frozenset[str] = frozenset({"assignee", "app_owner"})
+class Page(StrEnum):
+    OVERVIEW = "overview"
+    FINDINGS = "findings"
+    APPLICATIONS = "applications"
+    REPORTS = "reports"
+
+
+BUSINESS_PAGES: tuple[str, ...] = (Page.OVERVIEW, Page.FINDINGS, Page.APPLICATIONS, Page.REPORTS)
+
+# Page bundle per role (Spec 0010 + ADR 0027).
+ROLE_PAGES: dict[str, tuple[str, ...]] = {
+    Role.DASHBOARD_ADMIN: (Page.OVERVIEW, Page.FINDINGS, Page.APPLICATIONS, Page.REPORTS),
+    Role.IT_HEAD: (Page.OVERVIEW, Page.FINDINGS, Page.REPORTS),
+    Role.SECURITY_ADMIN: (Page.OVERVIEW, Page.FINDINGS, Page.REPORTS),
+    Role.APPLICATION_OWNER: (Page.APPLICATIONS, Page.REPORTS),
+}
+
+
+class AuditCategory(StrEnum):
+    """The six event types of the Audit view (page design spec §10.4). Ingestion outcomes are Run records."""
+
+    ACCESS = "access"
+    WORK = "work"
+    PACKAGE = "package"
+    EXPORT = "export"
+    NOTIFY = "notify"
+    REPLAY = "replay"
+    SYSTEM = "system"  # not shown in the Audit view (imports, projections, chain bookkeeping)
+
+
+AUDIT_VIEW_CATEGORIES: tuple[str, ...] = (
+    AuditCategory.ACCESS,
+    AuditCategory.WORK,
+    AuditCategory.PACKAGE,
+    AuditCategory.EXPORT,
+    AuditCategory.NOTIFY,
+    AuditCategory.REPLAY,
+)
+
+
+def audit_category(action: str) -> str:
+    """Classify an audit action into one of the Audit view's six types (or ``system``)."""
+    if action.startswith(("auth.", "access.", "gateway.")) or action in (
+        "application.owners_changed",
+        "application.updated",
+        "application.onboarding_completed",
+        "application.onboarding_reopened",
+        "application.registered",
+        "application.registry_updated",
+        "me.role_switched",
+    ):
+        return AuditCategory.ACCESS
+    if action.startswith("finding.") and action not in ("finding.created", "finding.state_changed"):
+        return AuditCategory.WORK
+    if action == "application.sla_policy_changed":
+        return AuditCategory.WORK
+    if action.startswith("package."):
+        return AuditCategory.PACKAGE
+    if action.startswith("export."):
+        return AuditCategory.EXPORT
+    if action.startswith("notification."):
+        return AuditCategory.NOTIFY
+    if action in ("scan_run.replay_requested", "scan_run.replayed", "security_gate.decided"):
+        return AuditCategory.REPLAY
+    return AuditCategory.SYSTEM
+
 
 MIN_OWNERS = 1
 MAX_OWNERS = 2
 
 
-class ExceptionType(StrEnum):
-    FALSE_POSITIVE = "false_positive"
-    RISK_ACCEPTED = "risk_accepted"
-    DUPLICATE = "duplicate"
-    INVALIDATED = "invalidated"
-
-
-class ExceptionStatus(StrEnum):
-    PENDING = "pending"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    EXPIRED = "expired"
-    WITHDRAWN = "withdrawn"
-
-
-class EvidenceType(StrEnum):
-    PULL_REQUEST = "pull_request"
-    COMMIT = "commit"
-    DEPLOYMENT = "deployment"
-    CONFIGURATION = "configuration"
-    SCANNER_RETEST = "scanner_retest"
-    MANUAL_VERIFICATION = "manual_verification"
-    NOTE = "note"
-
-
-FIX_EVIDENCE_TYPES: frozenset[str] = frozenset(
-    {EvidenceType.PULL_REQUEST, EvidenceType.COMMIT, EvidenceType.DEPLOYMENT, EvidenceType.CONFIGURATION}
-)
-RETEST_EVIDENCE_TYPES: frozenset[str] = frozenset(
-    {EvidenceType.SCANNER_RETEST, EvidenceType.MANUAL_VERIFICATION}
-)
-
-
 class NotificationEvent(StrEnum):
     NEW_CRITICAL_HIGH = "new_critical_high"
-    PRIORITY_RAISED = "priority_raised"
+    FINDING_REAPPEARED = "finding_reappeared"
     SLA_DUE_SOON = "sla_due_soon"
     SLA_OVERDUE = "sla_overdue"
-    READY_FOR_RETEST = "ready_for_retest"
-    FINDING_REOPENED = "finding_reopened"
-    RISK_ACCEPTANCE_EXPIRING = "risk_acceptance_expiring"
-    RISK_ACCEPTANCE_EXPIRED = "risk_acceptance_expired"
+    FINDING_DONE = "finding_done"
     WORKFLOW_STALE = "workflow_stale"
     MISSING_ARTIFACT = "missing_artifact"
     DATA_QUALITY_FAILED = "data_quality_failed"
     GITHUB_SYNC_FAILING = "github_sync_failing"
-    EXCEPTION_DECISION_NEEDED = "exception_decision_needed"

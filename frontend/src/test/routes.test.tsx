@@ -1,85 +1,103 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
-import { Suspense } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
-import { AppRoutes } from "../App";
-import { AuthContext, type AuthContextValue } from "../auth/context";
-import { me, mutation, pendingQuery, query } from "./fixtures";
+import type { Me } from "../api/types";
+import { App } from "../App";
+import { AuthContext } from "../auth/context";
+import { I18nProvider } from "../i18n/Provider";
+import { auth, me, mutation, pendingQuery } from "./fixtures";
 
-vi.mock("../api/hooks", () => ({
-  useMe: () => query(me("security_admin")),
-  useOverview: () => pendingQuery(),
-  useApplications: () => query([]),
-  useSyncHealth: () => query({ last_sync_at: null, health: "never" }),
-  useFindingGroups: () => pendingQuery(),
-  useFindings: () => pendingQuery(),
-  useRunHealth: () => pendingQuery(),
-  useScanRunGroups: () => pendingQuery(),
-  useScanRuns: () => pendingQuery(),
-  useScanRun: () => pendingQuery(),
-  useReplayRun: () => mutation(),
-  useSavedViews: () => query([]),
-  useCreateSavedView: () => mutation(),
-  useDeleteSavedView: () => mutation(),
-  useBulkAction: () => mutation(),
-}));
+vi.mock("../api/hooks", () => {
+  const q = () => pendingQuery();
+  const m = () => mutation();
+  return {
+    useAuthConfig: q,
+    useMe: q,
+    useScope: q,
+    useOverview: q,
+    useRiskSeries: q,
+    useFindingGroups: q,
+    useFindingList: q,
+    useFindingsSummary: q,
+    useFinding: q,
+    useRunGroups: q,
+    useRun: q,
+    useRunHistory: q,
+    useDashboard: q,
+    useBoard: q,
+    useAppDetail: q,
+    usePeople: q,
+    useReports: q,
+    useAuditEvents: q,
+    useGateway: q,
+    useSlaPreview: q,
+    usePatchFinding: m,
+    useBulkUpdate: m,
+    usePutOwners: m,
+    usePutSla: m,
+    useCreatePackage: m,
+    useReplay: m,
+    useGate: m,
+    usePatchApp: m,
+    useGatewayAdd: m,
+    useGatewayAccess: m,
+  };
+});
 
-const auth: AuthContextValue = {
-  config: {
-    auth_mode: "none",
-    environment: "dev",
-    entra_tenant_id: null,
-    entra_client_id: null,
-    entra_api_scope: null,
-    dev_personas: [],
-  },
-  persona: null,
-  setPersona: vi.fn(),
-  signOut: vi.fn(),
-};
-
-function LocationProbe() {
+function Where() {
   const location = useLocation();
-  return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
+  return <output data-testid="where">{`${location.pathname}${location.search}`}</output>;
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, user: Me | null) {
   return render(
-    <AuthContext.Provider value={auth}>
-      <MemoryRouter initialEntries={[path]}>
-        <Suspense fallback={<span>Loading</span>}>
-          <AppRoutes />
-        </Suspense>
-        <LocationProbe />
-      </MemoryRouter>
-    </AuthContext.Provider>,
+    <I18nProvider initial="zh-CN">
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthContext.Provider value={auth(user)}>
+          <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <App />
+            <Where />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>
+    </I18nProvider>,
   );
 }
 
-describe("navigation (ADR 0013)", () => {
-  it("has exactly Overview, Findings, Applications and Reports & Audit", () => {
-    renderAt("/");
-    const nav = screen.getByRole("navigation", { name: "Primary" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Overview", "Findings", "Applications", "Reports & Audit"]);
-    expect(within(nav).queryByText("Scan Runs")).toBeNull();
-    expect(within(nav).queryByText("System")).toBeNull();
+const where = () => screen.getByTestId("where").textContent;
+
+describe("sign-in gate (Spec 0012)", () => {
+  it("sends a signed-out visitor to /login and remembers the address", async () => {
+    renderAt("/findings?state=done", null);
+    await waitFor(() => expect(where()).toBe("/login?next=%2Ffindings%3Fstate%3Ddone"));
+  });
+});
+
+describe("role navigation (Spec 0010 / ADR 0022)", () => {
+  it("Dashboard Admin sees the four pages and the Auth Gateway", async () => {
+    renderAt("/", me("dashboard_admin"));
+    const nav = await screen.findByRole("navigation", { name: "打开导航" });
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["总览", "安全问题", "应用", "报告与审计"]);
+    expect(screen.getByRole("link", { name: /权限门户/ })).toBeInTheDocument();
   });
 
-  it("redirects an old scan run link to the run detail under Findings", async () => {
-    renderAt("/scan-runs/5");
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/findings\/runs\/5$/));
+  it("Application Owner lands on Applications and only has Applications and Reports", async () => {
+    renderAt("/", me("application_owner"));
+    await waitFor(() => expect(where()).toBe("/applications"));
+    const nav = await screen.findByRole("navigation", { name: "打开导航" });
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["应用", "报告与审计"]);
+    expect(screen.queryByRole("link", { name: /权限门户/ })).toBeNull();
   });
 
-  it("redirects the old Scan Runs list to Findings", async () => {
-    renderAt("/scan-runs?dq_status=failed");
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/findings/));
-    expect(screen.getByTestId("location")).not.toHaveTextContent("scan-runs");
-    expect(screen.getByTestId("location")).toHaveTextContent("dq_status=failed");
+  it("a page outside the role bundle goes home instead of rendering", async () => {
+    renderAt("/findings", me("application_owner"));
+    await waitFor(() => expect(where()).toBe("/applications"));
   });
 
-  it("no longer has a System page", async () => {
-    renderAt("/system");
-    expect(await screen.findByText("Page not found")).toBeInTheDocument();
+  it("the Auth Gateway is for Dashboard Admin only", async () => {
+    renderAt("/gateway", me("it_head"));
+    await waitFor(() => expect(where()).toBe("/"));
   });
 });

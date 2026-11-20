@@ -7,8 +7,7 @@ python -m sscc.worker replay --scan-run-id N --reason "..."
 python -m sscc.worker import-local --repository-id N --workflow-id N --run-json run.json --artifact-dir DIR
 python -m sscc.worker sla-sweep | dispatch-notifications | verify-audit-chain
 python -m sscc.worker backup                   # VACUUM INTO backups/ (SQLite; also scheduled daily by `run`)
-python -m sscc.worker migrate-ownership [--apply]  # one-off ADR 0014 migration; dry-run unless --apply
-python -m sscc.worker recompute-sla-policy [--apply]  # one-off spec 0003 SLA recompute
+python -m sscc.worker verify-projection        # Spec 0009: replay every Finding's Series history and compare
 """
 
 from __future__ import annotations
@@ -31,18 +30,26 @@ from sscc.audit import service as audit
 from sscc.config import Settings, get_settings
 from sscc.db import get_sessionmaker
 from sscc.domain import DQ_OK, DQStatus, IngestStatus, NotificationEvent
-from sscc.findings.sla_recompute import recompute_sla_policy
+from sscc.findings.projection import Projector, active_observation_filter
+from sscc.findings.sla import BusinessCalendar
 from sscc.findings.sweeps import run_sweep
 from sscc.github.client import GitHubClient, GitHubError, RateLimited
 from sscc.identity.principal import SYSTEM, Principal
 from sscc.ingestion import queue
 from sscc.ingestion.blobstore import get_blob_store
-from sscc.ingestion.engine import active_observation_filter
 from sscc.ingestion.pipeline import Pipeline, import_local_run
-from sscc.models import Job, Observation, Repository, ScanRun, SyncState, Workflow
+from sscc.models import (
+    Finding,
+    FindingResponseCycle,
+    Job,
+    Observation,
+    Repository,
+    ScanRun,
+    SyncState,
+    Workflow,
+)
 from sscc.notifications import service as notify
 from sscc.notifications.dispatch import LiveProvider, LogProvider, Provider, dispatch
-from sscc.ownership.migration import MigrationNotReady, migrate_ownership
 from sscc.system import service as system
 from sscc.timeutil import HKT, utcnow
 
@@ -336,6 +343,25 @@ class Worker:
         log.info("worker stopped")
 
 
+def verify_projection(session: Session) -> list[dict[str, Any]]:
+    """Replay every Finding from its Series snapshots and report differences with the stored projection."""
+    projector = Projector(session, BusinessCalendar.load(session))
+    out: list[dict[str, Any]] = []
+    for finding in session.scalars(select(Finding)):
+        cycles, _ = projector.replay_history(finding.id)
+        stored = session.scalars(
+            select(FindingResponseCycle)
+            .where(FindingResponseCycle.finding_id == finding.id, FindingResponseCycle.superseded.is_(False))
+            .order_by(FindingResponseCycle.cycle_no)
+        ).all()
+        stored_spans = [(c.started_at, c.done_at) for c in stored]
+        replayed = [(c.started_at, c.done_at) for c in cycles]
+        if cycles and stored_spans != replayed:
+            out.append({"finding": finding.key, "stored": stored_spans, "replayed": replayed})
+    session.rollback()
+    return out
+
+
 # --------------------------------------------------------------------------- CLI
 
 
@@ -350,12 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("dispatch-notifications")
     sub.add_parser("verify-audit-chain")
     sub.add_parser("backup")
-    migrate = sub.add_parser("migrate-ownership", help="ADR 0014 ownership migration (dry-run by default)")
-    migrate.add_argument("--apply", action="store_true", help="commit the changes (default: dry-run)")
-    recompute_sla = sub.add_parser(
-        "recompute-sla-policy", help="spec 0003 SLA policy recompute (dry-run by default)"
-    )
-    recompute_sla.add_argument("--apply", action="store_true", help="commit the changes (default: dry-run)")
+    sub.add_parser("verify-projection", help="Spec 0009: compare stored cycles with a full Series replay")
     replay = sub.add_parser("replay")
     replay.add_argument("--scan-run-id", type=int, required=True)
     replay.add_argument("--reason", required=True)
@@ -406,18 +427,10 @@ def main(argv: list[str] | None = None) -> int:
             except system.BackupUnavailable as exc:
                 print(str(exc), file=sys.stderr)
                 return 1
-        elif args.command == "migrate-ownership":
-            try:
-                report = migrate_ownership(session, apply=args.apply)
-            except MigrationNotReady as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(json.dumps(report.as_dict(), indent=2, default=str))
-            # 3 = active/official Applications still need Owners: resolve before `alembic upgrade head`.
-            return 3 if report.blocking else 0
-        elif args.command == "recompute-sla-policy":
-            sla_report = recompute_sla_policy(session, apply=args.apply)
-            print(json.dumps(sla_report.as_dict(), indent=2, default=str))
+        elif args.command == "verify-projection":
+            mismatches = verify_projection(session)
+            print(json.dumps({"mismatches": mismatches[:50], "count": len(mismatches)}, default=str))
+            return 0 if not mismatches else 2
         elif args.command == "replay":
             run = session.get(ScanRun, args.scan_run_id)
             if run is None:

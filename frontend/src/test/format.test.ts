@@ -1,59 +1,45 @@
 import { describe, expect, it } from "vitest";
 
-import { toQueryString, describeDetail } from "../api/client";
-import { fmtDate, fmtDateTime, fmtPct, parseFindingRef, safeHttpUrl } from "../lib/format";
-import { nextSort } from "../lib/url";
+import { fmtDate, fmtDateTime, fmtPct, fmtShort, nvdUrl, safeHttpUrl } from "../lib/format";
 
-describe("HKT formatting", () => {
-  it("renders UTC instants in Asia/Hong_Kong", () => {
-    // 2026-11-03 16:30 UTC is 2026-11-04 00:30 in Hong Kong (UTC+8).
-    expect(fmtDateTime("2026-11-03T16:30:00Z")).toBe("2026-11-04 00:30");
-    expect(fmtDate("2026-11-03T16:30:00Z")).toBe("2026-11-04");
+describe("time display (store UTC, show HKT)", () => {
+  it("converts UTC to Hong Kong time across the date line", () => {
+    expect(fmtDateTime("2026-11-18T16:30:00Z", "zh-CN")).toBe("2026-11-19 00:30");
+    expect(fmtDateTime("2026-11-18T16:30:00Z", "en")).toBe("19 Nov 2026 · 00:30");
+    expect(fmtDate("2026-11-18T16:30:00Z", "zh-CN")).toBe("2026-11-19");
   });
 
-  it("keeps plain calendar dates unshifted", () => {
-    expect(fmtDate("2026-11-03")).toBe("2026-11-03");
+  it("keeps plain calendar dates as they are", () => {
+    expect(fmtDate("2026-11-20", "zh-CN")).toBe("2026-11-20");
+    expect(fmtDate("2026-11-20", "en")).toBe("20 Nov 2026");
+    expect(fmtShort("2026-11-20", "zh-CN")).toBe("11/20");
   });
 
-  it("renders missing values as an em dash, never as zero", () => {
-    expect(fmtDateTime(null)).toBe("—");
-    expect(fmtPct(null)).toBe("—");
-    expect(fmtPct(0.923)).toBe("92.3%");
+  it("shows — for missing or invalid values", () => {
+    expect(fmtDate(null, "zh-CN")).toBe("—");
+    expect(fmtDateTime("not a date", "en")).toBe("—");
   });
 });
 
-describe("untrusted links", () => {
-  it("only allows http(s)", () => {
-    expect(safeHttpUrl("https://github.com/csop-ai/datafabric2/pull/1")).toBe("https://github.com/csop-ai/datafabric2/pull/1");
+describe("numbers never fake a zero", () => {
+  it("formats rates and keeps unknown as —", () => {
+    expect(fmtPct(0.168)).toBe("16.8%");
+    expect(fmtPct(0)).toBe("0.0%");
+    expect(fmtPct(null)).toBe("—");
+    expect(fmtPct(Number.NaN)).toBe("—");
+  });
+});
+
+describe("untrusted scanner links", () => {
+  it("only lets http(s) through", () => {
+    expect(safeHttpUrl("https://github.com/x")).toBe("https://github.com/x");
     expect(safeHttpUrl("javascript:alert(1)")).toBeNull();
     expect(safeHttpUrl("data:text/html,hi")).toBeNull();
-    expect(safeHttpUrl("not a url")).toBeNull();
-  });
-});
-
-describe("helpers", () => {
-  it("parses finding references", () => {
-    expect(parseFindingRef("F-000123")).toBe(123);
-    expect(parseFindingRef(" 42 ")).toBe(42);
-    expect(parseFindingRef("F-abc")).toBeNull();
-    expect(parseFindingRef("0")).toBeNull();
   });
 
-  it("builds query strings, joining lists and skipping blanks", () => {
-    expect(toQueryString({ status: ["new", "triage"], q: "", page: 2, open_only: false, x: undefined })).toBe(
-      "?status=new%2Ctriage&page=2&open_only=false",
-    );
-  });
-
-  it("cycles sort direction desc -> asc -> none", () => {
-    expect(nextSort("", "priority")).toBe("-priority");
-    expect(nextSort("-priority", "priority")).toBe("priority");
-    expect(nextSort("priority", "priority")).toBe("");
-  });
-
-  it("flattens FastAPI validation errors", () => {
-    expect(describeDetail({ detail: [{ loc: ["body", "reason"], msg: "too short" }] }, "x")).toBe("reason: too short");
-    expect(describeDetail({ detail: "Forbidden" }, "x")).toBe("Forbidden");
-    expect(describeDetail(null, "fallback")).toBe("fallback");
+  it("links only well-formed CVE ids to NVD", () => {
+    expect(nvdUrl("CVE-2024-28219")).toBe("https://nvd.nist.gov/vuln/detail/CVE-2024-28219");
+    expect(nvdUrl("CVE-2024-1\"><x")).toBeNull();
+    expect(nvdUrl(null)).toBeNull();
   });
 });

@@ -1,9 +1,8 @@
-"""Server-side authorization (plan section 11, ADR 0014). The UI only mirrors these answers.
+"""Server-side authorization (Spec 0010, ADR 0022 / 0023 / 0027, docs/rbac-matrix.md). The UI only mirrors it.
 
-Rules of thumb:
-* Records outside a principal's Application scope are reported as 404, never 403, so IDs cannot be probed.
-* Security Admin sees and manages everything; Management/Auditor is read-only; Application Owners (the 1-2
-  people in ``application_owners``) are confined to their Applications and act on every finding there.
+* The active role decides the capabilities and the page bundle; the Application Scope decides which records
+  exist for the caller. Records outside the scope are reported as 404, never 403, so IDs cannot be probed.
+* No role can write Finding To do / Done.
 """
 
 from __future__ import annotations
@@ -12,92 +11,87 @@ from enum import StrEnum
 
 from fastapi import HTTPException, status
 
-from sscc.domain import AppRole
+from sscc.domain import Page, Role
 from sscc.identity.principal import Principal
 
 
 class Cap(StrEnum):
-    VIEW = "view"
-    TRIAGE = "triage"  # move to/from Triage, confirm AI findings
-    SET_PRIORITY = "set_priority"
-    UPDATE_REMEDIATION = "update_remediation"  # start remediation, retest failed
-    SUBMIT_EVIDENCE = "submit_evidence"
-    REQUEST_RETEST = "request_retest"
-    CLOSE = "close"
-    REQUEST_EXCEPTION = "request_exception"
-    APPROVE_FALSE_POSITIVE = "approve_false_positive"
-    APPROVE_RISK_SECURITY = "approve_risk_security"
-    APPROVE_RISK_OWNER = "approve_risk_owner"
-    INVALIDATE = "invalidate"
-    MERGE_SPLIT = "merge_split"
-    MAINTAIN_APP = "maintain_app"
-    CONFIGURE_POLICY = "configure_policy"  # includes Application Owners and the people directory
-    EXPORT = "export"
+    VIEW_OVERVIEW = "view_overview"
+    VIEW_FINDINGS = "view_findings"
+    VIEW_APPLICATIONS = "view_applications"
+    VIEW_REPORTS = "view_reports"
     VIEW_AUDIT = "view_audit"
+    SET_PRIORITY = "set_priority"
+    UPDATE_WORK_FIELDS = "update_work_fields"
+    DOWNLOAD_PACKAGE = "download_remediation_package"
     REPLAY = "replay"
+    DECIDE_GATE = "decide_security_gate"
+    MAINTAIN_APPLICATION = "maintain_application"
+    SET_APPLICATION_SLA = "set_application_sla"
+    MANAGE_ACCESS = "manage_access"
+    EXPORT = "export"
 
 
-ADMIN_ONLY = {
-    Cap.TRIAGE,
-    Cap.SET_PRIORITY,
-    Cap.CLOSE,
-    Cap.APPROVE_FALSE_POSITIVE,
-    Cap.APPROVE_RISK_SECURITY,
-    Cap.INVALIDATE,
-    Cap.MERGE_SPLIT,
-    Cap.CONFIGURE_POLICY,
-    Cap.REPLAY,
-}
-
-OWNER_CAPS = {
-    Cap.VIEW,
-    Cap.UPDATE_REMEDIATION,
-    Cap.SUBMIT_EVIDENCE,
-    Cap.REQUEST_RETEST,
-    Cap.REQUEST_EXCEPTION,
-    Cap.APPROVE_RISK_OWNER,
-    Cap.MAINTAIN_APP,
-    Cap.EXPORT,
+_MANAGEMENT = {
+    Cap.VIEW_OVERVIEW,
+    Cap.VIEW_FINDINGS,
+    Cap.VIEW_REPORTS,
     Cap.VIEW_AUDIT,
+    Cap.SET_PRIORITY,
+    Cap.UPDATE_WORK_FIELDS,
+    Cap.SET_APPLICATION_SLA,
+    Cap.EXPORT,
 }
 
-AUDITOR_CAPS = {Cap.VIEW, Cap.EXPORT, Cap.VIEW_AUDIT}
+ROLE_CAPS: dict[str, frozenset[Cap]] = {
+    Role.DASHBOARD_ADMIN: frozenset(Cap),
+    Role.IT_HEAD: frozenset(_MANAGEMENT),
+    Role.SECURITY_ADMIN: frozenset(_MANAGEMENT),
+    Role.APPLICATION_OWNER: frozenset(
+        {
+            Cap.VIEW_APPLICATIONS,
+            Cap.VIEW_REPORTS,
+            Cap.VIEW_AUDIT,
+            Cap.UPDATE_WORK_FIELDS,
+            Cap.DOWNLOAD_PACKAGE,
+            Cap.EXPORT,
+        }
+    ),
+}
+
+# A capability that belongs to a page also needs that page in the user's page bundle.
+CAP_PAGE: dict[Cap, str] = {
+    Cap.VIEW_OVERVIEW: Page.OVERVIEW,
+    Cap.VIEW_FINDINGS: Page.FINDINGS,
+    Cap.VIEW_APPLICATIONS: Page.APPLICATIONS,
+    Cap.DOWNLOAD_PACKAGE: Page.APPLICATIONS,
+    Cap.VIEW_REPORTS: Page.REPORTS,
+    Cap.VIEW_AUDIT: Page.REPORTS,
+}
+
+
+def capabilities(principal: Principal) -> list[str]:
+    caps = ROLE_CAPS.get(principal.active_role or "", frozenset())
+    return sorted(c.value for c in caps if CAP_PAGE.get(c) is None or CAP_PAGE[c] in principal.pages)
 
 
 def visible_application_ids(principal: Principal) -> set[str] | None:
-    """``None`` means every Application (Security Admin, global Management/Auditor)."""
-    if principal.is_security_admin or principal.is_global_auditor:
-        return None
-    return {app_id for app_id, roles in principal.app_roles.items() if roles}
+    """``None`` means every Application."""
+    return None if principal.scope_all else set(principal.scope)
 
 
 def can_view_application(principal: Principal, application_id: str) -> bool:
-    visible = visible_application_ids(principal)
-    return visible is None or application_id in visible
+    return principal.sees(application_id)
 
 
-def can(principal: Principal, cap: Cap, application_id: str | None) -> bool:
-    if principal.is_security_admin:
-        return True
-    if cap in ADMIN_ONLY:
+def can(principal: Principal, cap: Cap, application_id: str | None = None) -> bool:
+    caps = ROLE_CAPS.get(principal.active_role or "", frozenset())
+    if cap not in caps:
         return False
-    if principal.is_global_auditor and cap in AUDITOR_CAPS:
-        return True
-    if application_id is None:
+    page = CAP_PAGE.get(cap)
+    if page is not None and page not in principal.pages:
         return False
-    roles = principal.app_roles.get(application_id, frozenset())
-    if AppRole.OWNER in roles and cap in OWNER_CAPS:
-        return True
-    return AppRole.AUDITOR in roles and cap in AUDITOR_CAPS
-
-
-def global_capabilities(principal: Principal) -> list[str]:
-    caps: list[str] = []
-    if principal.is_security_admin:
-        caps = [c.value for c in Cap]
-    elif principal.is_global_auditor:
-        caps = sorted(c.value for c in AUDITOR_CAPS)
-    return caps
+    return application_id is None or principal.sees(application_id)
 
 
 def not_found() -> HTTPException:
@@ -109,12 +103,31 @@ def forbidden(message: str = "not permitted") -> HTTPException:
 
 
 def require_view(principal: Principal, application_id: str) -> None:
-    if not can_view_application(principal, application_id):
+    if not principal.sees(application_id):
         raise not_found()
 
 
-def require(principal: Principal, cap: Cap, application_id: str | None) -> None:
-    if application_id is not None and not can_view_application(principal, application_id):
+def require(principal: Principal, cap: Cap, application_id: str | None = None) -> None:
+    """Out-of-scope object → 404; in scope but missing the capability → 403."""
+    if application_id is not None and not principal.sees(application_id):
         raise not_found()
     if not can(principal, cap, application_id):
         raise forbidden(f"missing capability: {cap.value}")
+
+
+def require_page(principal: Principal, cap: Cap) -> None:
+    """Page-level APIs: a page the active role cannot open does not exist for the caller (404)."""
+    if not can(principal, cap):
+        raise not_found()
+
+
+def can_open_finding(principal: Principal, application_id: str) -> bool:
+    """Finding / Run detail: Findings page, or an Owner coming from Applications (Spec 0010)."""
+    if not principal.sees(application_id):
+        return False
+    return can(principal, Cap.VIEW_FINDINGS) or can(principal, Cap.VIEW_APPLICATIONS)
+
+
+def require_finding_view(principal: Principal, application_id: str) -> None:
+    if not can_open_finding(principal, application_id):
+        raise not_found()

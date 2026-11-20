@@ -2,9 +2,9 @@
 
 > 版本：1.3 · 2026-11-20 · 依据 [ADR-0011](../adr/0011-design-system.md)、[ADR-0012](../adr/0012-frontend-styling.md)、
 > [ADR-0022](../adr/0022-v2-page-boundaries-and-access.md)（四个业务页、角色专属导航与 Overview / Findings 边界）、
-> [ADR-0024](../adr/0024-v2-ui-redesign-zh-default-and-owner-first.md) D10 / D14 / D15（指标带、页面筛选、侧栏与标题颜色；Proposed，先行写入，
-> 原型 [prototype/index.html](prototype/index.html) 已采用）；第五轮评审（2026-11-20，D6 / D7 / D10 / D14，Proposed）：Findings 单张筛选卡、
-> 集中问题卡片宽度、Applications 应用多选与 lane 折叠、Reports & Audit 8 : 4 网格与报告图形；第六轮评审（同日，D7 / D10 / D14，Proposed）：
+> [ADR-0024](../adr/0024-v2-ui-redesign-zh-default-and-owner-first.md) D10 / D14 / D15（指标带、页面筛选、侧栏与标题颜色；Accepted，
+> 原型 [prototype/index.html](prototype/index.html) 已采用）；第五轮评审（2026-11-20，D6 / D7 / D10 / D14）：Findings 单张筛选卡、
+> 集中问题卡片宽度、Applications 应用多选与 lane 折叠、Reports & Audit 8 : 4 网格与报告图形；第六轮评审（同日，D7 / D10 / D14）：
 > 应用多选草稿 +「应用」、整改看板按 Application 分节、删除快照库与覆盖周期条带
 > 唯一 token 来源：[`frontend/src/styles/tokens.css`](../../frontend/src/styles/tokens.css)
 > 界面语言英文；本文件中文。
@@ -25,13 +25,13 @@
 | 区域 | 规格 |
 |---|---|
 | 顶栏 | 高 `--topbar-h`（68px）。内容：产品名、环境徽标（非 production）、当前用户与角色、dev persona 切换。无搜索框、无通知铃、无口号 |
-| 侧栏 | 宽 `--sidebar-w`，上限 **240px**，≥ 1440px 视口时可收窄为 200px；≤ 1280px 时自动折叠为 56px 图标栏，hover / 点击展开。最多四个导航项（Overview、Findings、Applications、Reports & Audit），按当前角色隐藏无权限项；不放 Run health、Pipeline 状态或「Platform health」卡片。颜色：品牌标记底与「SSCC」用 `--brand`，导航文字 `--side-ink`、图标 `--side-ink-2`，悬停底 `--side-fill`，当前项 `--brand-soft` 底 + `--brand` 文字与图标，上下文区块底 `--side-fill`，分隔线 `--side-line`（ADR 0024 D15）。底部为当前登录人（头像、姓名、邮箱）与「退出登录」（ADR 0026 / Spec 0012，Proposed） |
+| 侧栏 | 宽 `--sidebar-w`，上限 **240px**，≥ 1440px 视口时可收窄为 200px；≤ 1280px 时自动折叠为 56px 图标栏，hover / 点击展开。最多四个导航项（Overview、Findings、Applications、Reports & Audit），按当前角色隐藏无权限项；不放 Run health、Pipeline 状态或「Platform health」卡片。颜色：品牌标记底与「SSCC」用 `--brand`，导航文字 `--side-ink`、图标 `--side-ink-2`，悬停底 `--side-fill`，当前项 `--brand-soft` 底 + `--brand` 文字与图标，上下文区块底 `--side-fill`，分隔线 `--side-line`（ADR 0024 D15）。底部为当前登录人（头像、姓名、邮箱）与「退出登录」（ADR 0026 / Spec 0012） |
 | 工作区 | `minmax(0, 1fr)`，**不设 `max-width`**；内边距 `--gap-lg`（24px）/ ≤ 1280px 时 `--gap`（16px）。1440px 视口下工作区 ≥ 1152px，1280px 下 ≥ 1024px |
 | 页面头 | 面包屑（详情页）+ `h1` + 可选徽标 + 右侧操作区。`PageHeader` 的 `subtitle` / `eyebrow` 属性废弃，不再传值。有两个视图的页面（Findings「问题列表 / 扫描运行」、Reports & Audit「报告 / 审计」）在右侧用同一个分段切换控件 |
-| 页面筛选 | Overview、Findings（问题列表）、Applications、Reports & Audit（报告）页面头下方一条：时间、Application、负责人、严重程度、Finding State，5 等分栅格。每页独立保存，不跨页同步；钻取只把来源页条件写入目标页作为初始值。Scan Runs 与 Audit 视图不显示（ADR 0024 D14）。第五轮评审（Proposed）：Findings 只有一张筛选卡，6 等分栅格——第一行五个字段 + SLA 状态；第二行搜索（跨 2 列）+ 快捷视图 + 清除筛选 + 更多筛选 + 批量调整 SLA，与第一行之间一条 `--hairline`；「更多筛选」展开第三行。Applications 的 Application 字段为多选（见 §5） |
-| 列表标题行 | Findings 摘要与分组之间不再放卡片：区块标题「问题列表」+ 计数（`--ink-muted`），右侧排序、全部展开 / 收起、导出；勾选后批量栏紧接其下（ADR 0024 D6 第五轮，Proposed） |
-| 指标带 | Overview 与 Applications 共用一条：Critical、High、Medium 三格在前，`--sev-*-bg` 底 + 3px 严重度色顶边 + `--sev-*-ink` 数值；其后为 Low、To do 与其余指标，白底、正文色、数值 `--fs-kpi-sm`；Applications 统计页面筛选所应用的全部 Application 的合计（ADR 0024 D10 第六轮，Proposed，取代「只统计整改看板选中的 Application」），标签「整改概览」后按范围加「 · {Application}」或「 · 已选 n 个应用」；Reports & Audit 不显示指标带（ADR 0024 D10） |
-| 栅格 | `grid-main-side`：主区 + 侧栏 `minmax(280px, 340px)`（仅详情页）；KPI 磁贴 `auto-fill, minmax(180px, 1fr)`。Reports & Audit 两个视图用同一个 12 列栅格，每行固定 8 : 4（`span 8` + `span 4`），间距 `--gap`，`align-items: stretch`，卡片内部纵向 flex，使同一行卡片等高、所有卡片左右边缘对齐（ADR 0024 D10 第五轮，Proposed） |
+| 页面筛选 | Overview、Findings（问题列表）、Applications、Reports & Audit（报告）页面头下方一条：时间、Application、负责人、严重程度、Finding State，5 等分栅格。每页独立保存，不跨页同步；钻取只把来源页条件写入目标页作为初始值。Scan Runs 与 Audit 视图不显示（ADR 0024 D14）。第五轮评审：Findings 只有一张筛选卡，6 等分栅格——第一行五个字段 + SLA 状态；第二行搜索（跨 2 列）+ 快捷视图 + 清除筛选 + 更多筛选 + 批量调整 SLA，与第一行之间一条 `--hairline`；「更多筛选」展开第三行。Applications 的 Application 字段为多选（见 §5） |
+| 列表标题行 | Findings 摘要与分组之间不再放卡片：区块标题「问题列表」+ 计数（`--ink-muted`），右侧排序、全部展开 / 收起、导出；勾选后批量栏紧接其下（ADR 0024 D6 第五轮） |
+| 指标带 | Overview 与 Applications 共用一条：Critical、High、Medium 三格在前，`--sev-*-bg` 底 + 3px 严重度色顶边 + `--sev-*-ink` 数值；其后为 Low、To do 与其余指标，白底、正文色、数值 `--fs-kpi-sm`；Applications 统计页面筛选所应用的全部 Application 的合计（ADR 0024 D10 第六轮，取代「只统计整改看板选中的 Application」），标签「整改概览」后按范围加「 · {Application}」或「 · 已选 n 个应用」；Reports & Audit 不显示指标带（ADR 0024 D10） |
+| 栅格 | `grid-main-side`：主区 + 侧栏 `minmax(280px, 340px)`（仅详情页）；KPI 磁贴 `auto-fill, minmax(180px, 1fr)`。Reports & Audit 两个视图用同一个 12 列栅格，每行固定 8 : 4（`span 8` + `span 4`），间距 `--gap`，`align-items: stretch`，卡片内部纵向 flex，使同一行卡片等高、所有卡片左右边缘对齐（ADR 0024 D10 第五轮） |
 | 响应 | ≤ 1024px 侧栏抽屉化；≤ 600px 只保证列表、详情可读与关键操作可点 |
 
 ## 3. 字体与文字
@@ -50,7 +50,7 @@
 
 - 不写帮助性句子（「Use this page to…」「This shows…」）。需要解释的信息放 `title` 属性或文档。
 - 标签用名词，按钮用动词，错误用「发生了什么 + 怎么办」一句话。
-- 术语只用 `CONTEXT.md` 中的英文词，映射在 `frontend/src/lib/vocab.ts`。
+- 术语只用 `CONTEXT.md` 中的词；界面文案在 `frontend/src/i18n/zh-CN.ts` / `en.ts`（两份字典键相同，缺键编译失败），服务端叙述在 `backend/sscc/analytics/narrative.py`。
 
 ## 4. 颜色
 
@@ -67,35 +67,42 @@
 
 禁止：在 TSX / CSS 中出现十六进制、`rgb()`、命名颜色；用 severity 色表示非严重度信息；新增 token 不经 ADR。
 
+v2 实施时随原型（ADR 0024）移植、此前未登记的 token：
+
+| token | 值 | 用途 |
+|---|---|---|
+| `--on-accent` | `#ffffff` | 主按钮、选中分段、品牌标识上的文字与图标 |
+| `--scrim` / `--scrim-soft` | 深色 36% / 30% | 对话框与移动端抽屉遮罩 |
+| `--toast-ok` | 浅绿 | 深色 Toast 上的成功图标 |
+| `--shadow-lift` | `0 4px 14px` 6% | 悬停抬起的卡片（看板卡、集中问题卡） |
+| `--fs-chart` | 11px | 图表坐标轴与标签轨 |
+| `--fs-ring` | 18px | 分组头计数圆内数字 |
+| `--fs-h1-sm` | 24px | ≤ 719px 的页面标题 |
+| `--fs-kpi-xs` | 19px | ≤ 1440px 时指标带次要格的数值 |
+| `--radius-3xs` `--radius-2xs` `--radius-xs` `--radius-sm` `--radius-md` `--radius` `--radius-lg` | 2 / 6 / 8 / 10 / 12 / 14 / 18px | 圆角阶梯：条形与标记 / 标签与分段按钮 / 输入与小按钮 / 卡内块 / 图标标识 / 卡片 / 弹层 |
+| `--radius-pill` `--radius-round` | 999px / 50% | 胶囊芯片、圆形头像与圆点 |
+
 ## 5. 组件
 
 | 组件 | 文件 | 用途 | 规则 |
 |---|---|---|---|
-| `Layout` / `PageHeader` | `components/Layout.tsx` | 壳、侧栏、顶栏、页面头 | 页面头只传 `title` `crumbs` `badges` `actions` |
-| `PriorityBadge` `PriorityCell` `StatusChip` `DqBadge` `FreshnessBadge` `SlaChip` `TypeTag` `ConclusionText` | `components/Badges.tsx` | 所有枚举值的视觉表达 | 页面不得自己拼 chip；新增枚举先加 `vocab.ts` 再加组件 |
-| `ImportedCell` `DqHero` | `components/RunCells.tsx` | DQ 相关计数与隔离横幅 | 任何展示 Run 计数的地方必须用 `ImportedCell` |
-| `SortHeader` `Pagination` `MultiSelect` `Menu` `Tabs` `TabPanel` `SearchInput` `Field` `ExternalLink` | `components/Controls.tsx` | 列表与表单控件 | 筛选值写 URL（`lib/url.ts`） |
-| `FormDialog` `ConfirmCheck` | `components/Dialog.tsx` | 写操作表单与二次确认 | Priority、批量更新、Replay、安全门禁审批和配置变更按风险使用；不得提供手工 Done 表单 |
-| `EmptyState` `ErrorState` `InlineError` `TableSkeleton` `BlockSkeleton` `FullPageMessage` | `components/States.tsx` | 四态 | 见 §6 |
-| `Toast` | `components/Toast.tsx` | 操作结果 | 成功一句话，失败用 `InlineError` 留在原位 |
-| `PersonPicker` | `components/PersonPicker.tsx` | 选人 | |
-| `StatTile` `BarList` `SegmentedMeter` `TrendChart` `TrendTable` `HeatMatrix` `ChartCard` | `components/charts/` | 图表 | 见 §7 |
-| `SeverityIcon` `SeverityCount` | `components/Portfolio.tsx` | Critical / High / Medium 计数（Overview、Findings、Applications） | Critical 八边形、High 三角形、Medium 圆形图标，颜色 `--sev-*`；**图标始终配数字**，数字可点击钻取；0 也显示数字（这是集合计数，不是 DQ 状态） |
-| `ProgressMeter` | `components/Portfolio.tsx` | 30 d progress | 显示 `rate` 百分比 + `completed / total` + 细条；`rate = null`（分母 0）显示 `—`，不画空条，`title` 说明口径 |
-| `ProgressDonut` | `components/Portfolio.tsx` | 旧 Overview 30 d progress 组件 | v2 页面不新增使用；整改率按 Spec 0010 以分子 / 分母和 `—` 规则展示 |
-| `RunProgress` | `components/Portfolio.tsx` | Findings 的 Run 处理阶段 | 接收报告 / 格式解析 / 规则处理 / 结果写入；每步 glyph + 状态色，不显示百分比，每步带 `aria-label` |
-| `RunResultCell` | `components/Portfolio.tsx` | Run 的 Scanner Severity 计数 | `result_status=not_counted` 显示 `⊘ Not counted`，`pending` 显示 `Pending`，`not_applicable` 显示 `—` |
-| `RunHealthTable` | `components/RunHealth.tsx` | 旧 Overview Run health 表 | v2 Overview 禁止渲染；兼容代码删除前不得在新页面复用为首页模块 |
-| Workflow monitor | `pages/FindingsPage.tsx` | Findings 内的 Application → workflow → Runs 模块 | 与 Finding 列表共存；总览显示 CI / CD / UAT 最近 Run，展开显示筛选后的历史；按钮带 `aria-expanded` / `aria-controls` |
-| Lane count circle | `pages/ApplicationsPage.tsx` | 折叠 App 卡的 To do / Done 总数 | 数字与文字同时显示；warn / good 状态 token，不使用 severity 色；计数跟随看板筛选 |
-| `OwnerList` / `OwnerEditor` | `components/Portfolio.tsx` / `components/OwnerEditor.tsx` | Application Owners 显示与编辑 | 显示为姓名列表（缺失显示 `Owners required` 状态徽标）；编辑器仅 Dashboard Admin，多选最多 2 人，必须点 Save；409 用 `InlineError` 并刷新 |
-| `OwnerTags` | `components/Portfolio.tsx` | App 卡标题旁的 Owner 全名标签 | Person oid 稳定映射到 token 色槽；不得用随机色或字面颜色；管理员点击进入 `OwnerEditor` |
-| Application 多选 | `pages/ApplicationsPage.tsx`（基于 `MultiSelect`） | Applications 页面筛选的应用字段（ADR 0024 D14 第五、六轮，Proposed） | 与其他筛选字段同高同样式；按钮文案「全部应用」/ 1–2 个名称 /「已选 n 个应用」，单行截断；弹层宽 ≥ 字段宽且 ≥ 320px：搜索；三态「全选 / 取消全选」行（部分勾选时 `indeterminate`，`--hairline` 下边线，右侧「已选 n / 总数」）；按已接入 / 未接入分组的勾选项（右侧待整改数或「未接入」标签，选中项 `--surface-selected` 底）；底部 `--hairline` 上边线，左侧状态提示「至少选择一个应用」，右侧「取消」与主按钮「应用（n）」（无勾选时禁用）。勾选只改草稿，「应用」才生效；「取消」、Esc 或点击外部丢弃草稿；60 秒刷新不关闭弹层。打开时焦点进入搜索框，关闭后回到按钮。第六轮评审删除「已接入」快捷选择与「最后一个勾选项禁用」。其余页面的应用字段仍为单选 `select` |
-| 看板分节（Board section） | `RemediationBoard` | Applications 看板的每个所应用 Application（ADR 0024 D7 第六轮，Proposed） | 卡片内分节纵向排列，间距 12px；收起的分节 `--surface` 底 + `--hairline` 边框，展开的分节 `--surface-sunk` 底，内部 AI 行与 lane 为 `--surface` 底 + `--hairline` 边框；节头最小高 56px：折叠开关（`aria-expanded` / `aria-controls`）、Application 名（与分组标题同一层级，`--ink`）、`OwnerTags`、`--fs-sm` `--ink-muted` 计数（数字加粗、逾期用逾期色）、右对齐的本节「下载整改包」；未接入分节只有节头，计数位置为说明文字。Application Detail 用同一组件的单个分节，不渲染折叠开关 |
-| Lane fold | `RemediationBoard` | 看板 lane 默认折叠（ADR 0024 D7 第五、六轮，Proposed） | 每个分节的每个 lane 默认只渲染第一张卡，各自展开；lane 头右侧幽灵小按钮「展开 N 个 / 收起」带 `aria-expanded` / `aria-controls`；折叠时 lane 底部一行虚线 `--hairline-strong` 边框、`--accent-strong` 文字的「展开其余 N 个」，悬停变实线；lane 只有一张卡时不显示控件 |
-| 集中问题卡片 | `pages/FindingsPage.tsx` | Findings 摘要的集中问题 | 宽 212px（第五轮评审，原 252px）；四行：严重度图形 + 名称、Rule / CVE（`--font-mono` `--fs-xs` `--ink-faint`）、计数（逾期用逾期色）、涉及的 Application（`--fs-2xs`，单行截断）；修复方式与全部 Application 只在悬停 / 键盘聚焦的提示中；选中时 `aria-pressed="true"` 并描边 |
+| `Shell` `LangSeg` | `components/Shell.tsx` | 壳、侧栏（折叠为图标栏）、≤ 1024px 顶栏与抽屉、查看身份切换、语言切换、权限门户入口、登录用户 | 导航项只来自 `/api/me` 的 `pages` |
+| `PageHead` `Fact` `Seg` `DataUpdated` | `components/ui.tsx` | 页面头（标题、面包屑、右侧操作）、事实列表、分段按钮、「数据更新 … HKT」 | 页面头不传副标题；刷新失败时 `DataUpdated` 显示「更新失败 · 显示 t 的数据」 |
+| `Glyph` `SevBadge` `StateTag` `SlaTag` `ProcTag` `CveLink` `RuleCell` | `components/ui.tsx` | 严重度图形、状态、SLA、处理中、CVE 外链（只认 `CVE-yyyy-n`）、Rule 短名 | 页面不得自己拼 chip；文案只来自 i18n 字典 |
+| `Spill` `Ring` `CountOrDash` `KpiBand` | `components/ui.tsx` / `components/KpiBand.tsx` | 严重度计数胶囊、待整改 / 已完成计数圆、指标带 | 承载 count-or-status：未知为 `—`，真实 0 显示 `0` |
+| `OwnerChips` `Avatar` | `components/ui.tsx` | Owner 芯片（最多 2 枚，头像色按人员固定） | 编辑入口只对 Dashboard Admin 渲染 |
+| `PageFilters` `AppMultiSelect` | `components/PageFilters.tsx` | 四页页面筛选；Applications 的应用多选 | 筛选值写本页 URL（`lib/filters.ts`），各页独立 |
+| `Segments` `Cites` `SentenceView` | `components/Narrative.tsx` | 服务端叙述句（数字、Application、Finding、Run、钻取查询）与引用 | 只渲染类型化片段，从不插入 HTML |
+| `Modal` `ToastProvider` `TipLayer` / `useToast` | `components/Overlays.tsx` / `components/toast.ts` | 对话框、操作结果、`data-tip` 提示 | 提示只按纯文本渲染；不得提供手工 Done 表单 |
+| `RunStatusTag` `Stages` `RunsCard` | `pages/findings/RunsCard.tsx` | Run 结果标签、四阶段条、Scan Runs 总览 | 未计入的 Run 显示「⊘ 不计数」，不显示条数；「长时间未运行」只用于最近一次 Run |
+| `GroupCard` `PendingGroup` `SlaAdjustedTag` | `pages/findings/Groups.tsx` | Findings 按 Application 分组、未接入分组、只读「SLA 已调整」 | 不提供整改包（ADR 0023） |
+| `RiskLineChart` `RiskTable` `LineSwatch` | `pages/overview/RiskTrend.tsx` | 应用风险趋势与等价数据表 | 色槽按 `series_slot`，筛选时不变 |
+| Application 多选 | `components/PageFilters.tsx`（`AppMultiSelect`） | Applications 页面筛选的应用字段（ADR 0024 D14 第五、六轮） | 与其他筛选字段同高同样式；按钮文案「全部应用」/ 1–2 个名称 /「已选 n 个应用」，单行截断；弹层宽 ≥ 字段宽且 ≥ 320px：搜索；三态「全选 / 取消全选」行（部分勾选时 `indeterminate`，`--hairline` 下边线，右侧「已选 n / 总数」）；按已接入 / 未接入分组的勾选项（右侧待整改数或「未接入」标签，选中项 `--surface-selected` 底）；底部 `--hairline` 上边线，左侧状态提示「至少选择一个应用」，右侧「取消」与主按钮「应用（n）」（无勾选时禁用）。勾选只改草稿，「应用」才生效；「取消」、Esc 或点击外部丢弃草稿；60 秒刷新不关闭弹层。打开时焦点进入搜索框，关闭后回到按钮。第六轮评审删除「已接入」快捷选择与「最后一个勾选项禁用」。其余页面的应用字段仍为单选 `select` |
+| 看板分节（Board section） | `pages/applications/Board.tsx`（`BoardCardView`） | Applications 看板的每个所应用 Application（ADR 0024 D7 第六轮） | 卡片内分节纵向排列，间距 12px；收起的分节 `--surface` 底 + `--hairline` 边框，展开的分节 `--surface-sunk` 底，内部 AI 行与 lane 为 `--surface` 底 + `--hairline` 边框；节头最小高 56px：折叠开关（`aria-expanded` / `aria-controls`）、Application 名（与分组标题同一层级，`--ink`）、`OwnerTags`、`--fs-sm` `--ink-muted` 计数（数字加粗、逾期用逾期色）、右对齐的本节「下载整改包」；未接入分节只有节头，计数位置为说明文字。Application Detail 用同一组件的单个分节，不渲染折叠开关 |
+| Lane fold | `pages/applications/Board.tsx` | 看板 lane 默认折叠（ADR 0024 D7 第五、六轮） | 每个分节的每个 lane 默认只渲染第一张卡，各自展开；lane 头右侧幽灵小按钮「展开 N 个 / 收起」带 `aria-expanded` / `aria-controls`；折叠时 lane 底部一行虚线 `--hairline-strong` 边框、`--accent-strong` 文字的「展开其余 N 个」，悬停变实线；lane 只有一张卡时不显示控件 |
+| 集中问题卡片 | `pages/findings/Summary.tsx` | Findings 摘要的集中问题 | 宽 212px（第五轮评审，原 252px）；四行：严重度图形 + 名称、Rule / CVE（`--font-mono` `--fs-xs` `--ink-faint`）、计数（逾期用逾期色）、涉及的 Application（`--fs-2xs`，单行截断）；修复方式与全部 Application 只在悬停 / 键盘聚焦的提示中；选中时 `aria-pressed="true"` 并描边 |
 
-新增组件的条件：至少两个页面需要，或承载一条铁律（如 `ImportedCell`）。否则写在页面文件内。
+新增组件的条件：至少两个页面需要，或承载一条铁律（如 `CountOrDash`、`RunStatusTag`）。否则写在页面文件内。
 
 ## 6. 状态
 
@@ -103,12 +110,12 @@
 
 | 态 | 触发 | 表现 |
 |---|---|---|
-| loading | 请求中 | `TableSkeleton` / `BlockSkeleton`，不显示旧数据的数字 |
-| empty | 请求成功且无记录 | `EmptyState`，标题一句名词短语（`No findings match`），可带一个清除筛选操作 |
-| error | 请求失败 | `ErrorState` 带 Try again；401 / 403 / 404 文案固定 |
+| loading | 首次请求中 | 页面 / 区块 `aria-busy`，不显示数字；60 秒自动刷新期间保留上次数据 |
+| empty | 请求成功且无记录 | `EmptyState`，标题一句名词短语（「没有匹配的问题」），可带一个清除筛选操作 |
+| error | 请求失败 | 有旧数据时保留并由 `DataUpdated` 提示更新失败；401 回登录页（带「会话已过期」）；403 显示未开通提示 |
 | forbidden / out of scope | 服务端 404 | 等同 Not found，不区分 |
-| **dq blocked** | Run 的 `dq_status` 属于 DQ 异常 | 计数位置显示 `⊘ Not counted`（`ImportedCell`、Findings Scan Runs 的 `RunResultCell`）；详情页顶部 `DqHero`；KPI 与图表剔除该 Run |
-| **not available** | 字段为 `null`、指标未计算、`pending`、比率分母为 0（如 `progress_30d.rate`、`sla.rate`）、Overview `kpis = null` | 显示 `—`，`title` 说明原因；永不 `?? 0` |
+| **dq blocked** | Run 的 `dq_status` 属于 DQ 异常 | 计数位置显示「⊘ 不计数」（`RunStatusTag`、Scan Runs 单元格、Run Detail 数据数量）；Run Detail 顶部 `.dq-hero`；KPI 与图表剔除该 Run，趋势点为 `null` |
+| **not available** | 字段为 `null`、指标未计算、比率分母为 0（`remediation_rate.rate`、`per_owner_days`）、`kpis = null`、未接入 Application | 显示 `—`（`CountOrDash` `Spill` `Ring` `KpiBand` `fmtPct`）；永不 `?? 0` |
 
 `count-or-status` 规则：渲染任何数字前先判定上面两态。`?? 0` 只允许用于「集合中确实没有该键 = 0」的场景
 （如热力矩阵某格、某 Priority 在 passed Run 中无记录），并且必须在 DQ 判定之后。
@@ -123,7 +130,7 @@
 | 交互 | 点击跳转到带筛选的列表页（URL 真相源） |
 | 文案 | 图表卡片只有标题和图；不加说明文字 |
 
-Reports & Audit 使用的图形（ADR 0024 D10 第五轮，Proposed；第六轮删除已保存快照后不再使用覆盖周期条带；均为页面内 SVG，颜色只用 token）：
+Reports & Audit 使用的图形（ADR 0024 D10 第五轮；第六轮删除已保存快照后不再使用覆盖周期条带；均为页面内 SVG，颜色只用 token）：
 
 | 图形 | 用途 | 规则 |
 |---|---|---|
@@ -163,13 +170,14 @@ Reports & Audit 使用的图形（ADR 0024 D10 第五轮，Proposed；第六轮�
 
 | 项 | 现状 | 目标 |
 |---|---|---|
-| 内联样式 | 120 处（`FindingDetailPage` 24、`ReportsPage` 18、`FindingsPage` 12…） | 0；改为类 |
-| `PageHeader` 的 `subtitle` / `eyebrow` | Overview 已清；其余 7 页仍在用 | 随各页工单删除，最后移除属性与 `.page-sub` |
+| 内联样式 | v2 重写后 0 处 | ✓（ESLint 可升 error） |
+| `PageHeader` 的 `subtitle` / `eyebrow` | v2 `PageHead` 无副标题属性 | ✓ |
 | 侧栏「Platform health · Healthy」 | 已删除；System 页已删除，Overview 只显示 Spec 0010 的运行异常提示 | ✓ |
-| `DqHero` 说明段落 | 三句解释 | 保留标题 + DQ 消息列表，解释移到 `title` |
-| `components.css` 两段定义 | 1534 行与 2083 行起各定义一次 `.app-shell` / `.sidebar` 等（后段 "Calm Control Room" 覆盖前段） | 合并为一段 |
+| `DqHero` 说明段落 | v2 `.dq-hero` 为标题 + 一句影响说明，DQ 消息列表在处理阶段卡 | ✓ |
+| `components.css` 两段定义 | v2 样式从原型整体移植，单段定义 | ✓ |
 | 侧栏 244px、无折叠 | 已改为 240px 上限，≤ 1280px 图标栏，`.page` 无 max-width | ✓ |
 | System 页、独立 Scan Runs 页 | 已删除；Scan Runs 作为 Findings 模块，Run detail 使用 `/findings/runs/:id` | ✓ |
-| Overview Run health / Pipeline 状态 | 存量 `RunHealth.tsx` 与 Overview 消费方 | 按 spec 0010 删除 Overview 消费方；Findings / Applications 使用各自明确的 Run 摘要 |
-| Overview / Findings / Applications 的副标题与内联样式 | 存量清理 | 随 spec 0010 页面工单清除 |
-| 字面颜色 / 尺寸 | 页面文件约 100 处 | 0 |
+| Overview Run health / Pipeline 状态 | 已删除；Overview 只有运行异常卡 | ✓ |
+| Overview / Findings / Applications 的副标题与内联样式 | 已清除 | ✓ |
+| 字面颜色 / 字号 / 圆角 | 0（颜色、字号、圆角全部走 token） | ✓ |
+| 字面间距 | 约 370 处 px 间距（原型移植；仓库此前也无间距 token） | 先定义间距阶梯 token（需 ADR），再碰到即改 |

@@ -13,7 +13,9 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sscc.audit import service as audit
 from sscc.config import Settings
+from sscc.identity.principal import SYSTEM
 from sscc.models import Application, Notification, SyncState
 from sscc.timeutil import HKT, utcnow
 
@@ -100,6 +102,24 @@ class LiveProvider:
             raise DeliveryError(f"{channel} delivery failed with HTTP {resp.status_code}")
 
 
+def _audit_sent(session: Session, n: Notification, outcome: str) -> None:
+    """Spec 0010 §通知: every delivery result is audited (event type 「提醒」)."""
+    audit.record(
+        session,
+        SYSTEM,
+        "notification.sent" if outcome == "sent" else "notification.failed",
+        "notification",
+        n.id,
+        application_id=n.application_id,
+        details={
+            "event": n.event_type,
+            "channel": n.channel,
+            "recipient": n.recipient,
+            "subject": n.subject[:200],
+        },
+    )
+
+
 def _record_failure(n: Notification, error: str, now: datetime) -> None:
     n.attempts += 1
     n.last_error = error[:1000]
@@ -128,9 +148,12 @@ def dispatch(session: Session, provider: Provider, now: datetime | None = None) 
         try:
             provider.send(n.channel, n.recipient, n.subject, n.body)
             n.status, n.sent_at = "sent", now
+            _audit_sent(session, n, "sent")
             counts["sent"] += 1
         except (DeliveryError, httpx.HTTPError) as exc:
             _record_failure(n, str(exc), now)
+            if n.status == "abandoned":
+                _audit_sent(session, n, "failed")
             counts["failed"] += 1
     session.commit()
 
@@ -162,6 +185,7 @@ def _send_digests(session: Session, provider: Provider, now: datetime) -> int:
             provider.send(channel, recipient, f"[SSCC] Daily digest - {len(items)} update(s)", body)
             for n in items:
                 n.status, n.sent_at = "sent", now
+                _audit_sent(session, n, "sent")
             sent += 1
         except (DeliveryError, httpx.HTTPError) as exc:
             for n in items:

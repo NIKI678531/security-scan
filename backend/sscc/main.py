@@ -8,13 +8,14 @@ import uuid
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
 
+import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm.exc import StaleDataError
 
 from sscc import __version__
-from sscc.api import applications, findings, identity, overview, reports, scan_runs, system
+from sscc.api import applications, auth, findings, gateway, identity, overview, reports, scan_runs, system
 from sscc.config import Environment, get_settings
 from sscc.context import client_ip_var, request_id_var
 from sscc.github import webhook
@@ -109,7 +110,15 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-SSCC-Dev-User"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept-Language",
+            "X-Request-ID",
+            "X-SSCC-Dev-User",
+            "X-SSCC-Role",
+            "X-SSCC-Request",
+        ],
         expose_headers=["X-Request-ID", "Content-Disposition"],
         max_age=600,
     )
@@ -120,7 +129,7 @@ def create_app() -> FastAPI:
             {"detail": "This record changed since you opened it. Reload and retry."}, status_code=409
         )
 
-    for module in (identity, overview, scan_runs, findings, applications, reports, system):
+    for module in (auth, identity, overview, scan_runs, findings, applications, reports, gateway, system):
         app.include_router(module.router)
     app.include_router(webhook.router)
     app.include_router(health.router)
@@ -128,3 +137,7 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+
+
+def main() -> None:
+    uvicorn.run("sscc.main:app", host="127.0.0.1", port=8001)

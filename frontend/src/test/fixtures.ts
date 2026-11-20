@@ -1,148 +1,131 @@
-// Shared builders for page tests. Hooks are mocked per test file; these only shape the data.
+// Shared builders for component and route tests. Hooks are mocked per test file; these only shape the data.
 import { vi } from "vitest";
 
-import type {
-  ApplicationPortfolioItem,
-  FindingOut,
-  OwnerOut,
-  OwnerWorkloadOut,
-  RunHealthItem,
-  RunHealthRun,
-} from "../api/types";
+import type { AppCounts, FindingGroup, FindingRow, Me, PageKey, Role, SlaPolicy } from "../api/types";
+import type { AuthValue } from "../auth/context";
 
-export const query = <T,>(data: T) => ({ data, isPending: false, isError: false, isFetching: false, error: null, refetch: vi.fn() });
+export const pendingQuery = () => ({ data: undefined, isPending: true, isError: false, isFetching: true, error: null, dataUpdatedAt: 0, refetch: vi.fn() });
 
-export const pendingQuery = () => ({
-  data: undefined,
-  isPending: true,
-  isError: false,
-  isFetching: true,
-  error: null,
-  refetch: vi.fn(),
-});
+export const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false, error: null, reset: vi.fn() });
 
-export const mutation = (error: unknown = null) => ({ mutate: vi.fn(), isPending: false, error, reset: vi.fn() });
+const PAGES: Record<Role, PageKey[]> = {
+  dashboard_admin: ["overview", "findings", "applications", "reports"],
+  it_head: ["overview", "findings", "reports"],
+  security_admin: ["overview", "findings", "reports"],
+  application_owner: ["applications", "reports"],
+};
 
-export const DANIEL: OwnerOut = { oid: "oid-daniel", name: "Daniel Chan", email: "daniel.chan@example.invalid" };
-export const PRIYA: OwnerOut = { oid: "oid-priya", name: "Priya Nair", email: "priya.nair@example.invalid" };
-export const KEN: OwnerOut = { oid: "oid-ken", name: "Ken Wong", email: "ken.wong@example.invalid" };
-
-export function portfolioItem(overrides: Partial<ApplicationPortfolioItem> = {}): ApplicationPortfolioItem {
+export function me(role: Role, extra: Partial<Me> = {}): Me {
   return {
-    id: "datafabric2",
-    name: "DataFabric 2",
-    status: "active",
-    tracking_mode: "official",
-    owner_migration_required: false,
-    owners: [DANIEL, PRIYA],
-    progress_30d: { completed: 3, total: 12, rate: 0.25 },
-    next_due_at: "2026-11-11T15:59:59Z",
-    remediation: { to_do: 3, in_progress: 6, done: 3 },
-    open_critical: 1,
-    open_high: 4,
-    open_medium: 6,
-    backlog: 20,
-    overdue: 2,
-    sla: { met: 5, total: 6, rate: 5 / 6 },
-    closed_30d: 3,
-    scans: { healthy_required: 2, required_total: 3, runs_30d: 41, freshness: "stale" },
-    row_version: 7,
-    ...overrides,
+    oid: `oid-${role}`,
+    name: "Niki Li",
+    email: "niki.li@csopasset.com",
+    roles: [role],
+    active_role: role,
+    pages: PAGES[role],
+    home: role === "application_owner" ? "applications" : "overview",
+    gateway: role === "dashboard_admin",
+    capabilities: [],
+    scope: { all: role !== "application_owner", application_ids: role === "application_owner" ? ["datafabric2"] : [] },
+    applications: [],
+    auth_mode: "local_test",
+    session_expires_at: null,
+    ...extra,
   };
 }
 
-export function healthRun(overrides: Partial<RunHealthRun> = {}): RunHealthRun {
+export function auth(user: Me | null, extra: Partial<AuthValue> = {}): AuthValue {
   return {
-    id: 101,
-    github_run_id: 17000000101,
-    run_number: 88,
-    run_attempt: 1,
-    html_url: "https://github.com/csop-ai/datafabric2/actions/runs/17000000101",
-    event: "push",
-    head_branch: "main",
-    started_at: "2026-11-03T01:00:00Z",
-    completed_at: "2026-11-03T01:10:00Z",
-    status: "completed",
-    conclusion: "success",
-    ingest_status: "imported",
-    dq_status: "passed",
-    progress: { workflow: "done", artifact: "done", ingest: "done", dq: "done" },
-    result: { critical: 0, high: 2, medium: 5, low: 1, info: 0 },
-    result_status: "counted",
-    ...overrides,
+    config: { mode: "local_test", raw_mode: "local_test", domain: "csopasset.com", microsoft_enabled: false, environment: "dev", session_hours: 8 },
+    me: user,
+    loading: false,
+    signedOut: user === null,
+    unavailable: null,
+    switchRole: vi.fn(),
+    signOut: vi.fn(),
+    refresh: vi.fn(),
+    ...extra,
   };
 }
 
-export function runHealthItem(overrides: Partial<RunHealthItem> = {}): RunHealthItem {
+const POLICY: SlaPolicy = {
+  adjusted: false,
+  days: { critical: 1, high: 5, medium: 15, low: 30 },
+  default_days: { critical: 1, high: 5, medium: 15, low: 30 },
+  clock_start: null,
+  reason: null,
+  changed_by: null,
+  changed_at: null,
+};
+
+const COUNTS: AppCounts = {
+  to_do: 1,
+  critical: 1,
+  high: 0,
+  medium: 0,
+  low: 0,
+  overdue: 1,
+  due_soon: 0,
+  done_in_period: 0,
+  remediation_rate: { done: 0, denominator: 1, rate: 0 },
+  remediation_time_per_owner: { total_days: 0, owners: 0, per_owner_days: null, done: 0 },
+  next_due: null,
+  score: 10,
+};
+
+export function findingRow(extra: Partial<FindingRow> = {}): FindingRow {
   return {
-    application_id: "datafabric2",
-    application_name: "DataFabric 2",
-    tracking_mode: "official",
-    workflow_id: 1,
-    workflow_name: "CI Security Build Pipeline",
-    repository: "csop-ai/datafabric2",
-    environment: null,
-    freshness: "fresh",
-    latest: healthRun(),
-    recent_problems: [],
-    ...overrides,
+    id: 13,
+    key: "F-000013",
+    title: "pillow: buffer overflow",
+    name: "Pillow 图像库缓冲区溢出",
+    explained: true,
+    application: { id: "datafabric2", name: "Datafabric2" },
+    owners: ["Daniel Chan"],
+    rule_id: "CVE-2024-28219",
+    cve: "CVE-2024-28219",
+    kind: "dep",
+    finding_type: "dependency",
+    pipeline: "ci",
+    scanner: "trivy",
+    severity: "critical",
+    state: "to_do",
+    sla_state: "overdue",
+    days_left: null,
+    overdue_days: 74,
+    first_seen_at: "2026-09-05T01:00:00Z",
+    response_started_at: "2026-09-05T01:00:00Z",
+    done_at: null,
+    due_date: "2026-09-07",
+    location: "requirements.txt",
+    source_run: { id: 267, label: "RUN-17000000267" },
+    processing: false,
+    business_priority: null,
+    expected_completion: null,
+    sla_adjusted: false,
+    row_version: 1,
+    ...extra,
   };
 }
 
-export function finding(overrides: Partial<FindingOut> = {}): FindingOut {
+export function findingGroup(items: FindingRow[] = [findingRow()]): FindingGroup {
   return {
-    id: 123,
-    key: "F-000123",
-    title: "Formatted SQL query",
-    finding_type: "sast",
-    scanner: "semgrep",
-    rule_id: "python.lang.security.formatted-sql-query",
-    application_id: "datafabric2",
-    application_name: "DataFabric 2",
-    environment: null,
-    status: "in_remediation",
-    business_priority: "high",
-    scanner_severity: "medium",
-    effective_priority: "high",
-    first_seen_at: "2026-09-01T02:00:00Z",
-    last_seen_at: "2026-11-03T02:00:00Z",
-    ack_due_at: null,
-    fix_due_at: "2026-12-01T02:00:00Z",
-    sla_state: "on_track",
-    overdue_days: null,
-    location: "svr/loader.py:42",
-    latest_pr_url: null,
-    latest_commit_sha: null,
-    observation_count: 4,
-    row_version: 3,
-    ...overrides,
+    application: {
+      id: "datafabric2",
+      name: "Datafabric2",
+      importance: "critical",
+      owners: [{ oid: "oid-daniel", name: "Daniel Chan", email: null }],
+      onboarding_status: "onboarded",
+      onboarded_at: "2026-03-04",
+      repository: "csop-ai/datafabric2",
+      series_slot: 0,
+      row_version: 1,
+      counts: COUNTS,
+      anomalies: [{ pipeline: "uat", kind: "incomplete" }],
+      sla_policy: POLICY,
+    },
+    matched: items.length,
+    total: items.length,
+    items,
   };
 }
-
-export function workload(owners: OwnerOut[], overrides: Partial<OwnerWorkloadOut> = {}): OwnerWorkloadOut {
-  return {
-    key: owners
-      .map((o) => o.oid)
-      .sort()
-      .join(","),
-    owners,
-    application_ids: ["datafabric2"],
-    applications: 1,
-    progress_30d: { completed: 3, total: 12, rate: 0.25 },
-    open_critical: 1,
-    open_high: 4,
-    open_medium: 6,
-    overdue: 2,
-    ...overrides,
-  };
-}
-
-export const me = (globalRole: "security_admin" | "auditor" | "none") => ({
-  oid: "oid-me",
-  name: "Grace Ho",
-  email: null,
-  global_role: globalRole,
-  app_roles: {},
-  capabilities: [],
-  auth_mode: "dev",
-});

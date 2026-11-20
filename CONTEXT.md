@@ -9,7 +9,7 @@
 |---|---|---|
 | Application | 被管理的业务系统，稳定 ID（如 `datafabric2`）。`tracking_mode` 为 `official` 或 `dry_run`；dry-run 不计入正式 KPI | `applications` |
 | Scan onboarding status（扫描接入状态） | Application 对 SSCC 扫描采集的二态状态：未接入或已接入。仅 Dashboard Admin 在接入检查全部通过后以受审计的原子操作置为已接入；后续运行失败、长时间未运行或 DQ 异常只形成运行异常，不改变接入状态 | ADR 0025 · `applications.status` · `applications.tracking_mode` · `applications.onboarded_at` |
-| Auth Gateway | 四个业务页面之外的 SSO 与权限验证门户；识别角色、页面访问组合和 Application Scope；管理入口仅 Dashboard Admin。登录页与测试账号（ADR 0026 / Spec 0012，Proposed）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限 | ADR-0022 · spec 0010 |
+| Auth Gateway | 四个业务页面之外的 SSO 与权限验证门户；识别角色、页面访问组合和 Application Scope；管理入口仅 Dashboard Admin。登录页与测试账号（ADR 0026 / Spec 0012）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限 | ADR-0022 · spec 0010 |
 | Page access bundle | Overview、Findings、Applications、Reports & Audit 四个页面级权限包；获得页面后使用该页定义的功能，不建立第二套页面内访问角色 | ADR-0022 · spec 0010 |
 | Application Owners | 每个 Application 1–2 位责任人，是责任与权限的唯一来源；只有 Dashboard Admin 可修改，整组替换并写审计 `application.owners_changed`（ADR 0014 / 0022） | `application_owners` · `sscc/ownership/` |
 | Owner group（Owner 组合） | 按 Owner oid 有序组合形成的统计单位。双 Owner 的 Application 作为一个组合行，不拆给两人重复计数；无 Owner 的应用归入空组合 | `GET /api/applications/owner-workloads` |
@@ -18,7 +18,7 @@
 | Remediation dashboard | Applications 的 Owner 工作面：当前工作概览、Application 列表、To do / Done 看板、集中整改机会、扫描摘要、整改包和整改完成反馈 | `GET /api/applications/remediation-dashboard` · spec 0010 · ADR 0023 |
 | Remediation package | 只从 Applications / Application Detail 为单个 Finding 或同一 Application 的选择集生成的整改 ZIP；生成时复核 Scope 并写下载审计 | `POST /api/applications/{id}/remediation-package` · ADR 0023 |
 | Remediation completion determination | Owner 无需上传完成材料；后续有效扫描仍出现即保持 To do，全部 active bindings 更新且 absent 才 Done；缺失、失败、解析或 DQ 异常不能证明完成 | ADR 0021 · ADR 0023 · spec 0009 / 0010 |
-| Remediation board | 单个 Application 的 Finding 两 lane：To do / Done；只读投影扫描中 Fingerprint 的出现 / 消失，禁止拖拽。Applications 页的整改看板按页面筛选所应用的 Application 分节，每节是一个 Application 的两 lane 与该节自己的整改包下载；Application Detail 为一个分节（ADR 0024 D7 第六轮，Proposed） | `GET /api/applications/remediation-board` · ADR-0020 · spec 0008 |
+| Remediation board | 单个 Application 的 Finding 两 lane：To do / Done；只读投影扫描中 Fingerprint 的出现 / 消失，禁止拖拽。Applications 页的整改看板按页面筛选所应用的 Application 分节，每节是一个 Application 的两 lane 与该节自己的整改包下载；Application Detail 为一个分节（ADR 0024 D7 第六轮） | `GET /api/applications/remediation-board` · ADR-0020 · spec 0008 |
 | 看板分节（Board section） | Applications 整改看板中一个 Application 的区块：节头（名称、负责人、待整改 / 已逾期 / 已完成计数、本节整改包下载）+ AI 一句话 + To do / Done 两 lane；已接入按风险排序，未接入置底且没有 lane；所应用 ≤ 3 个时全部展开，否则只展开第一节（ADR 0024 D7 第六轮 · spec 0011） | `RemediationBoard` |
 | Finding lane | Finding State 的只读展示：To do / Done；例外不改变 lane，禁止拖拽写状态 | ADR-0020 · spec 0008 |
 | Remediation Work Item (optional evidence) | GitHub / Jira 中的外部工作项；可以作为 Evidence 展示，但 SSCC 不判断它是否修复 Finding，也不以它推进状态 | ADR-0020 |
@@ -89,7 +89,7 @@
 | Response time | 当前 Response cycle 的首次聚合 present 到所有 active Series Bindings 首次 all-clear；只统计 Done cycle，汇总用 median、P90、样本数；v2 指标带与列表改用人均整改耗时 |
 | 人均整改耗时（Remediation time per owner） | 各负责人本期 Done Finding 的整改耗时（Response time，天）之和 ÷ 本期有 Done Finding 的负责人人数；严格按人计算：Done Finding 计入其 Application 的每一位负责人，不区分实际由谁修复，每人合计覆盖其负责的全部 Application；不适用「双 Owner 不重复计数」；例外关闭不计；没有 Done 显示 `—`（ADR 0024 · spec 0011） |
 | Measurement confidence (retired proposal) | Spec 0005 的 Measured / Estimated / Not measured 页面功能；未被最新 v2 需求采纳 |
-| 已保存快照 / 覆盖周期 / 快照对比（Saved snapshot / Periods covered / Snapshot comparison，retired） | 第五轮原型中 Reports & Audit 的报告快照库（生成时冻结数值、导出另存「导出」快照）、快照覆盖周期条带与两快照差值对比；第六轮评审连同页面设计说明 §10.3 原有的 Snapshot library / Snapshot comparison 一并移出范围：报告不保存快照、不按日期重新下载，导出只写审计。周期比较用「周期对比」的本期 / 上期。不要与 Scan Series 的扫描快照混用（ADR 0024 D10 第六轮，Proposed） |
+| 已保存快照 / 覆盖周期 / 快照对比（Saved snapshot / Periods covered / Snapshot comparison，retired） | 第五轮原型中 Reports & Audit 的报告快照库（生成时冻结数值、导出另存「导出」快照）、快照覆盖周期条带与两快照差值对比；第六轮评审连同页面设计说明 §10.3 原有的 Snapshot library / Snapshot comparison 一并移出范围：报告不保存快照、不按日期重新下载，导出只写审计。周期比较用「周期对比」的本期 / 上期。不要与 Scan Series 的扫描快照混用（ADR 0024 D10 第六轮） |
 | 周期对比（Period comparison） | 报告视图中本期与上期的对比卡：按严重度的待整改构成，以及待整改、已逾期、本期新增、本期完成的变化（ADR 0024 D10 · spec 0011） |
 | 整改效率（Remediation pace） | 报告视图中整改率与人均整改耗时的本期 / 上期对比卡（ADR 0024 D10 第五轮） |
 | SLA met | 90 天窗口内结束且有解决到期日的 Response cycle 中按期 Done 的 `met / total` |
@@ -124,16 +124,17 @@
 | Consistency check | 每日 02:00 HKT：回看 7 天 reconcile、重新计数 Observation、校验审计链 |
 | Replay | 用当前 Parser 重新解析已落盘的 Artifact，幂等、审计；旧 parser 版本被取代而非重复 |
 | Import local | 离线导入手工下载的 Run JSON + Artifact 目录，走同一条处理路径 |
-| Ownership migration | 一次性、幂等的 CLI `worker migrate-ownership`（默认 dry-run，`--apply` 执行）：映射 Owners、退役 Assignment 与 `assigned`、撤销旧授权、修正 Saved View（ADR 0014） |
-| SLA 时钟 | 一条从本轮问题首次出现到 Done 的时钟；所有 Finding 类型同口径，例外不暂停；应用 SLA 设置可改变到期天数与起算日（ADR 0024 D13，Proposed） |
+| Ownership migration | **已退役**（v2 基线迁移 `20261120_0001`，生产前切换不迁移旧数据）。原一次性 CLI `worker migrate-ownership`：映射 Owners、退役 Assignment 与 `assigned`、撤销旧授权（ADR 0014） |
+| SLA 时钟 | 一条从本轮问题首次出现到 Done 的时钟；所有 Finding 类型同口径，例外不暂停；应用 SLA 设置可改变到期天数与起算日（ADR 0024 D13） |
 | 应用 SLA 设置（Application SLA settings） | Dashboard Admin、IT Head、Security Admin 设置某个 Application 严重 / 高危 / 中危 / 低危的到期天数与逾期起算日：只从 Findings 筛选卡的「批量调整 SLA」修改，一次一个或多个 Application（只改一个即只勾选一个；全部成功或全部失败，每个 Application 各写一条审计）；必填原因、`row_version`、追加审计 `application.sla_policy_changed`；作用于当前 To do 与之后的 Finding，不改写 Done 的按期 / 逾期结果；偏离公司默认时分组头显示只读「SLA 已调整」，所有角色可见（ADR 0024 D13，入口按第五轮评审 · spec 0011） |
 | 页面筛选（Page filters） | Overview、Findings、Applications、Reports & Audit 页头下方的同一组筛选（时间、Application、负责人、严重程度、Finding State）；每页独立，互不同步；钻取只把来源页条件写入目标页作为初始值。取代「全局筛选」（ADR 0024 D14）。Findings 的页面筛选与 SLA 状态、搜索、快捷视图、更多筛选、批量调整 SLA 合为一张筛选卡；Applications 的 Application 字段可多选，其余页单选（第五轮评审）；Applications 的多选先勾选草稿、点「应用」后生效，取消 / Esc / 点击外部丢弃草稿（第六轮评审） |
 | 逾期起算日（Overdue clock start） | 应用 SLA 设置中计算到期日的起点：默认为首次发现日；指定日期时，首次发现早于该日的 Finding 从该日起算，到期日 = max(首次发现日, 起算日) + 天数（ADR 0024 D13） |
 | Response clock start | 当前 Response cycle 的首次出现时间；Done 后再次出现时重置 | `findings.response_started_at` |
-| SLA State | `on_track` · `due_soon` · `overdue` · `paused` · `met` · `missed` · `none` |
+| SLA State | `on_track` · `due_soon`（到期前 3 个香港工作日内）· `overdue` · `done` · `none`（无到期日）；两状态生命周期下没有 `paused` / `met` / `missed` | `findings/sla.py` `sla_state` |
+| 查看身份（Active role） | 多角色用户当前使用的角色；前端以 `X-SSCC-Role` 请求头携带，服务端校验属于本人角色后才生效，切换写审计 `me.role_switched`；导航与首页跟随当前角色 | `identity/dependencies.py` · `POST /api/me/active-role` |
 | HK business day | 香港公众假期 + 公司假期之外的工作日，存 `holidays` |
 | Audit event / Hash chain | 每个写操作一条追加式审计记录，`prev_hash → hash` 链接（ADR-0005） |
-| 审计事件类型（Audit event type） | Reports & Audit 审计视图对事件的六类分组：登录与权限（Sign-in & access）、问题处理（Finding work）、整改包（Packages）、导出（Exports）、提醒（Reminders）、门禁与重放（Gate & replay）；扫描导入结果是 Run 记录，不作为审计事件显示（ADR 0024 D10 第五轮 · spec 0011）。Application Owner 只看到本人 Application 的事件与本人执行的事件（ADR 0027，Proposed） |
+| 审计事件类型（Audit event type） | Reports & Audit 审计视图对事件的六类分组：登录与权限（Sign-in & access）、问题处理（Finding work）、整改包（Packages）、导出（Exports）、提醒（Reminders）、门禁与重放（Gate & replay）；扫描导入结果是 Run 记录，不作为审计事件显示（ADR 0024 D10 第五轮 · spec 0011）。Application Owner 只看到本人 Application 的事件与本人执行的事件（ADR 0027） |
 | Row version | 乐观锁版本号，冲突返回 409 |
 | Request ID | 每个请求的追踪 ID，写入审计 |
 | 数据更新时间（Data updated） | 页面所用数据的最近更新时间（HKT），显示在四个业务页面与权限门户页头；页面 API 每 60 秒自动刷新且不改变筛选；不同于扫描快照（ADR 0024 / 0025） |
@@ -145,7 +146,7 @@
 | Dashboard Admin | 四页与全部 Application 的管理员；管理角色 / Scope、Application / Owners / Workflow 配置、Priority、Replay Run 和安全门禁审批 |
 | IT Head | 访问 Overview、Findings、Reports & Audit 的管理角色；查看组合风险、报告与审计 |
 | Security Admin | 访问 Overview、Findings、Reports & Audit 的安全运维角色；管理 Finding、核对 Run 与扫描证据 |
-| Application Owner | 应用负责人（`application_owners` 中的 1–2 人）：访问 Applications（默认首页）与 Reports & Audit（ADR 0027，Proposed），只看并处理自己负责的 Application |
+| Application Owner | 应用负责人（`application_owners` 中的 1–2 人）：访问 Applications（默认首页）与 Reports & Audit（ADR 0027），只看并处理自己负责的 Application |
 | Assignee | **已退役**（ADR 0014）。原「工程师：整改、提交证据、申请复测」；`assignee` 授权已撤销，不再授予任何能力 |
 | Management / Auditor (legacy) | 旧合并角色名；v2 分为 IT Head 与页面权限包，不再作为界面角色 |
 | Scope | 用户可见的 Application 集合；越权一律 404 |

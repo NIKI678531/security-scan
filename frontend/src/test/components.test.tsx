@@ -1,109 +1,104 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
 
-import { PriorityBadge, PriorityCell, SlaChip } from "../components/Badges";
-import { spreadLabels, niceTicks } from "../components/charts/chartUtils";
-import { ProgressMeter, RunResultCell, SeverityCount } from "../components/Portfolio";
-import { DqHero, ImportedCell } from "../components/RunCells";
-import { STATUSES, statusMeta } from "../lib/vocab";
+import { KpiBand } from "../components/KpiBand";
+import { CountOrDash, DataUpdated, Ring, Spill } from "../components/ui";
+import { I18nProvider } from "../i18n/Provider";
+import type { Lang } from "../i18n";
+import { GroupCard, PendingGroup } from "../pages/findings/Groups";
+import { RunStatusTag } from "../pages/findings/RunsCard";
+import { findingGroup } from "./fixtures";
 
-describe("severity visual system", () => {
-  it("pairs every priority colour with a glyph and a text label", () => {
-    render(<PriorityBadge value="critical" />);
-    const badge = screen.getByText("Critical");
-    expect(badge).toHaveClass("badge--critical");
-    expect(badge.querySelector(".glyph")?.textContent).toBe("◆");
+vi.mock("../api/hooks", () => ({ useFindingList: () => ({ data: undefined, isFetching: false }) }));
+
+function wrap(node: ReactNode, lang: Lang = "zh-CN") {
+  return render(
+    <I18nProvider initial={lang}>
+      <MemoryRouter>{node}</MemoryRouter>
+    </I18nProvider>,
+  );
+}
+
+describe("count-or-status (CLAUDE.md iron rule 3)", () => {
+  it("KPI band without data shows — in every cell, never 0", () => {
+    wrap(<KpiBand kpis={null} label="KPI" withDueSoon drillable={() => false} onDrill={() => undefined} />);
+    const band = screen.getByRole("region", { name: "KPI" });
+    const values = band.querySelectorAll(".kpi__value");
+    expect(values.length).toBe(10);
+    values.forEach((v) => expect(v.textContent).toBe("—"));
   });
 
-  it("shows business priority first and scanner severity as secondary", () => {
-    render(<PriorityCell business="medium" scanner="high" />);
-    expect(screen.getByText("Medium")).toBeInTheDocument();
-    expect(screen.getByText("Scanner: High")).toBeInTheDocument();
+  it("severity pills and rings show — for unknown and 0 for a real zero", () => {
+    wrap(
+      <>
+        <Spill sev="critical" n={null} />
+        <Spill sev="high" n={0} />
+        <Ring kind="todo" n={null} />
+        <CountOrDash value={undefined} />
+      </>,
+    );
+    expect(document.querySelector(".spill--critical b")?.textContent).toBe("—");
+    expect(document.querySelector(".spill--high b")?.textContent).toBe("0");
+    expect(screen.getByRole("img", { name: "待整改 —" })).toBeInTheDocument();
   });
 
-  it("marks untriaged findings explicitly", () => {
-    render(<PriorityCell business={null} scanner="high" />);
-    expect(screen.getByText("Untriaged · scanner")).toBeInTheDocument();
+  it("a Run that was not counted says so instead of showing a number", () => {
+    wrap(<RunStatusTag run={{ status: "not_counted", counted: false, dq_status: "partial_import" }} />);
+    expect(screen.getByText("⊘ 不计数")).toBeInTheDocument();
   });
 
-  it("states overdue days in text", () => {
-    render(<SlaChip state="overdue" dueAt="2026-10-01T00:00:00Z" overdueDays={12} />);
-    expect(screen.getByText("Overdue 12 d")).toBeInTheDocument();
+  it("a not-onboarded Application lists — instead of counts", () => {
+    const g = findingGroup();
+    wrap(<PendingGroup app={{ ...g.application, onboarding_status: "not_onboarded" }} onEditOwners={null} />);
+    expect(screen.getByText("未接入")).toBeInTheDocument();
+    document.querySelectorAll(".spill b").forEach((b) => expect(b.textContent).toBe("—"));
   });
 });
 
-describe("data quality never reads as zero findings", () => {
-  for (const status of ["missing_artifact", "unsupported_schema", "partial_import", "failed"]) {
-    it(`${status}: imported cell says "Not counted" instead of 0`, () => {
-      const { container } = render(<ImportedCell run={{ dq_status: status as never, imported_observation_count: 0, raw_record_count: 13 }} />);
-      expect(screen.getByText(/Not counted/)).toBeInTheDocument();
-      expect(container.textContent).not.toMatch(/\b0\b/);
-    });
-  }
+describe("data freshness badge", () => {
+  it("shows the HKT time, and the old time with a warning when refresh fails", () => {
+    const { rerender } = wrap(<DataUpdated at="2026-11-20T07:40:00Z" />);
+    expect(screen.getByText(/2026-11-20 15:40/)).toBeInTheDocument();
+    rerender(
+      <I18nProvider initial="zh-CN">
+        <DataUpdated at="2026-11-20T07:40:00Z" failedSince="2026-11-20T07:41:00Z" />
+      </I18nProvider>,
+    );
+    expect(screen.getByText(/更新失败/)).toBeInTheDocument();
+  });
+});
 
-  it("the hero banner explains that results are withheld", () => {
-    render(
-      <DqHero
-        status="failed"
-        messages={[{ code: "severity_unresolved", level: "error", message: "13 results without severity", file: "semgrep.sarif" }]}
+describe("Findings group (ADR 0023: no remediation package on Findings)", () => {
+  it("lists the rows with plain-language names and no package action", () => {
+    const g = findingGroup();
+    wrap(
+      <GroupCard
+        group={g}
+        open
+        onToggle={() => undefined}
+        filtered={false}
+        selected={new Map()}
+        onSelect={() => undefined}
+        sort="sev"
+        dir="asc"
+        onSort={() => undefined}
+        listParams={{}}
+        onEditOwners={null}
       />,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("Data quality failed — results not counted");
-    expect(screen.getByText("severity_unresolved")).toBeInTheDocument();
-  });
-
-  it("passed runs show imported / raw counts", () => {
-    render(<ImportedCell run={{ dq_status: "passed", imported_observation_count: 13, raw_record_count: 13 }} />);
-    expect(screen.getByText("13")).toBeInTheDocument();
-  });
-
-  it("no hero for passing runs", () => {
-    const { container } = render(<DqHero status="passed" messages={[]} />);
-    expect(container).toBeEmptyDOMElement();
+    const card = screen.getByRole("region", { name: "Datafabric2" });
+    expect(within(card).getByRole("link", { name: "Pillow 图像库缓冲区溢出" })).toHaveAttribute("href", "/findings/13");
+    expect(within(card).getByText("UAT · 结果不完整")).toBeInTheDocument();
+    expect(within(card).queryByText(/整改包/)).toBeNull();
+    expect(within(card).getByRole("link", { name: "RUN-17000000267" })).toHaveAttribute("href", "/findings/runs/267");
   });
 });
 
-describe("chart utilities", () => {
-  it("produces clean ticks covering the max", () => {
-    expect(niceTicks(13)).toEqual([0, 5, 10, 15]);
-    expect(niceTicks(0)).toEqual([0, 1]);
-  });
-
-  it("spreads colliding end labels apart while keeping order", () => {
-    const out = spreadLabels([50, 52, 120], 13, 0, 200);
-    expect(out[1]! - out[0]!).toBeGreaterThanOrEqual(13);
-    expect(out[2]).toBe(120);
-  });
-});
-
-describe("portfolio building blocks (spec 0002)", () => {
-  it("severity counts always pair the shape with a number", () => {
-    const { container } = render(<SeverityCount level="critical" value={0} />);
-    expect(screen.getByLabelText("Critical: 0")).toHaveTextContent("0");
-    expect(container.querySelector(".sev-icon--critical")).not.toBeNull();
-  });
-
-  it("30 d progress without findings in scope reads — not 0%", () => {
-    render(<ProgressMeter progress={{ completed: 0, total: 0, rate: null }} />);
-    expect(screen.getByText("—")).toBeInTheDocument();
-    expect(screen.queryByText("0%")).toBeNull();
-  });
-
-  it("30 d progress shows rate and completed / total", () => {
-    render(<ProgressMeter progress={{ completed: 3, total: 12, rate: 0.25 }} />);
-    expect(screen.getByText("25%")).toBeInTheDocument();
-    expect(screen.getByText("3/12")).toBeInTheDocument();
-  });
-
-  it("a quarantined run result is not counted, a pending one is pending", () => {
-    const { rerender } = render(<RunResultCell run={{ result: null, result_status: "not_counted" }} />);
-    expect(screen.getByText("Not counted")).toBeInTheDocument();
-    rerender(<RunResultCell run={{ result: null, result_status: "pending" }} />);
-    expect(screen.getByText("Pending")).toBeInTheDocument();
-  });
-
-  it("the legacy Assigned status stays readable in history", () => {
-    expect(statusMeta("assigned").label).toBe("Assigned (legacy)");
-    expect(STATUSES).not.toContain("assigned");
+describe("language", () => {
+  it("renders the same component in English", () => {
+    wrap(<RunStatusTag run={{ status: "ok", counted: true, dq_status: "passed" }} />, "en");
+    expect(screen.getByText("Succeeded")).toBeInTheDocument();
   });
 });

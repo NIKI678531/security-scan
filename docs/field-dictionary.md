@@ -11,28 +11,27 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 
 ## Registry
 
-### `applications` — one row per onboarded Application (stable ID, e.g. `datafabric2`)
+### `applications` — one row per registered Application (stable ID, e.g. `datafabric2`)
 
 | Column | Type | Meaning |
 |---|---|---|
 | id | varchar(64) PK | Stable Application ID; never reused or renamed |
 | name | varchar(200) | Display name |
 | description | text | Free-text description |
+| importance | varchar(20) | `critical` · `high` · `medium` · `low`; maintained by Dashboard Admin |
 | status | varchar(20) | `onboarding` · `active` · `retired` (retired = history kept, ingestion stopped) |
-| tracking_mode | varchar(20) | `dry_run` (findings visible but excluded from official KPIs, onboarding step 7) · `official` |
-| owner_migration_required | bool | True when the Application's Owners could not be fully determined (ownership migration or a registry document without `owners`). Dashboard Admin only; cleared by a successful `PUT /api/applications/{id}/owners`. Non-retired `active`/`official` rows with this flag block migration `0004` (ADR 0014 / 0022) |
-| escalation_contact / escalation_contact_email | varchar | Escalation for overdue Critical/High |
-| sla_tier | varchar(20) | SLA tier (MVP: `standard` = plan §10.2 table) |
-| auditor_group_id | varchar(64) | Legacy scoped read-only group; v2 page access uses Dashboard Admin / IT Head / Security Admin roles and Application Scope |
+| onboarding_status / onboarded_at | varchar(20) / datetime | Scan onboarding status `not_onboarded` · `onboarded` (ADR 0025). Only Dashboard Admin sets it, atomically with `status=active`, `tracking_mode=official` and `onboarded_at`; run failures never change it. Not-onboarded Applications show `—`, never 0 |
+| tracking_mode | varchar(20) | `dry_run` (excluded from official numbers) · `official` |
 | notify_emails | json[] | Extra e-mail recipients for Application-level notifications |
 | teams_webhook_secret_name | varchar(127) | Key Vault secret *name* holding the Application's Teams webhook URL (never the URL) |
-| onboarded_at / retired_at | datetime | Official tracking start / retirement |
-| created_at / updated_at / row_version | | Bookkeeping, concurrency. Changing Owners also bumps `row_version` |
+| sla_days | json nullable | Application SLA settings `{critical, high, medium, low}` in HK working days (1–365); null = company default 1 / 5 / 15 / 30 (ADR 0024 D13) |
+| sla_clock_start | date nullable | Overdue clock start: due dates count from the later of first seen and this date; null = first seen |
+| sla_reason / sla_changed_by / sla_changed_at | | Reason, actor and time of the last SLA change (also in `application.sla_policy_changed`) |
+| retired_at | datetime | Retirement |
+| created_at / updated_at / row_version | | Bookkeeping, concurrency. Changing Owners or SLA settings also bumps `row_version` |
 
-Removed by migration `0004` (spec 0002, ADR 0014): `business_owner` / `business_owner_email`, `technical_owner` /
-`technical_owner_email` (replaced by `application_owners`), `owner_group_id` and `member_group_id` (Entra groups no longer
-grant the Owner / Assignee role). The ownership migration CLI preserves their last values in the audit event
-`application.owner_migration_required` when an Application could not be mapped.
+Removed by the v2 baseline migration `20261120_0001` (pre-production cut-over): `owner_migration_required`,
+`escalation_contact*`, `sla_tier`, `auditor_group_id` and the v1 owner columns.
 
 ### `application_owners` — the 1–2 accountable Owners of an Application. Unique `(application_id, person_oid)`
 
@@ -80,7 +79,8 @@ Application Owner role for that Application on the next request.
 | repository_id | FK | |
 | github_workflow_id | bigint | GitHub workflow ID (runs are matched on this, not the name) |
 | name / path | varchar | Workflow name / `.github/workflows/*.yml` path |
-| expected_cadence_hours | int | Max hours between default-branch runs before **Stale** (null = event-driven, no staleness) |
+| pipeline | varchar(10) | `ci` · `uat` · `cd` — the Pipeline column in Scan Runs and Applications, and part of the Scan Series key |
+| expected_cadence_hours | int | A Pipeline's latest Run older than twice this is 长时间未运行 (stale); null = event-driven, never stale. Older Runs in a history list are never stale |
 | required | bool | Counts toward Scan Runs summaries in Findings and Applications; never adds a Pipeline status table to Overview |
 | environment_id | FK environments | Default environment for runs (DAST binding) |
 | expected_artifacts | json[] | Artifact contract (ADR 0008): globs (always required), `{pattern, required_when_jobs}` (required when a matching job ran) or `{pattern, role: "copy", source}` (archived, not parsed) |
@@ -176,38 +176,33 @@ Application Owner role for that Application on the next request.
 
 ### `findings` — one managed vulnerability location. Unique `(asset_scope_key, fingerprint)`
 
-> 当前表仍记录旧单轴状态字段；ADR 0021 / spec 0009 的目标模型以 `state=to_do|done`、Scan Series Binding 和
-> `finding_response_cycles` 为真相源。旧 `status`、triage / retest / closure 字段迁移后只供历史兼容，
-> 不再驱动当前 lane。本次在真实生产导入前直接替换旧 v1 并重建合成投影。
+State is a projection of Scan Series presence (ADR 0020 / 0021, spec 0008 / 0009); no user can write it.
 
 | Column | Type | Meaning |
 |---|---|---|
 | id | bigint PK | Displayed as key `F-000123` |
 | application_id / repository_id / environment_id | FK | Scope |
-| asset_scope_key | varchar | Repository ID，或 DAST 的 Application + Environment；与 fingerprint 共同唯一 |
-| finding_type / scanner / rule_id / cwe / category | | Classification |
-| title / description / recommendation | | From the latest observation (scanner text, untrusted — rendered escaped) |
-| location / component | | Display location (`file:line`, `pkg@ver (manifest)`, `METHOD endpoint param`) and component |
-| fingerprint / fingerprint_version | | `sha256(["v1", canonical Rule, Finding, Location])`；Source 不参与（ADR 0021） |
-| state | varchar(10) | `to_do` · `done`，由全部 active Series Bindings 聚合 |
-| response_started_at / done_at | datetime nullable | 当前聚合 Response cycle 的 present / all-clear 时间 |
-| scanner_severity | varchar(10) | Latest normalised scanner severity |
-| business_priority | varchar(10) | Set at triage by Security/IT; drives SLA. Null until triaged (scanner severity used meanwhile) |
-| status | varchar(20) | `new` · `triage` · `in_remediation` · `ready_for_retest` · `closed` · `reopened` · `false_positive` · `risk_accepted` · `duplicate` · `invalidated`. Legacy `assigned` was converted to `in_remediation` by the ownership migration; it survives only in `status_history` (shown as "Assigned (legacy)") |
-| first_seen_at / last_seen_at / last_observed_run_id / observation_count | | Aggregates over observations |
-| triaged_at / triaged_by | | Triage confirmation |
-| confirmed_at | datetime | Security/IT confirmation — starts the remediation clock for AI Review findings |
-| ack_due_at / fix_due_at | datetime | SLA deadlines (see `sla-policy.md`) |
-| fix_clock_started_at | datetime nullable | Current remediation SLA cycle start; first discovery, AI Review confirmation, reopen or Risk Acceptance expiry |
-| ready_for_retest_at / ready_for_retest_by | | Close precondition (plan §9.3) |
-| closed_at / closed_by / close_reason | | Closure by Security/IT |
-| reopen_count | int | Times auto-reopened by a reappearing fingerprint |
-| duplicate_of_id | FK findings | Primary Finding when status = `duplicate` |
-| risk_accepted_until | datetime | Risk acceptance expiry; on expiry the Finding returns to `triage` |
-| latest_pr_url / latest_commit_sha | | Latest remediation reference |
+| asset_scope_key | varchar | `repo:<github_repo_id>`, or `app:<id>` + `env:<env_id>` for DAST; unique together with `fingerprint` |
+| fingerprint | varchar(64) | `sha256(["v1", canonical_rule, canonical_finding, canonical_location])`; Source does not take part (ADR 0021) |
+| canonical_rule / canonical_finding / canonical_location | varchar | The three identity components, kept for explanation and replay |
+| identity_quality | varchar(20) | `strong` · `fallback_review` (Run passes with warnings) · `identity_ambiguous` (whole Run quarantined) |
+| finding_type / scanner / rule_id / cwe / cve / category | | Classification; `cve` drives the knowledge-base match and the NVD link |
+| title / description / recommendation | | From the latest observation (scanner text, untrusted — rendered as plain text) |
+| location / file_path / component / package_name / package_version / fixed_version / ecosystem / endpoint | | Display location and component facts |
+| pipeline | varchar(10) | Pipeline of the first Series that reported it |
+| severity | varchar(10) | Normalised scanner severity `critical` · `high` · `medium` · `low` · `info` |
+| state | varchar(10) | `to_do` (any active Binding present) · `done` (all active Bindings cleared) |
+| cycle_no / response_started_at / done_at | int / datetime | Current response cycle: first presence of this cycle; all-clear time (latest `cleared_at`) |
+| projection_revision | int | Bumped when a late Run rebuilds the history (`projection_corrected`) |
+| first_seen_at / last_seen_at / last_observed_run_id / status_basis_run_id / observation_count | | Aggregates; `status_basis_run_id` is the Run whose snapshot decided the current state |
+| due_date | date nullable | HK working-day SLA due date of the current To do cycle; null when Done |
+| business_priority | varchar(10) | `P0`–`P3`, set by the Application's Owner; never changes state and never extends the due date |
+| expected_completion / work_note / processing | date / text / bool | Owner work fields; `processing` is a work signal only (never Done) |
+| created_at / updated_at / row_version | | Bookkeeping, concurrency (`PATCH /api/findings/{id}`) |
 
-Removed by migration `0004`: `assignee_oid` / `assignee_name` and index `ix_finding_assignee_status_due`. A Finding's
-accountable people are its Application's Owners (`application_owners`).
+Removed by the v2 baseline migration: the single-axis `status`, triage / retest / closure / exception columns,
+`ack_due_at` / `fix_due_at`, `assignee_*` and `fingerprint_version`. The `assignments`, `evidence`,
+`exception_requests` and `exception_decisions` tables are gone with them.
 
 ### `finding_links`
 
@@ -255,42 +250,16 @@ accountable people are its Application's Owners (`application_owners`).
 | projection_revision | Event-time projection revision |
 | superseded_by_event_id | Later Projection Correction; row remains immutable |
 
-### `assignments` — legacy assignment history (read-only, ADR 0014)
-
-No code writes this table any more; the ownership migration CLI set `ended_at` once on every open row. Kept
-permanently so Finding timelines and audits can show who was assigned in the past.
+### `status_history` — append-only. Unique `(finding_id, projection_revision, cycle_no, kind)`
 
 | Column | Meaning |
 |---|---|
-| finding_id / assignee_oid / assignee_name | Who was assigned |
-| assigned_by | Operator |
-| started_at / ended_at | Assignment period (ended when reassigned, or by the ownership migration) |
-
-### `evidence`
-
-Existing evidence rows can be displayed as Finding or remediation-package context. They never drive v2 To do / Done;
-legacy retest/manual-verification values remain readable only.
-
-| Column | Meaning |
-|---|---|
-| type | `pull_request` · `commit` · `deployment` · `configuration` (fix evidence) · `scanner_retest` · `manual_verification` (retest evidence) · `note` |
-| uri | `https://` link only |
-| sha256 | Hash of an uploaded/linked file when applicable |
-| description | Free text (untrusted, rendered escaped) |
-| result | Retest result `passed` / `failed` |
-| visibility | `internal` · `restricted` (restricted excluded from exports) |
-| submitted_by / submitted_by_oid / created_at | Submitter |
-
-### `status_history` — append-only
-
-| Column | Meaning |
-|---|---|
-| from_status / to_status | v2 projection uses To do / Done. Historic rows may contain retired workflow and exception statuses; they are never rewritten |
-| actor | `system` for scan-driven state changes; historic rows may name users from the retired workflow |
-| reason | Projection reason or correction context; v2 users cannot write lifecycle transitions |
-| request_id | Correlates with `audit_events` and logs |
-| event_type / scan_series_id / scan_run_id | Includes `projection_corrected`; traces the Run / Series that changed or superseded a projection |
-| automation_revision / supersedes_event_id | Projection algorithm revision and append-only correction link |
+| kind | `appeared` · `reappeared` · `done` · `projection_corrected` |
+| from_state / to_state | `to_do` / `done` (`from_state` null on first appearance) |
+| cycle_no / projection_revision | Response cycle and projection revision the event belongs to |
+| scan_run_id / event_at | Run whose snapshot caused it; event time (the Run's completion, not the import time) |
+| automation_version / details | Projection algorithm version; structured context (Series, superseded revision) |
+| request_id / created_at | Correlation with `audit_events`; insert time |
 
 ### `priority_changes` — append-only (plan §10.1)
 
@@ -298,29 +267,23 @@ legacy retest/manual-verification values remain readable only.
 |---|---|
 | from_priority / to_priority / reason / actor / created_at | Every Business Priority change |
 
-### `exception_requests` — legacy compatibility only
-
-Retained for old data and audit playback. v2 has no exception page, state, request, approval, notification, or write API.
+### `security_gate_decisions` — append-only
 
 | Column | Meaning |
 |---|---|
-| type | `false_positive` · `risk_accepted` · `duplicate` · `invalidated` |
-| status | `pending` · `approved` · `rejected` · `expired` · `withdrawn` |
-| reason | Mandatory justification |
-| requested_by / requested_by_oid | Requester |
-| expires_at | Mandatory for `risk_accepted` |
-| duplicate_of_id | Mandatory for `duplicate` |
-| security_approved_by / owner_approved_by | Risk Accepted needs both; False Positive needs Security only |
-| decided_at / row_version | |
-
-### `exception_decisions` — legacy compatibility only, append-only
-
-| Column | Meaning |
-|---|---|
-| exception_id | Request decided |
-| approver / approver_oid / approver_role | `security_admin` or `app_owner` (an Owner of the Finding's Application) |
+| scan_run_id | Run the decision is about (Run Detail 安全门禁) |
 | decision | `approve` · `reject` |
-| comment / created_at | |
+| reason | Mandatory (at least 3 characters) |
+| actor_oid / actor_name / request_id / created_at | Dashboard Admin who decided; also audited as `security_gate.decided`. Never changes Finding state |
+
+### `remediation_packages`
+
+| Column | Meaning |
+|---|---|
+| application_id / finding_ids | One Application per package (ADR 0023); the selected To do Findings |
+| language / filters | Package language (`zh-CN` · `en`) and the page filter in force |
+| file_name / blob_uri / size_bytes / sha256 / manifest | The ZIP in the blob store and its per-file SHA-256 manifest |
+| generated_by_oid / generated_by_name / generated_at | Generator; generation and each download are audited (`package.generated` / `package.downloaded`) |
 
 ## Notifications, identity, audit
 
@@ -337,33 +300,61 @@ Retained for old data and audit playback. v2 has no exception page, state, reque
 | status | `pending` · `sent` · `failed` · `abandoned` |
 | attempts / last_error / next_attempt_at / sent_at | Delivery tracking |
 
-### `user_roles` — explicit grants in addition to Entra group mappings. Unique `(entra_oid, role, application_id)`
+### `user_roles` — explicit role grants
 
 | Column | Meaning |
 |---|---|
-| entra_oid / display_name / email | Person |
-| role | v2 effective roles: `dashboard_admin` · `it_head` · `security_admin`. `application_owner` is derived from `application_owners`; legacy `auditor` may remain for migration compatibility. `assignee` and old `app_owner` grants are ignored |
-| application_id | Null = global role |
-| granted_by / created_at / revoked_at | Revocation instead of deletion |
+| person_oid | `people.entra_oid` (test accounts use `local:<email>`) |
+| role | `dashboard_admin` · `it_head` · `security_admin`. `application_owner` is never granted: it is derived from `application_owners` |
+| granted_by / created_at / revoked_at / revoked_by | Revocation instead of deletion |
 
 ### `people` — directory cache
 
 | Column | Meaning |
 |---|---|
-| entra_oid / display_name / email / last_seen_at | Populated on sign-in and by registry `owners`; used by the Owner picker (`GET /api/people`, Dashboard Admin only), `application_owners` and notification recipients (Owners with an e-mail) |
+| entra_oid / display_name / email | Person; populated on sign-in, by registry `owners` and by 添加用户 in the Auth Gateway. A person added in the Auth Gateway has the placeholder `gateway:<email>` until the first Entra sign-in with that e-mail takes over its grants, access and ownership (`access.identity_linked`) |
+| source | `entra` · `local` (test-account sign-in) · `registry` · `gateway` (added in the Auth Gateway) |
+| added_by / added_at | Who added the person in the Auth Gateway |
+| last_seen_at | Last sign-in or directory refresh |
+
+### `user_access` — page bundle and Application Scope per person (Auth Gateway)
+
+| Column | Meaning |
+|---|---|
+| person_oid | PK, `people.entra_oid` |
+| pages | json nullable: subset of `overview` · `findings` · `applications` · `reports`; null = everything the roles allow. Effective pages = role pages ∩ this |
+| scope_all / application_ids | Application Scope for Dashboard Admin / IT Head / Security Admin; Owners are always limited to owned Applications |
+| updated_by / updated_at / row_version | Audited as `access.changed`; optimistic concurrency |
+
+### `auth_sessions` — sign-in sessions (`local_test`, ADR 0026)
+
+| Column | Meaning |
+|---|---|
+| id | Keyed hash of the session token (the token itself lives only in the HttpOnly cookie) |
+| person_oid / email / auth_mode | Who signed in and how |
+| created_at / expires_at / last_seen_at | 8-hour absolute lifetime |
+| revoked_at / revoke_reason | Sign-out or expiry |
+
+### `auth_attempts` — failed sign-in counters. Unique `(kind, key_hash)`
+
+| Column | Meaning |
+|---|---|
+| kind / key_hash | `account` or `source`, with a keyed hash of the account / client address (never the value) |
+| failures / locked_until / updated_at | 5 failures lock for 15 minutes; a successful sign-in clears the account counter |
 
 ### `audit_events` — append-only, hash-chained (ADR 0005)
 
 | Column | Meaning |
 |---|---|
 | created_at | Event time (UTC) |
-| actor_oid / actor_name | Entra identity or `system` |
-| action | e.g. `finding.status_changed`, `finding.priority_changed`, `finding.work_note.changed`, `remediation_package.downloaded`, `export.csv`, `scan_run.replay`, `security_gate.decided`, `application.update`, `application.owners_changed`, `access.role.changed`. Historic transition, exception and assignment events remain readable |
-| target_type / target_id / application_id | Subject and scope |
+| actor_oid / actor_name / actor_role | Identity, display name and the active role at the time; `system` / reminder service for automation; failed sign-ins use `account:<hash16>` |
+| action | e.g. `auth.signed_in`, `auth.sign_in_failed`, `auth.locked`, `me.role_switched`, `access.changed`, `finding.state_changed`, `finding.priority_changed`, `finding.work_updated`, `application.sla_policy_changed`, `application.owners_changed`, `application.onboarding_completed`, `access.identity_linked`, `package.generated`, `package.downloaded`, `export.findings`, `export.report`, `notification.sent`, `scan_run.replay_requested`, `security_gate.decided` |
+| category | Audit event type for the audit view: `access` · `work` · `package` · `export` · `notify` · `replay`; ingestion and projection events are `system` and stay out of the audit view (`domain.audit_category`) |
+| target_type / target_id / application_id | Subject and scope; Owners see events of owned Applications plus their own (ADR 0027) |
 | before_digest / after_digest | SHA-256 of canonical state before/after |
 | details | Structured context (filters, reason, row counts) |
 | request_id / client_ip | Correlation |
-| prev_hash / hash | Chain links |
+| prev_hash / hash | Chain links; `actor_role` and `category` are part of the hash |
 
 ## Platform
 

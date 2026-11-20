@@ -1,7 +1,7 @@
 # Spec 0012 — 登录页与访问开通
 
-* Status: Draft（2026-11-20；同日第六轮评审按 ResearchFlow 登录页修订）
-* PRD: §2.2–§2.3、§4（身份）、§9（安全）· ADR: [0026](../adr/0026-sign-in-and-test-account.md)（Proposed）、0010、0022、
+* Status: Approved（2026-11-20，需求方要求按原型与本 spec 实施；同日第六轮评审按 ResearchFlow 登录页修订）。工单 1–6 已实施，见「实施记录」
+* PRD: §2.2–§2.3、§4（身份）、§9（安全）· ADR: [0026](../adr/0026-sign-in-and-test-account.md)（Accepted）、0010、0022、
   [0027](../adr/0027-owner-access-to-reports-and-audit.md)、0024 D15 ·
   CONTEXT 新词: 登录页（Sign-in page）、测试账号（Test account）、`local_test` 模式、未分配角色（No role）
 * 原型：[docs/design/prototype/index.html](../design/prototype/index.html) `#login`；侧栏身份区；权限门户「添加用户」
@@ -117,12 +117,24 @@ CSOP 员工要用自己的 `@csopasset.com` 企业账号进入 SSCC，系统才�
 | 7 | Entra ID（OIDC + PKCE / MSAL）：启用 Microsoft 按钮、隐藏密码框、`tid` 校验、`oid` 绑定 | 1、租户应用注册 | 验收 10 + 浏览器 + 后端 JWT 测试 |
 | 8 | PRD / threat-model / CONTEXT / UAT 脚本同步 | 批准 | 文档评审 |
 
+## 实施记录（2026-11-20）
+
+* 工单 1–6 已实施：`SSCC_AUTH_MODE=local_test`；`POST /api/auth/login` / `logout`、`GET /api/auth/config`；
+  会话为 HttpOnly Cookie（`auth_sessions` 只存 token 的带密钥哈希，8 小时绝对时长）；失败计数按账号与来源的带密钥哈希
+  记在 `auth_attempts`，第 3 次失败起返回剩余次数，5 次锁定 15 分钟；写请求必须带 `X-SSCC-Request: 1`；
+  `sscc-auth hash-password` 生成 argon2id 哈希，`sscc-auth test-accounts check` 校验配置；`uat` / `production` 下
+  `dev` / `none` / `local_test` 启动失败。
+* 权限门户「添加用户」创建 `gateway:<email>` 占位记录：测试账号登录按邮箱直接使用它；首次 Entra 登录按邮箱接管占位记录的角色、
+  页面组合 / Scope 与 Owner 关系后删除占位，写审计 `access.identity_linked`。
+* Gitleaks：`.gitleaks.toml` 增加 `sscc-argon2id-hash` 规则，提交中出现完整 argon2id 哈希即报警。
+* 工单 7（Entra）未实施：等待租户应用注册；Microsoft 按钮保持禁用。工单 8 的文档同步随本次提交完成。
+
 ## 未决
 
 | 问题 | 建议 | 谁定 |
 |---|---|---|
 | 「CSOP 内部登录平台」是否即 Microsoft Entra ID（`csopasset.com` 租户，与 ResearchFlow 的 `MICROSOFT_TENANT_ID` 同一租户）？应用注册由谁申请？ | 按 Entra 设计；IT 申请应用注册与 `SSCC.*` 应用角色 | IT Head |
-| 测试密码 `1234567` 为 7 位纯数字 | 只用于本机；任何共享环境（含 UAT）前更换为 ≥ 14 位随机密码或直接改用 Entra | Security Admin |
+| 测试密码为 7 位纯数字（明文只在需求沟通与本机 `.env` 的哈希来源中，不入库） | 只用于本机；任何共享环境（含 UAT）前更换为 ≥ 14 位随机密码或直接改用 Entra | Security Admin |
 | UAT 是否允许 `local_test`？ | 不允许（与 `dev` 相同）；UAT 用 Entra | Security Admin |
 | 会话时长：8 小时绝对时长是否加 30 分钟空闲超时？ | 先只做 8 小时绝对时长；空闲超时随 Entra 一起评估 | Security Admin |
 | 测试账号是否需要多角色以演示「查看身份」切换？ | 保持单一平台管理员；原型中的「查看身份」仅为评审工具 | 需求方 |

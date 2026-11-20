@@ -1,41 +1,30 @@
-"""SLA policy (plan section 10).
+"""SLA in Hong Kong working days (PRD §10.3) with the per-Application SLA setting (ADR 0024 D13).
 
-* Acknowledgement deadline: N Hong Kong business days, ending 23:59:59 HKT on the Nth business day after
-  the clock start (weekends, HK general holidays and admin-maintained company holidays excluded).
-* Remediation deadline: N Hong Kong business days, ending 23:59:59 HKT.
-* Clock starts: acknowledgement from first discovery for every type; remediation from first discovery,
-  except AI Review findings, whose remediation clock starts when Security/IT confirms them.
-* Priority raised -> deadlines recomputed with the stricter policy (may become overdue immediately).
-  Priority lowered -> existing deadlines are never extended.
+* Company default: Critical 1, High 5, Medium 15, Low 30 Hong Kong working days; Info is backlog only.
+* The clock of each Response cycle starts on its first presence (HKT calendar date); an Application SLA
+  setting may move the clock start later (``max(first seen date, clock start)``) and change the days.
+* Due date = the N-th working day after the clock-start date (weekends, HK general holidays and company
+  holidays excluded). Overdue = today (HKT) is after the due date. Due soon = due within 3 working days.
+* Severity raised → recomputed (may be overdue at once); lowered → the existing date is never extended.
+* An Application SLA change re-dates current To do Findings; Done cycles keep the date they closed with.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sscc.domain import OPEN_STATUSES, SEVERITY_RANK, FindingStatus, FindingType, Severity
-from sscc.models import Finding, Holiday
-from sscc.timeutil import HKT
+from sscc.config import get_settings
+from sscc.domain import GRADED_SEVERITIES, SEVERITY_RANK, FindingState
+from sscc.models import Application, Finding, Holiday
+from sscc.timeutil import HKT, utcnow
 
-
-@dataclass(frozen=True)
-class SlaPolicy:
-    ack_business_days: int | None
-    fix_business_days: int | None
-
-
-SLA_POLICIES: dict[str, SlaPolicy] = {
-    Severity.CRITICAL: SlaPolicy(1, 1),
-    Severity.HIGH: SlaPolicy(3, 5),
-    Severity.MEDIUM: SlaPolicy(7, 15),
-    Severity.LOW: SlaPolicy(14, 30),
-    Severity.INFO: SlaPolicy(None, None),  # managed as backlog
-}
+DEFAULT_SLA_DAYS: dict[str, int] = {"critical": 1, "high": 5, "medium": 15, "low": 30}
+MIN_SLA_DAYS = 1
+MAX_SLA_DAYS = 365
 
 
 class BusinessCalendar:
@@ -49,98 +38,107 @@ class BusinessCalendar:
     def is_business_day(self, day: date) -> bool:
         return day.weekday() < 5 and day not in self.holidays
 
-    def add_business_days(self, start: datetime, days: int) -> datetime:
-        """End of the ``days``-th HK business day strictly after the start's HKT date."""
-        current = start.astimezone(HKT).date()
+    def add_business_days(self, start: date, days: int) -> date:
+        """The ``days``-th HK working day strictly after ``start``."""
+        current = start
         remaining = days
         while remaining > 0:
             current += timedelta(days=1)
             if self.is_business_day(current):
                 remaining -= 1
-        return datetime.combine(current, time(23, 59, 59), tzinfo=HKT)
+        return current
+
+    def working_days_between(self, start: date, end: date) -> int:
+        """Working days in (start, end]; negative when end < start."""
+        if end == start:
+            return 0
+        sign = 1
+        lo, hi = start, end
+        if end < start:
+            lo, hi, sign = end, start, -1
+        count = 0
+        current = lo
+        while current < hi:
+            current += timedelta(days=1)
+            if self.is_business_day(current):
+                count += 1
+        return count * sign
 
 
-def effective_priority(finding: Finding) -> str:
-    return finding.business_priority or finding.scanner_severity
+def hk_date(value: datetime) -> date:
+    return value.astimezone(HKT).date()
 
 
-def fix_clock_start(finding: Finding) -> datetime | None:
-    if finding.fix_clock_started_at is not None:
-        return finding.fix_clock_started_at
-    if finding.finding_type == FindingType.AI_REVIEW:
-        return finding.confirmed_at
-    return finding.first_seen_at
+def hk_today() -> date:
+    return hk_date(utcnow())
 
 
-def compute_deadlines(
-    finding: Finding, calendar: BusinessCalendar, clock_start: datetime | None = None
-) -> tuple[datetime | None, datetime | None]:
-    """``clock_start`` overrides discovery time (used when a closed finding is reopened)."""
-    policy = SLA_POLICIES[effective_priority(finding)]
-    ack_start = clock_start or finding.first_seen_at
-    ack_due = (
-        calendar.add_business_days(ack_start, policy.ack_business_days)
-        if policy.ack_business_days is not None
-        else None
-    )
-    start = clock_start if clock_start and fix_clock_start(finding) else fix_clock_start(finding)
-    fix_due = (
-        calendar.add_business_days(start, policy.fix_business_days)
-        if policy.fix_business_days is not None and start is not None
-        else None
-    )
-    return ack_due, fix_due
+def policy_days(app: Application) -> dict[str, int]:
+    days = dict(DEFAULT_SLA_DAYS)
+    if app.sla_days:
+        days.update({k: int(v) for k, v in app.sla_days.items() if k in DEFAULT_SLA_DAYS})
+    return days
 
 
-def apply_deadlines(
-    finding: Finding,
+def is_adjusted(app: Application) -> bool:
+    return bool(app.sla_clock_start) or (app.sla_days is not None and policy_days(app) != DEFAULT_SLA_DAYS)
+
+
+def compute_due_date(
+    cycle_start: datetime,
+    severity: str,
     calendar: BusinessCalendar,
     *,
-    previous_priority: str | None,
-    clock_start: datetime | None = None,
-) -> None:
-    """Recompute deadlines; on a priority decrease keep the earlier (stricter) existing deadlines."""
-    policy = SLA_POLICIES[effective_priority(finding)]
-    existing_start = fix_clock_start(finding)
-    if policy.fix_business_days is not None and existing_start is not None:
-        finding.fix_clock_started_at = clock_start or existing_start
-    ack_due, fix_due = compute_deadlines(finding, calendar, clock_start)
-    lowered = (
-        previous_priority is not None
-        and SEVERITY_RANK[effective_priority(finding)] < SEVERITY_RANK[previous_priority]
+    days: dict[str, int] | None = None,
+    clock_start: date | None = None,
+) -> date | None:
+    if severity not in GRADED_SEVERITIES:
+        return None
+    start = hk_date(cycle_start)
+    if clock_start is not None and clock_start > start:
+        start = clock_start
+    n = (days or DEFAULT_SLA_DAYS)[severity]
+    return calendar.add_business_days(start, n)
+
+
+def due_for(finding: Finding, app: Application, calendar: BusinessCalendar) -> date | None:
+    return compute_due_date(
+        finding.response_started_at,
+        finding.severity,
+        calendar,
+        days=policy_days(app),
+        clock_start=app.sla_clock_start,
     )
-    if lowered:
-        finding.ack_due_at = _earliest(finding.ack_due_at, ack_due)
-        finding.fix_due_at = _earliest(finding.fix_due_at, fix_due)
+
+
+def apply_severity_change(
+    finding: Finding, app: Application, calendar: BusinessCalendar, new_severity: str
+) -> None:
+    old = finding.severity
+    finding.severity = new_severity
+    if finding.state != FindingState.TO_DO:
+        return
+    new_due = due_for(finding, app, calendar)
+    if SEVERITY_RANK.get(new_severity, 0) < SEVERITY_RANK.get(old, 0) and finding.due_date is not None:
+        finding.due_date = (
+            min(d for d in (finding.due_date, new_due) if d is not None) if new_due else finding.due_date
+        )
     else:
-        finding.ack_due_at = ack_due
-        finding.fix_due_at = fix_due
+        finding.due_date = new_due
 
 
-def _earliest(a: datetime | None, b: datetime | None) -> datetime | None:
-    if a is None:
-        return b
-    if b is None:
-        return a
-    return min(a, b)
+def sla_state(finding: Finding, today: date, calendar: BusinessCalendar) -> str:
+    """``done`` · ``overdue`` · ``due_soon`` · ``on_track`` · ``none`` (Info: no deadline)."""
+    if finding.state == FindingState.DONE:
+        return "done"
+    if finding.due_date is None:
+        return "none"
+    if today > finding.due_date:
+        return "overdue"
+    if calendar.working_days_between(today, finding.due_date) <= get_settings().sla_due_soon_days:
+        return "due_soon"
+    return "on_track"
 
 
-def sla_state(finding: Finding, now: datetime, due_soon_days: int = 3) -> tuple[str, int | None]:
-    """Return (state, overdue_days). States: on_track|due_soon|overdue|paused|met|missed|none."""
-    due = finding.fix_due_at
-    if finding.status == FindingStatus.CLOSED:
-        if due is None or finding.closed_at is None:
-            return "none", None
-        return ("met", None) if finding.closed_at <= due else ("missed", None)
-    if finding.status not in OPEN_STATUSES:
-        return "paused", None
-    # Acknowledgement deadline applies until the finding has been triaged.
-    if finding.triaged_at is None and finding.ack_due_at is not None and now > finding.ack_due_at:
-        return "overdue", max(1, (now - finding.ack_due_at).days)
-    if due is None:
-        return "none", None
-    if now > due:
-        return "overdue", max(1, (now - due).days)
-    if due - now <= timedelta(days=due_soon_days):
-        return "due_soon", None
-    return "on_track", None
+def overdue_days(finding: Finding, today: date) -> int:
+    return (today - finding.due_date).days if finding.due_date and today > finding.due_date else 0

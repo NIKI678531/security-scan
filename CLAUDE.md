@@ -12,7 +12,7 @@ Finding 管理和 Scan Runs，但不放整改包；整改包与整改完成反�
 
 ```bash
 # backend（Python 3.12 + uv）
-cd backend && uv sync --extra dev
+cd backend && uv sync --extra dev && cp .env.example .env      # 填 SSCC_TEST_ACCOUNTS（uv run sscc-auth hash-password）
 uv run alembic upgrade head && uv run sscc-seed --demo
 uv run sscc-api                                             # API 127.0.0.1:8001，dev 下 /api/docs
 uv run python -m sscc.worker run                              # 常驻 Worker（可选）
@@ -76,9 +76,9 @@ npm run typecheck && npm run lint && npm run test && npm run build
 - 改页面 → `docs/PRD.md` §6 对应小节 + ADR-0022 / 0023 + spec 0010 + `docs/design/design-system.md`
 - 改 API / 表 → `docs/PRD.md` §7–§11、`docs/field-dictionary.md`、`docs/rbac-matrix.md`
 - 改 Parser / DQ / Fingerprint → `docs/input-contract.md`、`docs/fingerprint-generation-rules.md`、ADR-0008 / 0021、spec 0009、`docs/runbooks/parser-release-rollback.md`
-- 改 SLA / 状态机 → `docs/sla-policy.md`、ADR-0020 / 0021、spec 0009、`backend/sscc/findings/states.py`
+- 改 SLA / 状态机 → `docs/sla-policy.md`、ADR-0020 / 0021、spec 0009、`backend/sscc/findings/projection.py` `sla.py`
 - 改 Owner / 责任人 / 页面权限 → ADR-0014 / 0022、spec 0010、`docs/rbac-matrix.md`
-- 本地模式 / 部署 → ADR-0010、`docs/architecture.md`
+- 本地模式 / 部署 → ADR-0010、`docs/architecture.md`；数据库本地为 SQLite（`backend/.env.example`），线上 SQL 只改 `SSCC_DATABASE_URL`，迁移必须同时适用 SQLite 与 MSSQL
 - 不认识的术语 → `CONTEXT.md`
 
 ## 保鲜

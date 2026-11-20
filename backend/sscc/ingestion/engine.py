@@ -1,46 +1,45 @@
-"""Applies data-quality-approved observations to Findings (plan 7, 9.2).
+"""Applies data-quality-approved observations to Findings and Scan Series (Spec 0009).
 
-Automatic actions only: create New findings, update first/last seen and observations, Reopen closed
-findings that re-appear, compute SLA deadlines, and record scanner-retest evidence. The engine never
-closes, accepts, or marks anything False Positive.
+Automatic actions only: identify each record (Rule + Finding + Location), write immutable Observations, create
+Findings on first presence, keep last-seen / severity current, then hand one presence snapshot per Scan
+Series to the projection engine, which alone decides To do / Done.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
 
 from sscc.audit import service as audit
-from sscc.domain import (
-    SEVERITY_RANK,
-    EvidenceType,
-    FindingStatus,
-    FindingType,
-    NotificationEvent,
-    Severity,
+from sscc.domain import SEVERITY_RANK, FindingType, NotificationEvent, Severity, StatusEventKind
+from sscc.findings.projection import (
+    ProjectionStats,
+    Projector,
+    active_observation_filter,
+    present_finding_ids,
 )
-from sscc.findings.lifecycle import change_status
-from sscc.findings.sla import BusinessCalendar, apply_deadlines
+from sscc.findings.sla import BusinessCalendar, apply_severity_change
 from sscc.identity.principal import SYSTEM
-from sscc.ingestion.fingerprint import FINGERPRINT_VERSION, FingerprintScope, compute
+from sscc.ingestion.fingerprint import Identity, RunIdentityReview, asset_scope_key, identify, review_run
 from sscc.ingestion.parsers.base import CanonicalObservation
 from sscc.ingestion.quality import FileResult
 from sscc.models import (
     Application,
     ArtifactParse,
-    Evidence,
     Finding,
     Observation,
     ObservationCorrection,
     ScanRun,
-    StatusHistory,
+    ScanSeries,
 )
 from sscc.notifications import service as notify
 from sscc.timeutil import utcnow
+
+_CVE_RULE = ("CVE-",)
 
 
 @dataclass
@@ -50,11 +49,26 @@ class ApplyStats:
     preliminary: int = 0
     created: int = 0
     updated: int = 0
-    reopened: int = 0
     superseded: int = 0
-    retest_passed: int = 0
-    retest_failed: int = 0
+    snapshots: int = 0
+    projection: ProjectionStats = field(default_factory=ProjectionStats)
     touched_findings: set[int] = field(default_factory=set)
+    created_ids: set[int] = field(default_factory=set)
+
+
+@dataclass
+class PreparedRecord:
+    obs: CanonicalObservation
+    identity: Identity
+    file: FileResult
+
+
+@dataclass
+class PreparedRun:
+    records: list[PreparedRecord]
+    review: RunIdentityReview
+    # (scope key, scanner) of every Series the run produced a complete snapshot for
+    series: set[tuple[str, str, str]]  # (asset_scope_key, scanner, finding_type_hint)
 
 
 def display_location(obs: CanonicalObservation) -> str | None:
@@ -64,65 +78,124 @@ def display_location(obs: CanonicalObservation) -> str | None:
         return f"{obs.package_name}{version}{manifest}"[:1000]
     if obs.finding_type == FindingType.DAST:
         param = f" [{obs.parameter}]" if obs.parameter else ""
-        return f"{obs.http_method or ''} {obs.endpoint}{param}".strip()[:1000]
+        return f"{obs.http_method or 'GET'} {obs.endpoint}{param}".strip()[:1000]
     if obs.file_path:
         return (f"{obs.file_path}:{obs.start_line}" if obs.start_line else obs.file_path)[:1000]
     return obs.component
 
 
-def active_observation_filter() -> ColumnElement[bool]:
-    return ~exists().where(
-        and_(
-            ObservationCorrection.observation_id == Observation.id,
-            ObservationCorrection.kind.in_(("superseded", "invalidated")),
-        )
-    )
+def cve_of(obs: CanonicalObservation) -> str | None:
+    rule = (obs.rule_id or "").upper()
+    return rule if rule.startswith(_CVE_RULE) else None
 
 
 class Engine:
     def __init__(self, session: Session, calendar: BusinessCalendar):
         self.session = session
         self.calendar = calendar
+        self.projector = Projector(session, calendar)
 
-    # ------------------------------------------------------------------ public
+    # ------------------------------------------------------------------ identity review (before any write)
+
+    @staticmethod
+    def prepare(run: ScanRun, app: Application, files: list[FileResult]) -> PreparedRun:
+        records: list[PreparedRecord] = []
+        series: set[tuple[str, str, str]] = set()
+        repo_id = run.repository.github_repo_id
+        for f in files:
+            if f.outcome is None:
+                continue
+            dast = "zap" in f.outcome.parser_name or "zap" in f.outcome.scanners_covered
+            for scanner in f.outcome.scanners_covered:
+                scope = asset_scope_key(
+                    FindingType.DAST if dast and scanner == "zap" else FindingType.SAST,
+                    github_repo_id=repo_id,
+                    application_id=app.id,
+                    environment_id=run.environment_id,
+                )
+                series.add((scope, scanner, FindingType.DAST if dast and scanner == "zap" else "repo"))
+            for obs in f.outcome.observations:
+                scope = asset_scope_key(
+                    obs.finding_type,
+                    github_repo_id=repo_id,
+                    application_id=app.id,
+                    environment_id=run.environment_id,
+                )
+                records.append(PreparedRecord(obs, identify(obs, scope), f))
+                series.add((scope, obs.scanner, obs.finding_type))
+        review = review_run([(r.obs, r.identity) for r in records])
+        # one Series per (scope, scanner): drop the type hint duplicates
+        unique: dict[tuple[str, str], tuple[str, str, str]] = {}
+        for item in series:
+            unique.setdefault((item[0], item[1]), item)
+        return PreparedRun(records, review, set(unique.values()))
+
+    # ------------------------------------------------------------------ apply
 
     def apply(
         self,
         run: ScanRun,
         app: Application,
-        files: list[FileResult],
+        prepared: PreparedRun,
         parse_rows: dict[tuple[int, str], ArtifactParse],
     ) -> ApplyStats:
         stats = ApplyStats()
-        scope = FingerprintScope(
-            application_id=app.id,
-            github_repo_id=run.repository.github_repo_id,
-            environment=run.environment.name if run.environment else None,
-        )
         observed_at = run.gh_completed_at or run.gh_updated_at or utcnow()
         preliminary = not run.is_default_branch
-        scanners: set[str] = set()
 
         superseded_scopes: set[tuple[int, str, str]] = set()
-        for f in files:
-            if f.outcome is None:
-                continue
-            scanners |= f.outcome.scanners_covered
-            scope_key = (f.artifact_key, f.outcome.parser_name, f.outcome.parser_version)
-            if scope_key not in superseded_scopes:  # one artifact may hold several files of one parser
+        series_rows: dict[tuple[str, str], ScanSeries] = {}
+        if not preliminary:
+            for scope, scanner, _hint in sorted(prepared.series):
+                series_rows[(scope, scanner)] = self._series(run, app, scope, scanner)
+
+        for rec in prepared.records:
+            outcome = rec.file.outcome
+            assert outcome is not None
+            scope_key = (rec.file.artifact_key, outcome.parser_name, outcome.parser_version)
+            if scope_key not in superseded_scopes:
                 superseded_scopes.add(scope_key)
                 stats.superseded += self._supersede_older_versions(*scope_key)
-            parse_row = parse_rows[(f.artifact_key, f.file_path)]
-            for obs in f.outcome.observations:
-                self._apply_one(
-                    run, app, scope, obs, f.artifact_key, parse_row, observed_at, preliminary, stats
-                )
+            parse_row = parse_rows[(rec.file.artifact_key, rec.file.file_path)]
+            series = series_rows.get((rec.identity.asset_scope_key, rec.obs.scanner))
+            self._apply_one(run, app, rec, parse_row, series, observed_at, preliminary, stats)
 
         if not preliminary:
-            self._scanner_retest(run, app, scanners, stats)
+            for (_scope, _scanner), series in sorted(series_rows.items()):
+                present = present_finding_ids(self.session, series.id, run.id)
+                lineage = sorted({a.sha256 for a in run.artifacts if a.sha256})
+                result = self.projector.apply_snapshot(
+                    series, run, observed_at, present, lineage, frozenset(stats.created_ids)
+                )
+                stats.snapshots += 1
+                self._merge(stats.projection, result)
+            self._notify_transitions(app, stats.projection)
         return stats
 
-    # ------------------------------------------------------------------ internals
+    @staticmethod
+    def _merge(total: ProjectionStats, part: ProjectionStats) -> None:
+        total.created_bindings += part.created_bindings
+        total.to_done += part.to_done
+        total.reappeared += part.reappeared
+        total.corrected += part.corrected
+        total.late = total.late or part.late
+        total.transitions.extend(part.transitions)
+
+    def _series(self, run: ScanRun, app: Application, scope: str, scanner: str) -> ScanSeries:
+        key = f"{scope}|wf:{run.workflow_id}|scanner:{scanner}"
+        series = self.session.scalars(select(ScanSeries).where(ScanSeries.series_key == key)).first()
+        if series is None:
+            series = ScanSeries(
+                series_key=key,
+                application_id=app.id,
+                asset_scope_key=scope,
+                workflow_id=run.workflow_id,
+                scanner=scanner,
+                environment_id=run.environment_id if scope.startswith("app:") else None,
+            )
+            self.session.add(series)
+            self.session.flush()
+        return series
 
     def _supersede_older_versions(self, artifact_id: int, parser_name: str, parser_version: str) -> int:
         stale = self.session.scalars(
@@ -154,17 +227,17 @@ class Engine:
         self,
         run: ScanRun,
         app: Application,
-        scope: FingerprintScope,
-        obs: CanonicalObservation,
-        artifact_id: int,
+        rec: PreparedRecord,
         parse_row: ArtifactParse,
+        series: ScanSeries | None,
         observed_at: datetime,
         preliminary: bool,
         stats: ApplyStats,
     ) -> None:
+        obs, ident = rec.obs, rec.identity
         already = self.session.scalar(
             select(Observation.id).where(
-                Observation.artifact_id == artifact_id,
+                Observation.artifact_id == rec.file.artifact_key,
                 Observation.parser_version == parse_row.parser_version,
                 Observation.source_record_key == obs.source_record_key,
             )
@@ -173,24 +246,29 @@ class Engine:
             stats.skipped_existing += 1
             return
 
-        fingerprint = compute(obs, scope)
         finding: Finding | None = None
         if preliminary:
             stats.preliminary += 1
         else:
-            finding = self._upsert_finding(run, app, obs, fingerprint, observed_at, stats)
+            finding = self._upsert_finding(run, app, rec, observed_at, stats)
 
         self.session.add(
             Observation(
                 finding_id=finding.id if finding else None,
                 scan_run_id=run.id,
-                artifact_id=artifact_id,
+                series_id=series.id if series else None,
+                artifact_id=rec.file.artifact_key,
                 artifact_parse_id=parse_row.id,
                 source_record_key=obs.source_record_key,
                 parser_name=parse_row.parser_name,
                 parser_version=parse_row.parser_version,
-                fingerprint=fingerprint,
-                fingerprint_version=FINGERPRINT_VERSION,
+                asset_scope_key=ident.asset_scope_key,
+                fingerprint=ident.fingerprint,
+                canonical_rule=ident.rule[:500],
+                canonical_finding=ident.finding[:500],
+                canonical_location=ident.location[:1200],
+                identity_quality=ident.quality,
+                normalization_trace=ident.trace,
                 finding_type=obs.finding_type,
                 scanner=obs.scanner,
                 tool_version=obs.tool_version,
@@ -223,69 +301,57 @@ class Engine:
         self.session.flush()
         stats.observations += 1
 
-    def _find_by_fingerprint(self, fingerprint: str) -> Finding | None:
+    def _upsert_finding(
+        self, run: ScanRun, app: Application, rec: PreparedRecord, observed_at: datetime, stats: ApplyStats
+    ) -> Finding:
+        obs, ident = rec.obs, rec.identity
+        severity = obs.normalized_severity or Severity.INFO
         finding = self.session.scalars(
             select(Finding).where(
-                Finding.fingerprint_version == FINGERPRINT_VERSION, Finding.fingerprint == fingerprint
+                Finding.asset_scope_key == ident.asset_scope_key, Finding.fingerprint == ident.fingerprint
             )
         ).first()
-        seen: set[int] = set()
-        # Merged findings forward new observations to their primary.
-        while finding is not None and finding.status == FindingStatus.DUPLICATE and finding.duplicate_of_id:
-            if finding.id in seen:
-                break
-            seen.add(finding.id)
-            finding = self.session.get(Finding, finding.duplicate_of_id)
-        return finding
-
-    def _upsert_finding(
-        self,
-        run: ScanRun,
-        app: Application,
-        obs: CanonicalObservation,
-        fingerprint: str,
-        observed_at: datetime,
-        stats: ApplyStats,
-    ) -> Finding:
-        severity = obs.normalized_severity or Severity.INFO
-        finding = self._find_by_fingerprint(fingerprint)
         if finding is None:
             finding = Finding(
                 application_id=app.id,
                 repository_id=run.repository_id,
                 environment_id=run.environment_id if obs.finding_type == FindingType.DAST else None,
+                asset_scope_key=ident.asset_scope_key,
+                fingerprint=ident.fingerprint,
+                canonical_rule=ident.rule[:500],
+                canonical_finding=ident.finding[:500],
+                canonical_location=ident.location[:1200],
+                identity_quality=ident.quality,
                 finding_type=obs.finding_type,
                 scanner=obs.scanner,
                 rule_id=obs.rule_id,
                 cwe=obs.cwe,
+                cve=cve_of(obs),
                 category=obs.category,
                 title=obs.title,
                 description=obs.description or obs.message,
                 recommendation=obs.recommendation,
                 location=display_location(obs),
+                file_path=obs.file_path or obs.manifest_path,
                 component=obs.component,
-                fingerprint=fingerprint,
-                fingerprint_version=FINGERPRINT_VERSION,
-                scanner_severity=severity,
-                status=FindingStatus.NEW,
+                package_name=obs.package_name,
+                package_version=obs.package_version,
+                fixed_version=obs.fixed_version,
+                ecosystem=obs.ecosystem,
+                endpoint=obs.endpoint,
+                pipeline=run.workflow.pipeline,
+                severity=severity,
+                state="to_do",
+                cycle_no=1,
+                response_started_at=observed_at,
                 first_seen_at=observed_at,
                 last_seen_at=observed_at,
                 last_observed_run_id=run.id,
                 observation_count=1,
-                latest_commit_sha=run.head_sha,
             )
             self.session.add(finding)
             self.session.flush()
-            apply_deadlines(finding, self.calendar, previous_priority=None)
-            self.session.add(
-                StatusHistory(
-                    finding_id=finding.id,
-                    from_status=None,
-                    to_status=FindingStatus.NEW,
-                    actor=SYSTEM.label(),
-                    reason=f"First observed in run {run.github_run_id}",
-                )
-            )
+            self.projector.open_first_cycle(finding, observed_at, run.id)
             audit.record(
                 self.session,
                 SYSTEM,
@@ -293,11 +359,8 @@ class Engine:
                 "finding",
                 finding.id,
                 application_id=app.id,
-                details={"run": run.github_run_id, "fingerprint": fingerprint, "severity": severity},
+                details={"run": run.github_run_id, "fingerprint": ident.fingerprint, "severity": severity},
             )
-            linked = self._link_preliminary(fingerprint, finding)
-            if linked:
-                finding.observation_count += linked
             if severity in (Severity.CRITICAL, Severity.HIGH):
                 notify.notify_finding(
                     self.session,
@@ -309,6 +372,7 @@ class Engine:
                     include_security=True,
                 )
             stats.created += 1
+            stats.created_ids.add(finding.id)
             stats.touched_findings.add(finding.id)
             return finding
 
@@ -320,141 +384,27 @@ class Engine:
         if observed_at >= finding.last_seen_at:
             finding.last_seen_at = observed_at
             finding.last_observed_run_id = run.id
-            finding.latest_commit_sha = run.head_sha
-            if severity != finding.scanner_severity:
-                self._severity_changed(finding, app, severity)
-
-        if finding.status == FindingStatus.CLOSED and finding.closed_at and observed_at > finding.closed_at:
-            self._reopen(finding, app, run, observed_at)
-            stats.reopened += 1
-        elif (
-            finding.status == FindingStatus.READY_FOR_RETEST
-            and finding.ready_for_retest_at
-            and observed_at > finding.ready_for_retest_at
-        ):
-            if self._add_retest_evidence(
-                finding,
-                run,
-                "failed",
-                f"Still observed by {obs.scanner} in run #{run.run_number or run.github_run_id}",
-            ):
-                stats.retest_failed += 1
+            finding.package_version = obs.package_version or finding.package_version
+            finding.fixed_version = obs.fixed_version or finding.fixed_version
+            finding.location = display_location(obs) or finding.location
+            if severity != finding.severity and severity in SEVERITY_RANK:
+                apply_severity_change(finding, app, self.calendar, severity)
         return finding
 
-    def _severity_changed(self, finding: Finding, app: Application, severity: str) -> None:
-        old = finding.scanner_severity
-        finding.scanner_severity = severity
-        if finding.business_priority is not None:
-            return  # business priority governs SLA once triaged
-        apply_deadlines(finding, self.calendar, previous_priority=old)
-        if SEVERITY_RANK[severity] > SEVERITY_RANK[old] and finding.status in (
-            FindingStatus.NEW,
-            FindingStatus.TRIAGE,
-            FindingStatus.IN_REMEDIATION,
-            FindingStatus.READY_FOR_RETEST,
-            FindingStatus.REOPENED,
-        ):
+    def _notify_transitions(self, app: Application, projection: ProjectionStats) -> None:
+        by_kind: dict[str, list[int]] = defaultdict(list)
+        for finding_id, kind in projection.transitions:
+            by_kind[kind].append(finding_id)
+        for finding_id in by_kind.get(StatusEventKind.REAPPEARED, []):
+            finding = self.session.get(Finding, finding_id)
+            if finding is None:
+                continue
             notify.notify_finding(
                 self.session,
-                NotificationEvent.PRIORITY_RAISED,
+                NotificationEvent.FINDING_REAPPEARED,
                 finding,
                 app,
-                headline=f"Scanner severity raised {old} -> {severity}",
-                window=severity,
-                include_security=True,
+                headline="Done finding re-appeared",
+                window=str(finding.cycle_no),
+                include_security=finding.severity in (Severity.CRITICAL, Severity.HIGH),
             )
-
-    def _reopen(self, finding: Finding, app: Application, run: ScanRun, observed_at: datetime) -> None:
-        finding.reopen_count += 1
-        change_status(
-            self.session,
-            finding,
-            FindingStatus.REOPENED,
-            SYSTEM,
-            f"Re-observed in run {run.github_run_id} after closure",
-        )
-        finding.closed_at = None
-        finding.closed_by = None
-        finding.close_reason = None
-        finding.ready_for_retest_at = None
-        finding.ready_for_retest_by = None
-        apply_deadlines(finding, self.calendar, previous_priority=None, clock_start=observed_at)
-        notify.notify_finding(
-            self.session,
-            NotificationEvent.FINDING_REOPENED,
-            finding,
-            app,
-            headline="Closed finding re-appeared",
-            window=str(finding.reopen_count),
-            include_security=True,
-        )
-
-    def _link_preliminary(self, fingerprint: str, finding: Finding) -> int:
-        pending = self.session.scalars(
-            select(Observation).where(
-                Observation.fingerprint_version == FINGERPRINT_VERSION,
-                Observation.fingerprint == fingerprint,
-                Observation.finding_id.is_(None),
-            )
-        ).all()
-        for obs in pending:
-            obs.finding_id = finding.id  # association only; observed facts are untouched
-        return len(pending)
-
-    def _add_retest_evidence(self, finding: Finding, run: ScanRun, result: str, description: str) -> bool:
-        duplicate = self.session.scalar(
-            select(func.count(Evidence.id)).where(
-                Evidence.finding_id == finding.id,
-                Evidence.type == EvidenceType.SCANNER_RETEST,
-                Evidence.uri == run.html_url,
-            )
-        )
-        if duplicate:
-            return False
-        self.session.add(
-            Evidence(
-                finding_id=finding.id,
-                type=EvidenceType.SCANNER_RETEST,
-                uri=run.html_url,
-                description=description,
-                result=result,
-                submitted_by=SYSTEM.label(),
-                submitted_by_oid=SYSTEM.oid,
-            )
-        )
-        audit.record(
-            self.session,
-            SYSTEM,
-            "finding.retest_recorded",
-            "finding",
-            finding.id,
-            application_id=finding.application_id,
-            details={"result": result, "run": run.github_run_id},
-        )
-        return True
-
-    def _scanner_retest(self, run: ScanRun, app: Application, scanners: set[str], stats: ApplyStats) -> None:
-        completed = run.gh_completed_at or utcnow()
-        waiting = self.session.scalars(
-            select(Finding).where(
-                Finding.application_id == app.id,
-                Finding.repository_id == run.repository_id,
-                Finding.status == FindingStatus.READY_FOR_RETEST,
-                Finding.scanner.in_(scanners or {"-"}),
-            )
-        ).all()
-        for finding in waiting:
-            if finding.id in stats.touched_findings or not finding.ready_for_retest_at:
-                continue
-            if completed <= finding.ready_for_retest_at:
-                continue
-            if finding.finding_type == FindingType.DAST and finding.environment_id != run.environment_id:
-                continue
-            if self._add_retest_evidence(
-                finding,
-                run,
-                "passed",
-                f"Not observed by {finding.scanner} in run #{run.run_number or run.github_run_id} "
-                f"({(run.head_sha or '')[:8]}) on {run.head_branch}",
-            ):
-                stats.retest_passed += 1

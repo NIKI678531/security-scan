@@ -1,7 +1,7 @@
 # ADR 0026 — 登录页、CSOP 企业账号与测试账号
 
-* Status: Proposed（2026-11-20；同日第六轮评审按 ResearchFlow 登录页修订 D2、D3、D5、D7、D10，新增 D11）；随
-  [Spec 0012](../specs/0012-sign-in-and-access-onboarding.md) 批准后改为 Accepted
+* Status: Accepted（2026-11-20，随 [Spec 0012](../specs/0012-sign-in-and-access-onboarding.md) 批准；同日第六轮评审按
+  ResearchFlow 登录页修订 D2、D3、D5、D7、D10，新增 D11）
 * Related: [ADR 0010](0010-local-single-node-mode.md)、[ADR 0022](0022-v2-page-boundaries-and-access.md)、
   [ADR 0024](0024-v2-ui-redesign-zh-default-and-owner-first.md) D15、[ADR 0027](0027-owner-access-to-reports-and-audit.md)、
   [Spec 0010](../specs/0010-v2-functional-scope-and-page-access.md)、[PRD §2.3](../PRD.md)、[threat-model.md](../threat-model.md)

@@ -1,85 +1,104 @@
+// Session handling (ADR 0026 / Spec 0012): every page needs a signed-in user; the requested address is
+// restored after sign-in; an expired session returns to /login with a notice. The active role of a
+// multi-role user travels as a header and is validated by the server (Spec 0010).
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 
-import { setAuthHeaderProvider } from "../api/client";
-import { useClientConfig } from "../api/hooks";
-import type { ClientConfigOut } from "../api/types";
-import { FullPageMessage } from "../components/States";
-import { AuthContext, type AuthContextValue } from "./context";
+import { apiPost, setHeaderProvider, setUnauthorizedHandler } from "../api/client";
+import { useAuthConfig, useMe } from "../api/hooks";
+import type { Me, Role } from "../api/types";
+import { AuthContext, type AuthValue } from "./context";
 
-// MSAL is only downloaded when the deployment actually uses Entra ID.
-const EntraAuth = lazy(() => import("./EntraAuth"));
+const ROLE_KEY = "sscc-role";
+const DEV_KEY = "sscc-dev-persona";
 
-const PERSONA_STORAGE_KEY = "sscc.devPersona";
-export const DEV_HEADER = "X-SSCC-Dev-User";
+function readSession(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(key: string, value: string | null): void {
+  try {
+    if (value === null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, value);
+  } catch {
+    // storage unavailable: the role lasts for this page only
+  }
+}
+
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const config = useClientConfig();
-
-  if (config.isPending) return <FullPageMessage title="Loading configuration…" busy />;
-  if (config.isError)
-    return (
-      <FullPageMessage
-        title="SSCC is unavailable"
-        detail={`The API could not be reached (${config.error.message}). Try again shortly or contact Platform/IT.`}
-      />
-    );
-
-  if (config.data.auth_mode === "none") {
-    return <AnonymousAuth config={config.data}>{children}</AnonymousAuth>;
-  }
-
-  return config.data.auth_mode === "entra" ? (
-    <Suspense fallback={<FullPageMessage title="Signing in…" busy />}>
-      <EntraAuth config={config.data}>{children}</EntraAuth>
-    </Suspense>
-  ) : (
-    <DevAuth config={config.data}>{children}</DevAuth>
-  );
-}
-
-function AnonymousAuth({ config, children }: { config: ClientConfigOut; children: ReactNode }) {
-  setAuthHeaderProvider(async () => ({}));
-  const value = useMemo<AuthContextValue>(
-    () => ({ config, persona: null, setPersona: () => undefined, signOut: () => undefined }),
-    [config],
-  );
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-// ------------------------------------------------------------------ dev personas (dev/test only)
-
-function DevAuth({ config, children }: { config: ClientConfigOut; children: ReactNode }) {
   const client = useQueryClient();
-  const initial = useMemo(() => {
-    const stored = window.localStorage.getItem(PERSONA_STORAGE_KEY);
-    const known = config.dev_personas.map((p) => p.key);
-    if (stored && known.includes(stored)) return stored;
-    return known[0] ?? null;
-  }, [config.dev_personas]);
-  const [persona, setPersonaState] = useState<string | null>(initial);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const config = useAuthConfig();
+  const [role, setRole] = useState<string | null>(readSession(ROLE_KEY));
+  const onLogin = location.pathname === "/login";
 
-  // Install the header provider synchronously so the very first query already carries the persona.
-  setAuthHeaderProvider(async (): Promise<Record<string, string>> => (persona ? { [DEV_HEADER]: persona } : {}));
+  useEffect(() => {
+    setHeaderProvider(() => {
+      const headers: Record<string, string> = {};
+      const active = readSession(ROLE_KEY);
+      if (active) headers["X-SSCC-Role"] = active;
+      if (config.data?.raw_mode === "dev") headers["X-SSCC-Dev-User"] = readSession(DEV_KEY) ?? "dashboard-admin";
+      return headers;
+    });
+  }, [config.data]);
 
-  const setPersona = useCallback(
-    (key: string) => {
-      window.localStorage.setItem(PERSONA_STORAGE_KEY, key);
-      setPersonaState(key);
-      setAuthHeaderProvider(async () => ({ [DEV_HEADER]: key }));
-      // Everything visible is scoped by role: drop every cached response.
-      client.removeQueries({ predicate: (query) => query.queryKey[0] !== "config" });
+  const me = useMe(config.isSuccess && !onLogin, role);
+
+  useEffect(() => {
+    setUnauthorizedHandler((detail) => {
+      if (window.location.pathname === "/login") return;
+      client.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth-config" });
+      const next = `${window.location.pathname}${window.location.search}`;
+      const notice = detail === "session_expired" ? "&notice=expired" : "";
+      navigate(`/login?next=${encodeURIComponent(next)}${notice}`, { replace: true });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [client, navigate]);
+
+  const switchRole = useCallback(
+    async (next: Role) => {
+      await apiPost<Me>("/api/me/active-role", { role: next });
+      writeSession(ROLE_KEY, next);
+      setRole(next);
+      client.removeQueries({ predicate: (q) => !["auth-config"].includes(String(q.queryKey[0])) });
     },
     [client],
   );
 
-  const value = useMemo<AuthContextValue>(
-    () => ({ config, persona, setPersona, signOut: () => window.localStorage.removeItem(PERSONA_STORAGE_KEY) }),
-    [config, persona, setPersona],
-  );
+  const signOut = useCallback(async () => {
+    try {
+      await apiPost("/api/auth/logout");
+    } finally {
+      writeSession(ROLE_KEY, null);
+      setRole(null);
+      client.clear();
+      navigate("/login?notice=out", { replace: true });
+    }
+  }, [client, navigate]);
 
-  if (!persona)
-    return <FullPageMessage title="No dev personas configured" detail="The API returned no dev personas." />;
+  const refresh = useCallback(async () => {
+    await client.invalidateQueries({ queryKey: ["me"] });
+  }, [client]);
+
+  const value = useMemo<AuthValue>(
+    () => ({
+      config: config.data ?? null,
+      me: me.data ?? null,
+      loading: config.isPending || (me.isPending && me.fetchStatus !== "idle"),
+      signedOut: me.isError,
+      unavailable: config.isError ? config.error.message : null,
+      switchRole,
+      signOut,
+      refresh,
+    }),
+    [config.data, config.isPending, config.isError, config.error, me.data, me.isPending, me.fetchStatus, me.isError, switchRole, signOut, refresh],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
-

@@ -34,9 +34,11 @@ Prerequisites: Python 3.12+ with [uv](https://docs.astral.sh/uv/), and Node 20+.
 cd backend
 export UV_PROJECT_ENVIRONMENT=~/.venvs/sscc-backend UV_LINK_MODE=copy
 uv sync --extra dev
-export SSCC_ENVIRONMENT=dev SSCC_DATABASE_URL=sqlite:///./sscc-dev.db
-uv run alembic upgrade head
-uv run sscc-seed --demo                                   # 9 weeks of synthetic datafabric2 history
+cp .env.example .env                                      # local SQLite (sscc-v2.db) + test-account sign-in
+uv run sscc-auth hash-password                            # paste the hash into SSCC_TEST_ACCOUNTS in .env
+uv run sscc-auth test-accounts check
+uv run alembic upgrade head                               # creates the new local database
+uv run sscc-seed --demo                                   # prototype demo: 13 Applications through the real pipeline
 uv run sscc-api                                           # API on 127.0.0.1:8001 (+ /api/docs in dev)
 uv run python -m sscc.worker run                          # worker, in a second terminal (optional)
 
@@ -49,16 +51,22 @@ npm run dev                                                # http://localhost:51
 
 As an alternative, `docker compose up --build` runs the API, worker and web (http://localhost:8080) with SQLite.
 
-In dev mode the top-bar persona switcher selects the signed-in user. Use it to check the v2 roles:
-Dashboard Admin, IT Head, Security Admin and Application Owner, including a user with multiple roles and an Owner of a second Application for scope isolation.
-Application Owners (1–2 per Application) replace per-Finding assignment (ADR-0014).
+Open http://localhost:5173 and sign in with the test account from `.env` (`SSCC_AUTH_MODE=local_test`, ADR 0026).
+Other people get access in the Auth Gateway (`/gateway`, Dashboard Admin). With `SSCC_AUTH_MODE=dev` the API instead
+trusts the `X-SSCC-Dev-User` persona header (dashboard-admin, it-head, sec-admin, df2-owner, gold-owner, no-role) for
+role and scope checks. Application Owners (1–2 per Application) replace per-Finding assignment (ADR-0014).
 
-The demo data is produced by the real parsers, data-quality gate and workflow services. It includes:
+The UI is Simplified Chinese by default with an English switch (ADR 0024). The online SQL database is configured later
+by changing `SSCC_DATABASE_URL` (see `backend/.env.example`) and running `alembic upgrade head` against it.
 
-- the Semgrep run whose 13 results carry severity only in rule defaults (the "HTML shows 0" defect);
-- a Missing Artifact run, an Unsupported Schema run and a Data Quality Failed run, all quarantined and never counted as zero;
-- a pull-request run whose observations are preliminary;
-- scanner retests that pass and fail, a Done finding that reappears and returns to To do, and a stale CD workflow. The seed may retain old exception fixtures for migration tests; they are not v2 product features.
+The demo data follows the prototype (`docs/design/prototype/index.html`) and is produced by the real parsers,
+data-quality gate, fingerprinting and Scan Series projection. It includes:
+
+- 11 onboarded and 2 not-onboarded Applications with CI / UAT / CD workflows, Owners and work fields;
+- To do and Done Findings across Semgrep, Trivy, Gitleaks, ZAP and Codex Security, including reappearances;
+- a failed scan, a SARIF version the parser refuses, incomplete DAST results and two stale pipelines — all shown as
+  run anomalies and never counted as zero;
+- 14 days of audit history across the six audit categories.
 
 ## Tests and quality gates
 
@@ -87,12 +95,12 @@ The backend suite covers plan §19:
 |---|---|
 | 0 Input contract | **Verified against `csop-ai/datafabric2` on 2026-11-03** (`docs/input-contract.md`, ADR-0008/0009): real workflow IDs and artifact contracts are in `backend/registry/datafabric2.json`, and real CI packages import 20 raw = 20 imported. **Open:** install the GitHub App (installation ID), fill in owners and Entra groups, and capture ZAP/Claude samples from the next PRD release. In-source suppressions remain scan facts and do not create a separate v2 exception workflow. |
 | 1 Foundations / infra | Project structure, CI, Bicep (compiles and lints), Dockerfiles, Alembic, and append-only triggers on Azure SQL. **Not yet deployed.** |
-| 2 Identity / RBAC / Registry | Current Entra and Application scope foundation exists; Spec 0010 adds Dashboard Admin, IT Head, page bundles, role switching and Auth Gateway administration |
+| 2 Identity / RBAC / Registry | Four roles with page bundles and Application Scope, role switching and the Auth Gateway (Spec 0010); test-account sign-in with HttpOnly sessions and lockout (Spec 0012). Entra sign-in waits for the tenant app registration |
 | 3 GitHub ingestion | Read-only App client, webhook (HMAC check and delivery dedupe), 15-minute reconciliation, daily consistency check, retries, dead-letter queue and replay |
 | 4 Parsers / DQ / Findings | SARIF (Semgrep, Trivy, Gitleaks), Trivy JSON, Gitleaks JSON, ZAP JSON with marker cross-check, Claude Code review and Codex Security AI Review; data-quality gate; versioned fingerprints; branch and environment rules |
-| 5 Workflow / SLA | v2 target is scan-driven To do / Done with recurrence, work notes, Priority, expected completion, HK calendar and SLA. Older exception and multi-step workflow code is compatibility-only and must not surface as v2 functionality. |
-| 6 UI | Target is Spec 0010 / ADR-0022 / ADR-0023: Overview without Run health or Pipeline status, Findings with Finding management and Scan Runs, Applications with remediation packages/completion feedback for Owners and Dashboard Admin, Reports & Audit for Dashboard Admin / IT Head / Security Admin |
-| 7 Notifications / reports | Teams and Graph e-mail delivery with dedupe, digest and escalation; seven CSV/PDF reports with watermark, RBAC filtering and audit |
+| 5 Workflow / SLA | Scan-driven To do / Done over Scan Series with out-of-order correction (Spec 0008 / 0009); work notes, Priority, expected completion and processing; HK working-day SLA with audited per-Application bulk settings |
+| 6 UI | Spec 0010 / 0011 implemented: sign-in page, Overview (risk trend, AI summary, hotspots, run anomalies — no Run health), Findings (grouped list and Scan Runs), Applications (per-Application board and remediation packages), Reports & Audit (period comparison, audit view, Owners see their own Applications), Auth Gateway; zh-CN / en |
+| 7 Notifications / reports | Teams and Graph e-mail delivery with dedupe, digest and escalation; period-comparison CSV / PDF export with RBAC filtering and audit |
 | 8–9 Hardening / UAT | Threat model, runbooks and UAT script are written. Penetration testing, a restore drill and the two-week UAT need the deployed environment. |
 
 Verification limits: nothing here has run against Azure, Entra or the real GitHub organisation yet. The

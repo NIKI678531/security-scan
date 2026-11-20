@@ -12,10 +12,11 @@
 | [0005](0005-event-driven-remediation-analytics.md) | 被否决的 Work Item / Release Manifest 与旧分析页方案 | Superseded；不实施 |
 | [0006](0006-scan-provenance-and-fingerprint.md) | CI / CD 扫描分层、Artifact 来源与旧 Fingerprint v2 方案 | Draft（Fingerprint / 状态由 spec 0009 取代） |
 | [0007](0007-automatic-github-remediation-linking.md) | 原 PR base/head 修复归因方案 | Superseded before approval（spec 0008） |
-| [0008](0008-scan-presence-two-state-lifecycle.md) | 扫描出现即 To do、消失即 Done；单一响应时间 | Approved（2026-11-10） |
-| [0009](0009-source-independent-fingerprint-and-series-state.md) | Source-independent `Rule + Finding + Location` Fingerprint；多 Scan Series 聚合状态与乱序纠错 | Approved（2026-11-13） |
-| [0010](0010-v2-functional-scope-and-page-access.md) | v2 四角色、页面权限、四页功能范围、Applications 整改包 / 完成反馈与首页 / Run 边界 | Approved（2026-11-18；ADR 0023 修订） |
-| [0012](0012-sign-in-and-access-onboarding.md) | 登录页与测试账号（ADR 0026，Proposed）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限 | Draft |
+| [0008](0008-scan-presence-two-state-lifecycle.md) | 扫描出现即 To do、消失即 Done；单一响应时间 | Done（批准 2026-11-10，实施 2026-11-20） |
+| [0009](0009-source-independent-fingerprint-and-series-state.md) | Source-independent `Rule + Finding + Location` Fingerprint；多 Scan Series 聚合状态与乱序纠错 | Done（批准 2026-11-13，实施 2026-11-20） |
+| [0010](0010-v2-functional-scope-and-page-access.md) | v2 四角色、页面权限、四页功能范围、Applications 整改包 / 完成反馈与首页 / Run 边界 | Done（批准 2026-11-18，ADR 0023 修订；实施 2026-11-20） |
+| [0011](0011-v2-ui-redesign-and-i18n.md) | v2 界面重设计与中英文切换（ADR 0024 / 0025 / 0027）：简体中文默认、四页页面筛选、应用风险趋势、Findings 分组、按 Application 分节的整改看板、应用 SLA 批量设置、报告与审计 | Done（批准并实施 2026-11-20） |
+| [0012](0012-sign-in-and-access-onboarding.md) | 登录页与测试账号（ADR 0026）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限 | Approved（2026-11-20）；工单 1–6 已实施，Entra（工单 7）待租户注册 |
 
 ## 模板
 

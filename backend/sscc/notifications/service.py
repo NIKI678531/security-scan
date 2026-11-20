@@ -19,9 +19,8 @@ from sscc.domain import NotificationEvent, Severity
 from sscc.models import Application, Finding, Notification, ScanRun
 
 IMMEDIATE_EMAIL_EVENTS = {
+    NotificationEvent.NEW_CRITICAL_HIGH,
     NotificationEvent.SLA_OVERDUE,
-    NotificationEvent.EXCEPTION_DECISION_NEEDED,
-    NotificationEvent.RISK_ACCEPTANCE_EXPIRED,
     NotificationEvent.GITHUB_SYNC_FAILING,
 }
 
@@ -129,12 +128,21 @@ def notify_finding(
     window: str,
     include_security: bool = False,
 ) -> int:
-    priority = finding.business_priority or finding.scanner_severity
-    subject = f"[SSCC][{priority.upper()}] {headline}: {finding.key} {finding.title}"[:300]
-    body = (
-        f"{headline}\n\nFinding: {finding.key} - {finding.title}\nApplication: {app.name}\n"
-        f"Priority: {priority}\nStatus: {finding.status}\n"
-        f"Due: {finding.fix_due_at.isoformat() if finding.fix_due_at else 'n/a'}\n\n{finding_link(finding)}"
+    severity = finding.severity
+    subject = f"[SSCC][{severity.upper()}] {headline}: {finding.key} {finding.title}"[:300]
+    due = finding.due_date.isoformat() if finding.due_date else "n/a"
+    body = "\n".join(
+        [
+            headline,
+            "",
+            f"Finding: {finding.key} - {finding.title}",
+            f"Application: {app.name}",
+            f"Severity: {severity}",
+            f"State: {finding.state}",
+            f"Due: {due} (HKT)",
+            "",
+            finding_link(finding),
+        ]
     )
     return emit(
         session,
@@ -145,5 +153,5 @@ def notify_finding(
         body=body,
         window=window,
         finding=finding,
-        critical=priority == Severity.CRITICAL,
+        critical=severity == Severity.CRITICAL,
     )
