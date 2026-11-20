@@ -1,0 +1,438 @@
+{
+  "file": "C:\\Users\\nikili\\Downloads\\security-scan-dashboard-arhc需求文档_修订版.docx",
+  "comment_count": 20,
+  "comments": [
+    {
+      "id": "0",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "前提为： 对范围内的应用系统，在开发阶段配置安全检测。 这部分的需求也是要包括",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "对范围内的应用系统，在开发阶段配置安全检测。每个 Application 必须接入 CI Security Build、CD Security Scan Release 和 Daily UAT Security Scan and Pentest 三条 GitHub Actions Pipeline，在代码变更、发布候选和发布后复核三个阶段持续产生可追溯的安全检测结果。"
+            },
+            {
+              "where": "end",
+              "text": "对范围内的应用系统，在开发阶段配置安全检测。每个 Application 必须接入 CI Security Build、CD Security Scan Release 和 Daily UAT Security Scan and Pentest 三条 GitHub Actions Pipeline，在代码变更、发布候选和发布后复核三个阶段持续产生可追溯的安全检测结果。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:21:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "可显示全部级别下对应的不同数字",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "Overview 面向 Dashboard Admin、IT Head 和 Security Admin，展示本期新问题、各严重级别问题、超时问题、整改数量、整体趋势和运行异常。Application Owner 不显示 Overview 导航，也不能通过直接地址访问该页面。"
+            },
+            {
+              "where": "end",
+              "text": "Overview 面向 Dashboard Admin、IT Head 和 Security Admin，展示本期新问题、各严重级别问题、超时问题、整改数量、整体趋势和运行异常。Application Owner 不显示 Overview 导航，也不能通过直接地址访问该页面。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:22:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "不知道 to do 具体定义，及 如何统计这个类别的数字",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "页面顶部显示当前 To do、Critical / High、Overdue、本期 Done、整改率和整改耗时。每个指标同时显示环比变化，点击后可进入 Findings 查看组成该指标的具体问题。"
+            },
+            {
+              "where": "end",
+              "text": "页面顶部显示当前 To do、Critical / High、Overdue、本期 Done、整改率和整改耗时。每个指标同时显示环比变化，点击后可进入 Findings 查看组成该指标的具体问题。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "3",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:21:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "显示全部级别",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "页面顶部显示当前 To do、Critical / High、Overdue、本期 Done、整改率和整改耗时。每个指标同时显示环比变化，点击后可进入 Findings 查看组成该指标的具体问题。"
+            },
+            {
+              "where": "end",
+              "text": "页面顶部显示当前 To do、Critical / High、Overdue、本期 Done、整改率和整改耗时。每个指标同时显示环比变化，点击后可进入 Findings 查看组成该指标的具体问题。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "4",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:23:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "本期是多长的时间设定？",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "页面顶部显示当前 To do、Critical / High、Overdue、本期 Done、整改率和整改耗时。每个指标同时显示环比变化，点击后可进入 Findings 查看组成该指标的具体问题。"
+            },
+            {
+              "where": "end",
+              "text": "页面顶部显示当前 To do、Critical / High、Overdue、本期 Done、整改率和整改耗时。每个指标同时显示环比变化，点击后可进入 Findings 查看组成该指标的具体问题。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "5",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:25:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "P90 什么意思？ 样本数如何确定？",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "整改耗时从本轮首次发现开始计算，到有效扫描确认 Done 为止，展示 Median、P90 和样本数。仍未 Done 的问题只显示 Age，不按 0 计入整改耗时，避免拉低统计结果。"
+            },
+            {
+              "where": "end",
+              "text": "整改耗时从本轮首次发现开始计算，到有效扫描确认 Done 为止，展示 Median、P90 和样本数。仍未 Done 的问题只显示 Age，不按 0 计入整改耗时，避免拉低统计结果。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "6",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:25:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "Age 如何计算？ 不按0计什么意思？",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "整改耗时从本轮首次发现开始计算，到有效扫描确认 Done 为止，展示 Median、P90 和样本数。仍未 Done 的问题只显示 Age，不按 0 计入整改耗时，避免拉低统计结果。"
+            },
+            {
+              "where": "end",
+              "text": "整改耗时从本轮首次发现开始计算，到有效扫描确认 Done 为止，展示 Median、P90 和样本数。仍未 Done 的问题只显示 Age，不按 0 计入整改耗时，避免拉低统计结果。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:26:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "需要补充下",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "Application 先按照重要程度排序（见下图）。每个问题，设置 Critical / High、Overdue标签、最早到期日和 To do 数确定顺序，并增加对应的fliter。页面同时显示 Application 重要等级和当前问题情况，避免直接用问题数量代表 Application 的重要性。"
+            },
+            {
+              "where": "end",
+              "text": "Application 先按照重要程度排序（见下图）。每个问题，设置 Critical / High、Overdue标签、最早到期日和 To do 数确定顺序，并增加对应的fliter。页面同时显示 Application 重要等级和当前问题情况，避免直接用问题数量代表 Application 的重要性。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "8",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:29:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "需要在补充下 medium 级别",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "列表显示标题、Application、Rule / CVE、严重程度、处理状态、负责人、发现时间、到期日、剩余工作日和来源 Run。默认优先显示 Critical / High、Overdue 和 Due soon，用户可以调整列、保存常用视图并导出当前结果。"
+            },
+            {
+              "where": "end",
+              "text": "列表显示标题、Application、Rule / CVE、严重程度、处理状态、负责人、发现时间、到期日、剩余工作日和来源 Run。默认优先显示 Critical / High、Overdue 和 Due soon，用户可以调整列、保存常用视图并导出当前结果。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "9",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "如何这两种类别的数据统计",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "Finding 的生命周期状态由有效扫描结果决定：问题仍出现时为 To do，后续有效扫描确认问题消失后为 Done。用户可以记录 Priority、预计完成时间、工作说明和处理中信号，但不能人工将 Finding 改为 Done。每次人工修改均保留修改人、修改时间和前后值。"
+            },
+            {
+              "where": "end",
+              "text": "Finding 的生命周期状态由有效扫描结果决定：问题仍出现时为 To do，后续有效扫描确认问题消失后为 Done。用户可以记录 Priority、预计完成时间、工作说明和处理中信号，但不能人工将 Finding 改为 Done。每次人工修改均保留修改人、修改时间和前后值。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "10",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:37:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "每个到期日的时间均可以在配置页面进行调整设定",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "系统按香港工作日计算到期日：Critical 为 1 个工作日，High 为 5 个工作日，Medium 为 15 个工作日，Low 为 30 个工作日，Info 不设强制期限。页面标明正常、Due soon 和 Overdue。Due soon 和 Overdue 会按规则触发 Teams 或邮件提醒。"
+            },
+            {
+              "where": "end",
+              "text": "系统按香港工作日计算到期日：Critical 为 1 个工作日，High 为 5 个工作日，Medium 为 15 个工作日，Low 为 30 个工作日，Info 不设强制期限。页面标明正常、Due soon 和 Overdue。Due soon 和 Overdue 会按规则触发 Teams 或邮件提醒。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "11",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "此功能存在的意义？",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "2.3.9 整改包下载"
+            },
+            {
+              "where": "end",
+              "text": "2.3.9 整改包下载"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "12",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "在 此平台上传？ 是否增加开发人员工作量",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "Application Owner 完成代码修改后无需在本平台重复上传材料。系统以该 Finding 后续所属安全检测的有效结果判断整改是否完成：问题仍出现时保持 To do，确认消失后进入 Done；数据缺失、扫描失败或解析异常不能作为完成依据。"
+            },
+            {
+              "where": "end",
+              "text": "Application Owner 完成代码修改后无需在本平台重复上传材料。系统以该 Finding 后续所属安全检测的有效结果判断整改是否完成：问题仍出现时保持 To do，确认消失后进入 Done；数据缺失、扫描失败或解析异常不能作为完成依据。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "13",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "在哪个平台进行？",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "Application Owner 完成代码修改后无需在本平台重复上传材料。系统以该 Finding 后续所属安全检测的有效结果判断整改是否完成：问题仍出现时保持 To do，确认消失后进入 Done；数据缺失、扫描失败或解析异常不能作为完成依据。"
+            },
+            {
+              "where": "end",
+              "text": "Application Owner 完成代码修改后无需在本平台重复上传材料。系统以该 Finding 后续所属安全检测的有效结果判断整改是否完成：问题仍出现时保持 To do，确认消失后进入 Done；数据缺失、扫描失败或解析异常不能作为完成依据。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "14",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "是否与2.2.1 页面用途与角色需求，重复？",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "2.4.1 页面用途与角色需求"
+            },
+            {
+              "where": "end",
+              "text": "列表显示名称、负责人、最近扫描时间、CI / CD / UAT 状态、To do、各严重级别、Overdue、整改率和整改耗时。Dashboard Admin 查看全部数据；Application Owner 只看到自己负责的 Application。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "15",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "两个类别数字如何计算",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "看板以 To do 和 Done 两个状态展示问题，Due soon、Overdue 和处理中作为标签或工作信号，不作为独立生命周期状态。用户可以按严重程度或负责人分组，并从卡片下载整改包、更新工作说明、填写预计完成时间或打开完整详情。"
+            },
+            {
+              "where": "end",
+              "text": "看板以 To do 和 Done 两个状态展示问题，Due soon、Overdue 和处理中作为标签或工作信号，不作为独立生命周期状态。用户可以按严重程度或负责人分组，并从卡片下载整改包、更新工作说明、填写预计完成时间或打开完整详情。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "16",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:50:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "是否与 2.3.5 批量更新， 重复？",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "2.4.5 集中整改机会"
+            },
+            {
+              "where": "end",
+              "text": "2.4.5 集中整改机会"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "17",
+      "author": "Amy Li",
+      "date": "2026-11-16T09:53:00Z",
+      "initials": "AL",
+      "resolved": false,
+      "text": "可以按全部级别",
+      "anchors": [
+        {
+          "part": "word/document.xml",
+          "paragraphs": [
+            {
+              "where": "start",
+              "text": "周期报告重点展示当前 To do、Critical / High、Overdue、本期 Done、整改率和整改耗时，并补充 Application 重要程度、主要变化和需要跟进的事项。内容使用简洁的业务语言，避免只堆叠安全工具字段。"
+            },
+            {
+              "where": "end",
+              "text": "周期报告重点展示当前 To do、Critical / High、Overdue、本期 Done、整改率和整改耗时，并补充 Application 重要程度、主要变化和需要跟进的事项。内容使用简洁的业务语言，避免只堆叠安全工具字段。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "18",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "功能列表下的需求点，目前看没有完全与对应，是否需要再次补充，或已经包括上述的全部？",
+      "anchors": []
+    },
+    {
+      "id": "19",
+      "author": "Amy Li",
+      "date": "2026-11-16T08:51:26Z",
+      "initials": "AL",
+      "resolved": true,
+      "text": "当前三个为用户管理角色， 在此基础上增加管理角色，用户与后台管理配置角色分开？",
+      "anchors": []
+    }
+  ]
+}

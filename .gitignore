@@ -44,3 +44,11 @@ infra/**/*.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Temporary / tooling output
+tmp/
+.playwright-mcp/
+test-results/
+playwright-report/
+.codex-doc-preview/
+~$*
