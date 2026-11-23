@@ -29,19 +29,22 @@ os.environ.update(
 )
 
 import pytest  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from httpx import Response  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from sscc import samples  # noqa: E402
-from sscc.config import get_settings  # noqa: E402
+from sscc.config import AuthMode, Settings, get_settings  # noqa: E402
 from sscc.db import Base, get_engine, get_sessionmaker  # noqa: E402
+from sscc.identity.credentials import set_password  # noqa: E402
 from sscc.identity.dependencies import Identity, build_principal  # noqa: E402
 from sscc.identity.dev import DEV_PERSONAS  # noqa: E402
 from sscc.identity.principal import SYSTEM, Principal  # noqa: E402
 from sscc.ingestion.blobstore import get_blob_store  # noqa: E402
 from sscc.ingestion.pipeline import Pipeline, import_local_run  # noqa: E402
-from sscc.models import Application, Environment, Person, Repository, ScanRun, Workflow  # noqa: E402
+from sscc.models import Application, Environment, Person, Repository, ScanRun, UserRole, Workflow  # noqa: E402
 from sscc.ownership.service import set_owners  # noqa: E402
 from sscc.registry import ensure_holidays  # noqa: E402
 from sscc.timeutil import frozen_time  # noqa: E402
@@ -211,3 +214,73 @@ def as_user(key: str, role: str | None = None) -> dict[str, str]:
     if role:
         headers["X-SSCC-Role"] = role
     return headers
+
+
+# ---------------------------------------------------------------- password sign-in (ADR 0029 / Spec 0013)
+
+PASSWORD = "correct horse battery"  # test-only credential
+CSRF = {"X-SSCC-Request": "1"}
+
+
+def password_settings(**overrides: Any) -> Settings:
+    base = get_settings()
+    values: dict[str, Any] = {
+        "environment": base.environment,
+        "database_url": base.database_url,
+        "blob_local_dir": base.blob_local_dir,
+        "auth_mode": AuthMode.PASSWORD,
+        "cookie_secure": False,
+        "rate_limit_per_minute": 100000,
+        **overrides,
+    }
+    return Settings(**values)
+
+
+def with_password(
+    session: Session,
+    settings: Settings,
+    email: str,
+    *,
+    roles: tuple[str, ...] = (),
+    password: str | None = PASSWORD,
+    kind: str = "user_set",
+) -> Person:
+    """Give ``email`` (an existing person, else a new Auth Gateway person) role grants and a password."""
+    person = session.scalars(select(Person).where(Person.email == email)).first()
+    if person is None:
+        person = Person(
+            entra_oid=f"gateway:{email}", display_name=email.split("@")[0], email=email, source="gateway"
+        )
+        session.add(person)
+        session.flush()
+    for role in roles:
+        session.add(UserRole(person_oid=person.entra_oid, role=role, granted_by="test"))
+    if password is not None:
+        set_password(session, settings, person.entra_oid, password, kind=kind, set_by="test")
+    session.commit()
+    return person
+
+
+@pytest.fixture
+def pw_settings() -> Settings:
+    return password_settings()
+
+
+@pytest.fixture
+def pw_app(world: Session, pw_settings: Settings) -> FastAPI:
+    """``SSCC_AUTH_MODE=password`` app; Niki Li is a Dashboard Admin with a password she chose herself."""
+    from sscc.main import create_app
+
+    with_password(world, pw_settings, "niki.li@csopasset.com", roles=("dashboard_admin",))
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: pw_settings
+    return app
+
+
+def sign_in(
+    c: TestClient, account: str, password: str = PASSWORD, new_password: str | None = None
+) -> Response:
+    body: dict[str, str] = {"account": account, "password": password}
+    if new_password is not None:
+        body["new_password"] = new_password
+    return c.post("/api/auth/login", json=body, headers=CSRF)

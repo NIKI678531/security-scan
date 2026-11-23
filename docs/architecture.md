@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | 前端 | React + TS + Vite，单源经 nginx 代理 `/api` | `frontend/src/`：登录页、四个业务页 + Finding / Run / Application 详情、权限门户；`i18n/`（zh-CN 默认、en）；样式类沿用原型 `docs/design/prototype/index.html` | 类型未从 OpenAPI 生成 | ① 契约类型生成 |
 | API | FastAPI，服务端授权，审计 | `sscc/api/*.py`：`auth` `identity` `overview` `findings` `scan_runs` `applications` `reports` `gateway` `system` | — | — |
-| 身份 | Entra JWT + Auth Gateway + 四角色页面包 + Application Scope | `identity/`：`entra` `dev` `accounts`（argon2 测试账号）`sessions`（HttpOnly Cookie 会话、锁定）`dependencies`（角色 × 页面组合 × Scope，`X-SSCC-Role` 服务端校验）；`authorization/policy.py` | Entra 未在真实租户验证；`none` / `dev` / `local_test` 只在 dev / test | Azure 时 |
+| 身份 | Entra JWT + Auth Gateway + 四角色页面包 + Application Scope | `identity/`：`entra` `dev` `accounts`（企业账号解析）`passwords` `credentials`（管理员开通的 argon2id 密码，ADR 0029）`sessions`（HttpOnly Cookie 会话、锁定）`dependencies`（角色 × 页面组合 × Scope，`X-SSCC-Role` 服务端校验）；`authorization/policy.py` | Entra 未在真实租户验证；过渡期 `password` 模式无 MFA（已接受风险，ADR 0029 D13）；`none` / `dev` 只在 dev / test | Azure 时 |
 | 采集 | Webhook + 15 分钟轮询 → 队列 → 下载 → 解析 | `github/client.py`（App 令牌）、`github/webhook.py`、`worker.py` 调度、`ingestion/pipeline.py` | PAT 凭据缺（PRD G1）；reconcile 回看固定 48h（G9）；本地无 Webhook | ① PAT ② 回看窗口「自上次成功，上限 7 天」 |
 | 队列 | `jobs` 表 + Storage Queue 唤醒 | `ingestion/queue.py`：claim / retry / dead-letter；Run Detail「重放」走同一队列（幂等键） | dead-letter 无产品内列表（PRD G15） | 需要时另开受控 CLI |
 | 存储 | 私有 Blob，内容寻址 | `blobstore.py`：`LocalBlobStore` / `AzureBlobStore` 同一 Protocol；整改包 ZIP 也存 Blob | Artifact 目录无增量备份 | 备份 CLI 扩展 |

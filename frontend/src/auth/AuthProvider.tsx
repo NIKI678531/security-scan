@@ -56,7 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (window.location.pathname === "/login") return;
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth-config" });
       const next = `${window.location.pathname}${window.location.search}`;
-      const notice = detail === "session_expired" ? "&notice=expired" : "";
+      const notice = detail === "session_expired" ? "&notice=expired" : detail === "account_disabled" ? "&notice=disabled" : "";
       navigate(`/login?next=${encodeURIComponent(next)}${notice}`, { replace: true });
     });
     return () => setUnauthorizedHandler(null);

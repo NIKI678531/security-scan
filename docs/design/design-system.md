@@ -94,6 +94,8 @@ v2 实施时随原型（ADR 0024）移植、此前未登记的 token：
 | `PageFilters` `AppMultiSelect` | `components/PageFilters.tsx` | 四页页面筛选；Applications 的应用多选 | 筛选值写本页 URL（`lib/filters.ts`），各页独立 |
 | `Segments` `Cites` `SentenceView` | `components/Narrative.tsx` | 服务端叙述句（数字、Application、Finding、Run、钻取查询）与引用 | 只渲染类型化片段，从不插入 HTML |
 | `Modal` `ToastProvider` `TipLayer` / `useToast` | `components/Overlays.tsx` / `components/toast.ts` | 对话框、操作结果、`data-tip` 提示 | 提示只按纯文本渲染；不得提供手工 Done 表单 |
+| `PasswordField`（Spec 0013） | `components/PasswordField.tsx` | 登录卡片、修改密码对话框、权限门户的密码输入：显示 / 隐藏；门户中另有「重新生成」 | 与 `input` 同高同样式；显示 / 隐藏为图标按钮并带 `aria-pressed`；规则错误显示在字段下方 `field__error`；`autoComplete` 按场景为 `current-password` / `new-password` |
+| `SecretReveal`（Spec 0013） | `components/SecretReveal.tsx` | 门户添加用户、设置 / 重置密码后的一次性显示（承载铁律 11：明文只显示一次） | `--surface-sunk` 底、`--hairline` 边框、`--radius-md`；标签「只显示这一次」；账号与密码用 `--font-mono`；「复制账号和密码」按钮成功后变「已复制」；关闭即从前端状态清除明文，不写入 URL、存储或 toast |
 | `RunStatusTag` `Stages` `RunsCard` | `pages/findings/RunsCard.tsx` | Run 结果标签、四阶段条、Scan Runs 总览 | 未计入的 Run 显示「⊘ 不计数」，不显示条数；「长时间未运行」只用于最近一次 Run |
 | `GroupCard` `PendingGroup` `SlaAdjustedTag` | `pages/findings/Groups.tsx` | Findings 按 Application 分组、未接入分组、只读「SLA 已调整」 | 不提供整改包（ADR 0023） |
 | `RiskLineChart` `RiskTable` `LineSwatch` | `pages/overview/RiskTrend.tsx` | 应用风险趋势与等价数据表 | 色槽按 `series_slot`，筛选时不变 |

@@ -12,8 +12,9 @@ Finding 管理和 Scan Runs，但不放整改包；整改包与整改完成反�
 
 ```bash
 # backend（Python 3.12 + uv）
-cd backend && uv sync --extra dev && cp .env.example .env      # 填 SSCC_TEST_ACCOUNTS（uv run sscc-auth hash-password）
+cd backend && uv sync --extra dev && cp .env.example .env      # SSCC_AUTH_MODE=password（ADR 0029）
 uv run alembic upgrade head && uv run sscc-seed --demo
+uv run sscc-auth set-password <名字.姓氏> --grant-admin       # 首个管理员；其他人在权限门户开通
 uv run sscc-api                                             # API 127.0.0.1:8001，dev 下 /api/docs
 uv run python -m sscc.worker run                              # 常驻 Worker（可选）
 uv run ruff check sscc tests migrations && uv run mypy sscc && uv run pytest

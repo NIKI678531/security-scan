@@ -1,4 +1,4 @@
-"""ORM model (v2: Spec 0008 / 0009 / 0010 / 0011 / 0012).
+"""ORM model (v2: Spec 0008 / 0009 / 0010 / 0011 / 0012 / 0013).
 
 Rules enforced here and in the services:
 * nothing in the business tables is hard-deleted (retired / revoked flags instead);
@@ -602,10 +602,11 @@ class Notification(Base):
 
 
 class Person(Base):
-    """Directory of people (SSO / test sign-ins, Auth Gateway additions, Registry owners).
+    """Directory of people (SSO / password sign-ins, Auth Gateway additions, Registry owners).
 
-    ``entra_oid`` is the stable principal ID: the Entra object ID, ``local:<email>`` for test accounts, or
-    ``gateway:<email>`` for a user added in the Auth Gateway before their first SSO sign-in.
+    ``entra_oid`` is the stable, opaque principal ID: the Entra object ID, ``local:<email>`` for early test
+    accounts, or ``gateway:<id>`` for a user added in the Auth Gateway / ``sscc-auth`` before any SSO sign-in.
+    After an e-mail change (Spec 0013) it no longer matches the e-mail; look people up by ``email``.
     """
 
     __tablename__ = "people"
@@ -617,6 +618,27 @@ class Person(Base):
     added_by: Mapped[str | None] = mapped_column(String(200))
     added_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_seen_at: Mapped[datetime] = _now_col()
+    # ADR 0029 D7: a disabled person cannot sign in; grants, pages, Scope and ownership are kept.
+    disabled_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    disabled_by: Mapped[str | None] = mapped_column(String(200))
+    # Optimistic lock for Auth Gateway account edits only; ``last_seen_at`` refreshes do not bump it.
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+
+class LocalCredential(Base):
+    """Password of a person for ``SSCC_AUTH_MODE=password`` (ADR 0029). Only the argon2id hash is stored."""
+
+    __tablename__ = "local_credentials"
+
+    person_oid: Mapped[str] = mapped_column(ForeignKey("people.entra_oid"), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    kind: Mapped[str] = mapped_column(String(10))  # initial|user_set
+    set_at: Mapped[datetime] = _now_col()
+    set_by: Mapped[str] = mapped_column(String(200))
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # initial passwords only
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    __mapper_args__ = {"version_id_col": row_version}
 
 
 class UserRole(Base):
@@ -663,7 +685,9 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     last_seen_at: Mapped[datetime] = _now_col()
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    revoke_reason: Mapped[str | None] = mapped_column(String(30))  # signed_out|expired|access_removed
+    revoke_reason: Mapped[str | None] = mapped_column(
+        String(30)
+    )  # signed_out|expired|access_removed|password_changed|password_reset|email_changed|disabled
 
 
 class AuthAttempt(Base):

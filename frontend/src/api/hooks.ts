@@ -237,7 +237,7 @@ export function usePatchApp(appId: string) {
 export function useGatewayAdd() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (body: { account: string; display_name?: string }) => apiPost<GatewayUser>("/api/gateway/users", body),
+    mutationFn: (body: { account: string; display_name?: string; password?: string }) => apiPost<GatewayUser>("/api/gateway/users", body),
     onSuccess: invalidate,
   });
 }
@@ -248,5 +248,40 @@ export function useGatewayAccess(oid: string) {
     mutationFn: (body: { row_version: number; roles: string[]; pages: string[] | null; scope_all: boolean; application_ids: string[] }) =>
       apiPut<GatewayUser>(`/api/gateway/users/${encodeURIComponent(oid)}/access`, body),
     onSuccess: invalidate,
+  });
+}
+
+/** Set or reset an initial password (Spec 0013). The response never contains the password. */
+export function useGatewayPassword(oid: string) {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: { row_version: number; password: string }) =>
+      apiPut<GatewayUser>(`/api/gateway/users/${encodeURIComponent(oid)}/password`, body),
+    onSuccess: invalidate,
+  });
+}
+
+export function useGatewayAccount(oid: string) {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: { row_version: number; email?: string; display_name?: string }) =>
+      apiPatch<GatewayUser>(`/api/gateway/users/${encodeURIComponent(oid)}`, body),
+    onSuccess: invalidate,
+  });
+}
+
+export function useGatewayStatus(oid: string) {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: { row_version: number; enabled: boolean }) =>
+      apiPut<GatewayUser>(`/api/gateway/users/${encodeURIComponent(oid)}/status`, body),
+    onSuccess: invalidate,
+  });
+}
+
+/** Change one's own password (current password required; other sessions end). */
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: (body: { current_password: string; new_password: string }) => apiPost<undefined>("/api/auth/password", body),
   });
 }

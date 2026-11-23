@@ -30,6 +30,19 @@ Record screenshots, request IDs, and audit-event IDs in the result column.
 | AUTH-06 | Dashboard Admin changes a user's role/page bundle in Auth Gateway | Change is audited and takes effect according to session policy | |
 | AUTH-07 | Non-Dashboard Admin calls Auth Gateway or configuration APIs directly | Request is denied and audited | |
 
+Steps AUTH-08 to AUTH-15 cover Spec 0013 (ADR 0029, admin-managed passwords, `SSCC_AUTH_MODE=password`).
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| AUTH-08 | Dashboard Admin adds a user in Auth Gateway with the pre-generated initial password and copies it | Account and initial password are shown once; after closing, the password is not visible anywhere; Auth Gateway shows "Initial password · set by … · void after …"; admin reminds the user not to reuse the corporate password | |
+| AUTH-09 | The new user signs in with the initial password | Login card asks for a new password before any page opens; a password that is too short, contains the account name or is common is refused with the matching message | |
+| AUTH-10 | Dashboard Admin reopens the user in Auth Gateway | Shows "Changed by the user at …" and the last sign-in time; no password or hash is shown | |
+| AUTH-11 | User changes their password from the sidebar | Wrong current password is refused; after success, the user's session in a second browser is signed out, the current one stays | |
+| AUTH-12 | Dashboard Admin resets the user's password | User's open sessions end on the next action; the user must set a new password at next sign-in | |
+| AUTH-13 | Dashboard Admin changes the user's e-mail | Old account can no longer sign in; new account signs in with the same password; change is audited | |
+| AUTH-14 | Dashboard Admin disables, then enables the user | While disabled, sign-in shows "account disabled" and open sessions end; after enabling, roles, pages and Scope are unchanged | |
+| AUTH-15 | Review the Sign-in & access audit events for AUTH-08–14 | Every step has an event with request ID; no event contains a password | |
+
 ## 2. Overview
 
 | ID | Step | Expected | Result |

@@ -140,6 +140,11 @@ Dashboard Admin 在门户管理入口搜索用户、分配或撤销角色、配�
 
 登录页与测试账号（ADR 0026 / Spec 0012）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限。
 
+管理员开通的账号与密码（ADR 0029 / Spec 0013，已实施 2026-11-23）：Entra 就绪前以 `SSCC_AUTH_MODE=password` 作为本机、UAT、Production 的正式登录方式，
+取代 `local_test` 测试账号白名单。Dashboard Admin 在门户为每个人添加账号并设置初始密码（默认随机生成，只显示一次），可重置密码、修改邮箱与姓名、
+停用 / 启用，并看到账号状态、密码状态与最近登录——**看不到任何密码**（只存 argon2id 哈希）。初始密码首次登录必须修改、7 天未修改作废；
+用户在侧栏「修改密码」；忘记密码由管理员重置。Entra 就绪后整体切换并清除全部密码哈希。
+
 ---
 
 ## 3. 核心概念
@@ -182,7 +187,7 @@ Dashboard Admin 在门户管理入口搜索用户、分配或撤销角色、配�
 | 任务队列 | 数据库 `jobs` 表 | `jobs` 表 + Storage Queue 唤醒 | 已实现 |
 | 同步触发 | **定时轮询**（本机无公网入口，Webhook 不可达） | Webhook + 定时轮询兜底 | 已实现（轮询） |
 | GitHub 凭据 | Fine-grained PAT（推荐）或 GitHub App | GitHub App（私钥在 Key Vault） | PAT **待实现**，App 已实现但未安装 |
-| 身份 | 免登录，匿名用户视为 Dashboard Admin（仅开发、本机） | Microsoft Entra ID SSO + Auth Gateway | 本地已实现；四角色与门户待实现 |
+| 身份 | 免登录，匿名用户视为 Dashboard Admin（仅开发、本机）；或管理员开通的账号密码（`password` 模式，ADR 0029） | 过渡期：`password` 模式 + Auth Gateway；目标：Microsoft Entra ID SSO + Auth Gateway | 免登录与 `password` 模式已实现（Spec 0013，取代 `local_test`）；Entra 待租户注册 |
 | 通知 | `log` 模式：写入 `notifications` 表，不外发 | Teams + Graph 邮件 | 已实现 |
 | 进程 | API（uvicorn）+ Worker + 前端（Vite / nginx） | 三个 Container App | 已实现 |
 
@@ -586,7 +591,8 @@ Fingerprint 的精确字段、标准化、哈希公式、Parser 回退和示例�
 | | `status_history`、`priority_changes` | API / Worker | **只追加** |
 | 审计 | `audit_events` | API / Worker / CLI | **只追加**，哈希链（`prev_hash` → `hash`） |
 | 通知 | `notifications` | Worker / API | 按 `dedupe_key` 唯一；记录发送状态 |
-| 身份 | `people` | API（登录时缓存）；CLI（Registry owners） | Owner 选择与通知收件人的目录缓存 |
+| 身份 | `people` | API（登录时缓存、Auth Gateway 添加 / 编辑 / 停用）；CLI（Registry owners、`sscc-auth set-password`） | Owner 选择与通知收件人的目录缓存；`disabled_at` 停用账号（ADR 0029） |
+| | `local_credentials` | API（Auth Gateway 设置 / 重置、本人修改）；CLI（`sscc-auth set-password` / `purge-passwords`） | 仅 `password` 模式；只存 argon2id 哈希，不可读回明文（Spec 0013） |
 | | `user_roles` | Auth Gateway / CLI | v2 生效角色为 `dashboard_admin`、`it_head`、`security_admin`；Application Owner 由 `application_owners` 推导；旧 `auditor`、`assignee`、`app_owner` 仅迁移兼容 |
 | 平台 | `holidays` | Registry 加载（香港公众假期） | 现有公司假期保留；产品内无维护入口（ADR 0013，见 §13 G14） |
 | | `jobs`、`sync_state` | Worker | 队列和同步状态 |
@@ -728,7 +734,8 @@ Response time，只有有效扫描确认 Done 才停止计时。
 
 | 方法 / 路径 | 用途 |
 |---|---|
-| `GET /api/auth/config`、`POST /api/auth/login`、`POST /api/auth/logout` | 登录页配置、测试账号登录（HttpOnly Cookie 会话，失败计数与锁定）与退出（Spec 0012） |
+| `GET /api/auth/config`、`POST /api/auth/login`、`POST /api/auth/logout` | 登录页配置、账号密码登录（HttpOnly Cookie 会话，失败计数与锁定）与退出（Spec 0012）；Spec 0013 起为 `password` 模式，初始密码在同一请求中设置新密码（`new_password`） |
+| `POST /api/auth/password` | 本人修改密码（需当前密码；其他会话失效；Spec 0013） |
 | `GET /api/config`、`GET /api/me`、`POST /api/me/active-role` | 当前用户、四角色、当前视角（`X-SSCC-Role` 服务端校验，切换写审计）、页面访问组合和 Application Scope |
 | `GET /api/scope` | 页面筛选可选的 Application（含接入状态）与负责人 |
 | `GET /api/people?q=` | Dashboard Admin 在 Application 配置中搜索用户 |
@@ -750,6 +757,7 @@ Response time，只有有效扫描确认 Done 才停止计时。
 | `GET /api/reports`、`GET /api/reports/export` | 报告视图的周期对比与整改效率；CSV / PDF 导出写审计、不生成快照；Application Owner 按其 Scope 过滤，范围外 `application_id` 返回 404（ADR 0027） |
 | `GET /api/audit-events` | 审计查询；按时间、操作人、事件类型（六类）与内容筛选，返回每日与按类型计数；Application Owner 只返回本人 Application 的事件与本人执行的事件（ADR 0027） |
 | `GET /api/gateway/users`、`POST /api/gateway/users`、`PUT /api/gateway/users/{oid}/access` | 权限门户（Dashboard Admin）：用户列表、添加用户、角色 / 页面组合 / Application Scope；`row_version`，写审计 |
+| `PUT /api/gateway/users/{oid}/password`、`PATCH /api/gateway/users/{oid}`、`PUT /api/gateway/users/{oid}/status` | 权限门户（Dashboard Admin）：设置 / 重置初始密码（只显示一次）、修改邮箱与姓名、停用 / 启用；`row_version`，写审计，审计不含密码（Spec 0013） |
 | `GET /api/system/health` | 平台健康检查（Dashboard Admin）；不形成 Overview Run health 或 Pipeline 状态模块 |
 | `POST /api/webhooks/github` | Webhook（本地关闭） |
 | `GET /health/live`、`GET /health/ready` | 健康检查 |
@@ -770,6 +778,7 @@ Critical / High / Medium / Low、Due soon、Overdue、整改率、人均整改�
 | 性能 | 列表和 Overview API p95 < 2 秒；筛选首屏 < 3 秒 |
 | 时效 | Run 完成到 Finding 可见 ≤ 15 分钟 + 处理时间（Worker 在线时） |
 | 安全 | Secret 只存脱敏值和带密钥 hash；日志不含 token；扫描器文本按纯文本渲染；CSV 注入转义；压缩炸弹 / 路径穿越防护 |
+| 安全（密码登录） | `password` 模式（ADR 0029）：密码只存 argon2id 哈希，明文只在设置时显示一次，审计与日志从不含密码；12–128 位、不含账号名、非常见密码；5 次失败锁定 15 分钟；没有 MFA 为已接受风险，Production 启用前须 Security Admin 签字 |
 | 安全（本地） | 免登录模式下 API 和前端只监听 `127.0.0.1`；**`SSCC_AUTH_MODE=none` 必须在 UAT / Production 启动时被拒绝**（当前只拒绝了 `dev`，待实现） |
 | 可审计 | 所有写操作带 request ID、写审计；审计哈希链每日校验 |
 | 时区 | 显示 HKT，存储 UTC；工作日按香港日历 + 公司假期 |

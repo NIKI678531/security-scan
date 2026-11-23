@@ -42,7 +42,9 @@ export type IconName =
   | "pencil"
   | "eye"
   | "logout"
-  | "userplus";
+  | "userplus"
+  | "key"
+  | "copy";
 
 const PATHS: Record<IconName, JSX.Element> = {
   "menu": <><path d="M4 7h16M4 12h16M4 17h16" /></>,
@@ -86,6 +88,8 @@ const PATHS: Record<IconName, JSX.Element> = {
   "eye": <><path d="M2.5 12C3.5 9.5 7 5 12 5s8.5 4.5 9.5 7c-1 2.5-4.5 7-9.5 7s-8.5-4.5-9.5-7Z" /><circle cx="12" cy="12" r="3" /></>,
   "logout": <><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" /><path d="M10 16.5 5.5 12 10 7.5M5.5 12H15" /></>,
   "userplus": <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M19 8v6M16 11h6" /></>,
+  "key": <><circle cx="7.5" cy="15.5" r="4" /><path d="m10.4 12.6 9.1-9.1M16 7l2.5 2.5M13.4 9.6l2 2" /></>,
+  "copy": <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></>,
 };
 
 export function Icon({ name }: { name: IconName }) {

@@ -9,7 +9,12 @@
 |---|---|---|
 | Application | 被管理的业务系统，稳定 ID（如 `datafabric2`）。`tracking_mode` 为 `official` 或 `dry_run`；dry-run 不计入正式 KPI | `applications` |
 | Scan onboarding status（扫描接入状态） | Application 对 SSCC 扫描采集的二态状态：未接入或已接入。仅 Dashboard Admin 在接入检查全部通过后以受审计的原子操作置为已接入；后续运行失败、长时间未运行或 DQ 异常只形成运行异常，不改变接入状态 | ADR 0025 · `applications.status` · `applications.tracking_mode` · `applications.onboarded_at` |
-| Auth Gateway | 四个业务页面之外的 SSO 与权限验证门户；识别角色、页面访问组合和 Application Scope；管理入口仅 Dashboard Admin。登录页与测试账号（ADR 0026 / Spec 0012）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限 | ADR-0022 · spec 0010 |
+| Auth Gateway | 四个业务页面之外的 SSO 与权限验证门户；识别角色、页面访问组合和 Application Scope；管理入口仅 Dashboard Admin。登录页与测试账号（ADR 0026 / Spec 0012）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限。ADR 0029 / Spec 0013 起：管理员在门户为每个人开账号、设初始密码、重置密码、改邮箱、停用，并查看账号状态与密码状态（看不到密码） | ADR-0022 · spec 0010 |
+| 密码登录（`password` 模式） | Entra 就绪前的正式登录方式（ADR 0029 D1）：本机、UAT、Production 都可启用，取代只用于测试的 `local_test` 模式与 `SSCC_TEST_ACCOUNTS` 白名单（已取代）。账号为 `@csopasset.com` 邮箱，密码由管理员开通、只存 argon2id 哈希；Entra 就绪后整体切换为 `entra` 并清除全部哈希 | `SSCC_AUTH_MODE=password` · `local_credentials` · Spec 0013 |
+| 初始密码（Initial password） | 管理员在门户添加用户、设置或重置密码，或用 CLI `sscc-auth set-password` 设置的密码；默认随机生成 16 位，首次登录必须改为本人的新密码，7 天内未修改即作废 | `local_credentials.kind=initial` · ADR 0029 D3 |
+| 密码状态（Password status） | 门户中代替密码本身显示的信息：未设置 / 初始密码（谁于何时设置、何时作废）/ 初始密码已作废 / 用户已于何时修改。管理员看不到任何密码 | `GET /api/gateway/users` `password_status` · ADR 0029 D2 |
+| 一次性显示（Shown once） | 生成或重置的密码明文只在当次对话框中显示并可复制，关闭后任何人与任何接口都取不到 | `SecretReveal` · ADR 0029 D2 |
+| 停用账号（Disabled account） | 管理员在门户停用的人员：保留角色、页面组合、Scope 与 Owner 关系，但不能登录，现有会话立即失效；启用后原配置恢复。不做物理删除 | `people.disabled_at` · ADR 0029 D7 |
 | Page access bundle | Overview、Findings、Applications、Reports & Audit 四个页面级权限包；获得页面后使用该页定义的功能，不建立第二套页面内访问角色 | ADR-0022 · spec 0010 |
 | Application Owners | 每个 Application 1–2 位责任人，是责任与权限的唯一来源；只有 Dashboard Admin 可修改，整组替换并写审计 `application.owners_changed`（ADR 0014 / 0022） | `application_owners` · `sscc/ownership/` |
 | Owner group（Owner 组合） | 按 Owner oid 有序组合形成的统计单位。双 Owner 的 Application 作为一个组合行，不拆给两人重复计数；无 Owner 的应用归入空组合 | `GET /api/applications/owner-workloads` |

@@ -83,7 +83,8 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
       body = null;
     }
     const detail = describeDetail(body, `${response.status} ${response.statusText || "Request failed"}`);
-    if (response.status === 401 && unauthorizedHandler) unauthorizedHandler(detail);
+    // A wrong password (sign-in or "change password") is a 401 too, but the session is untouched.
+    if (response.status === 401 && detail !== "invalid_credentials" && unauthorizedHandler) unauthorizedHandler(detail);
     throw new ApiError(response.status, detail, isObject(body) ? body : null);
   }
   return response;

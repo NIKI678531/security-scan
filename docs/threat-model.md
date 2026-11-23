@@ -4,7 +4,8 @@
 * Method: data-flow decomposition + STRIDE per trust boundary. Severity: H/M/L residual risk after mitigations.
 * Assets: unremediated vulnerability details (attack roadmap for `datafabric2` and future Applications),
   masked secret findings, raw artifacts (may contain code snippets), role / scope changes and security-gate decisions (audit
-  evidence), GitHub App private key, Entra tokens, export files.
+  evidence), GitHub App private key, Entra tokens, export files, and — while `SSCC_AUTH_MODE=password` is in use (ADR 0029) —
+  password hashes and session cookies.
 
 ## 1. Data flow and trust boundaries
 
@@ -106,6 +107,27 @@
 | Audit tampering by DB operator | Append-only triggers + DENY grants + hash chain + SQL auditing to Log Analytics |
 | Supply chain (dependencies, base images) | Locked dependencies (`uv.lock`, `package-lock.json`), pip-audit/npm audit/Trivy in CI, pinned scanner versions |
 
+### 2.8 Admin-managed password sign-in (`SSCC_AUTH_MODE=password`, ADR 0029 / Spec 0013, implemented 2026-11-23)
+
+Transitional until Entra is ready. Applies to `POST /api/auth/login`, `POST /api/auth/password`, the Auth Gateway account
+endpoints and the `sscc-auth set-password` / `purge-passwords` CLI.
+
+| STRIDE | Threat | Mitigation | Residual |
+|---|---|---|---|
+| S | Credential stuffing / brute force | Same response for unknown account, no password set and wrong password (constant-cost argon2id check against a dummy hash); 5 failures per keyed account hash or source hash → 15-minute lock (an admin reset clears the account lock, and a locked source still lets through only an account whose initial password was set after that lock began — so a sprayer cannot use it, but the person who locked themselves out can sign in at once; this reveals to a locked source only that such an account was just reset); password policy 12–128 chars, no account name, not in the common-password list; access only through the internal gateway | M |
+| S | **Single factor, no MFA** | Accepted risk (ADR 0029 D13) with compensating controls above, 8-hour absolute sessions and full audit. **Security Admin sign-off required before enabling in Production**; removed by switching to Entra (D12) | M (accepted) |
+| S | Admin impersonating a user with the user's password | No plaintext or reversible storage; a password is shown only once when set; after the user changes it nobody (admin, operator, DBA) can read it. An admin can still reset a password, but that is audited (`access.password_set`), kills the user's sessions and forces a new password — visible to the user | L |
+| S | Initial password intercepted in transit to the user | Delivered out of band by the admin (Teams / in person), never sent by SSCC; must be changed at first sign-in; void after 7 days unused | M |
+| S | Users reusing their corporate (domain) password in SSCC | Admin reminds the user when handing over the initial password (UAT step); SSCC never asks for the corporate password; hashes are argon2id. Removed by the Entra switch | M |
+| T | Self-service e-mail change used to take over an account | Only Dashboard Admin can change an e-mail (no self-service); change is audited and revokes all sessions | L |
+| T | Lost update on account edits | `people.row_version` / `local_credentials.row_version` → 409 | L |
+| R | Admin denies resetting a password, changing an e-mail or disabling an account | `access.password_set`, `access.user_updated`, `access.user_disabled` / `access.user_enabled` in the audit hash chain (never with the password) | L |
+| I | Plaintext password in logs, audit details, error bodies or the database | Request bodies are never logged; audit `details` hold only reason / timestamps; only argon2id hashes stored; a `RequestValidationError` handler drops the echoed `input` from 422 bodies (FastAPI's default echoes it — affects today's `/api/auth/login` too); tests inject a known password and scan logs, error bodies and `audit_events` | L |
+| I | Password hash leakage (DB backup) | argon2id with per-hash salt; backups follow the SQL / Blob controls in §2.7; `purge-passwords` deletes every hash after the Entra switch; Gitleaks rule `sscc-argon2id-hash` blocks hashes in commits | L |
+| E | Disabled or removed user keeps using an open session | Every request re-checks `people.disabled_at`; disable, reset and e-mail change revoke all of that person's sessions; roles are resolved per request | L |
+| E | Locking everyone out (last admin disabled) | `cannot_disable_self` and `last_admin` guards; break-glass via `sscc-auth set-password <email> --grant-admin` (CLI on the host, audited as `system:cli`) | L |
+| E | CLI break-glass misused in Production | CLI requires host / container access under controlled operations; every use is audited | M |
+
 ## 3. Abuse cases covered by tests (plan §19.5)
 
 IDOR and cross-Application access · export/evidence bypass · webhook forgery and replay · malicious
@@ -118,3 +140,4 @@ and log redaction · privilege escalation (Owner → another page / App / admin 
 * Decide on Front Door/WAF in front of the web ingress for production (see `infra/README.md`).
 * Evaluate Azure SQL ledger tables for audit (ADR 0005).
 * Pen-test SSCC itself before go-live (plan §15 last bullet, Phase 8).
+* Security Admin sign-off for `SSCC_AUTH_MODE=password` in Production (§2.8, ADR 0029 D13): ☐ name / date.

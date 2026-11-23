@@ -453,8 +453,13 @@ body.is-signed-out .shell{display:none}
 .gateway{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:16px;align-items:start}
 .user-row{display:flex;align-items:center;gap:10px;width:100%;padding:10px 20px;border:0;border-top:1px solid var(--hairline);background:none;text-align:left}
 .user-row[aria-selected="true"]{background:var(--surface-selected)}
-.user-row__tag{margin-left:auto}
+.user-row__tags{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-left:auto}
 .avatar{display:grid;place-items:center;width:30px;height:30px;border-radius:var(--radius-round);background:var(--muted-bg);font-size:var(--fs-xs);font-weight:700;color:var(--muted-ink)}
+.account{display:grid;gap:12px;padding:var(--gap) 20px;border-bottom:1px solid var(--hairline)}
+.account__head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.account__actions{display:flex;flex-wrap:wrap;gap:8px}
+.account .facts{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+.auth__readonly{height:44px;background:var(--surface-sunk);color:var(--ink-muted)}
 
 
 /* ---------- responsive ---------- */

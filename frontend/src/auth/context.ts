@@ -3,7 +3,7 @@ import { createContext, useContext } from "react";
 
 import type { AuthConfig, Me, Role } from "../api/types";
 
-export type Notice = "out" | "expired" | null;
+export type Notice = "out" | "expired" | "disabled" | null;
 
 export interface AuthValue {
   config: AuthConfig | null;

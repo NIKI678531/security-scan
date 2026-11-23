@@ -41,7 +41,8 @@ Owner navigation is Applications and Reports & Audit (ADR 0027); Overview, Findi
 | `decide_security_gate` | ✔ | — | — | — | Findings security-gate decision |
 | `maintain_application` | ✔ | — | — | — | Application name, importance, Owners, Repository, Workflow, notification and cadence; Owners also editable from the Findings Application group header (ADR 0024) |
 | `set_application_sla` | ✔ | ✔ | ✔ | — | Per-Application SLA days per severity and overdue clock-start date. Only entry point: "Bulk-edit SLA" in the Findings filter card — one or several Applications (changing one = selecting one); bulk `PUT /api/applications/sla-policy`. The group header has no SLA control, only a read-only "SLA adjusted" marker (ADR 0024 D13; roles set in review round 4, 2026-11-19; entry point set in review round 5, 2026-11-20). `PUT /api/applications/{id}/sla-policy` has no UI entry; whether it stays is open in Spec 0011 |
-| `manage_access` | ✔ | — | — | — | Auth Gateway role, page bundle and Application Scope management |
+| `manage_access` | ✔ | — | — | — | Auth Gateway role, page bundle and Application Scope management; with ADR 0029 / Spec 0013 also add user with initial password, set / reset password (never on oneself), edit e-mail / name, disable / enable (`PUT /api/gateway/users/{oid}/password`, `PATCH /api/gateway/users/{oid}`, `PUT /api/gateway/users/{oid}/status`). Nobody, including Dashboard Admin, can read a password |
+| change own password | ✔ | ✔ | ✔ | ✔ | Any signed-in person in `password` mode, current password required: `POST /api/auth/password` (Spec 0013). No capability check beyond a valid session; 404 in other auth modes |
 
 No role can manually write Finding `To do / Done`. `assign` was removed with the Assignee role. `PUT /api/applications/{id}/owners` errors: Application or person not
 visible → 404; caller not Dashboard Admin → 403; empty, more than two, duplicate or unknown person → 422; stale
@@ -98,3 +99,6 @@ For each role × Application pair (in-scope / out-of-scope):
 - [ ] No role can manually set To do / Done
 - [ ] Removed Assign / System admin endpoints → 404
 - [ ] Dev persona header ignored/refused when `SSCC_ENVIRONMENT` is `uat` or `production`
+- [ ] (Spec 0013) IT Head / Security Admin / Application Owner calling any `/api/gateway/users*` account endpoint → 403; no endpoint returns a password or hash
+- [ ] (Spec 0013) Dashboard Admin resetting their own password → 422 `use_change_password`; disabling themselves → 422 `cannot_disable_self`; disabling or demoting the last active Dashboard Admin → 422 `last_admin`
+- [ ] (Spec 0013) A disabled person's existing session → 401 on the next request; sign-in with the correct password → 403 `account_disabled`

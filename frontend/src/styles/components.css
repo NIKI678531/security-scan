@@ -326,3 +326,15 @@ button.kpi--sev:hover{box-shadow:inset 0 3px 0 var(--kpi-rule),inset 0 0 0 100vm
 .dq-list__item--error{color:var(--bad-ink)}
 .dq-list__item--warning{color:var(--warn-ink)}
 .due-mark{margin-left:2px;color:var(--accent-strong);font-weight:700}
+.form--flat{padding:0}
+.modal__text{font-size:var(--fs-sm);color:var(--ink-2)}
+.input--secret{font-family:var(--font-mono);letter-spacing:.02em}
+.reveal{display:grid;gap:12px;padding:14px var(--gap);border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface-sunk)}
+.reveal__label{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);font-weight:600;color:var(--warn-ink)}
+.reveal__label svg{width:14px;height:14px}
+.reveal__rows{display:grid;gap:8px;margin:0}
+.reveal__rows div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:baseline}
+.reveal__rows dt{font-size:var(--fs-xs);color:var(--ink-muted)}
+.reveal__rows dd{margin:0;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);overflow-wrap:anywhere}
+.reveal__secret{font-weight:600;letter-spacing:.04em}
+.reveal__foot{display:flex;align-items:center;gap:12px}

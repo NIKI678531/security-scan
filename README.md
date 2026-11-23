@@ -34,11 +34,10 @@ Prerequisites: Python 3.12+ with [uv](https://docs.astral.sh/uv/), and Node 20+.
 cd backend
 export UV_PROJECT_ENVIRONMENT=~/.venvs/sscc-backend UV_LINK_MODE=copy
 uv sync --extra dev
-cp .env.example .env                                      # local SQLite (sscc-v2.db) + test-account sign-in
-uv run sscc-auth hash-password                            # paste the hash into SSCC_TEST_ACCOUNTS in .env
-uv run sscc-auth test-accounts check
-uv run alembic upgrade head                               # creates the new local database
+cp .env.example .env                                      # local SQLite (sscc-v2.db) + password sign-in
+uv run alembic upgrade head                               # creates / upgrades the local database
 uv run sscc-seed --demo                                   # prototype demo: 13 Applications through the real pipeline
+uv run sscc-auth set-password niki.li --grant-admin       # first Dashboard Admin (initial password, changed at first sign-in)
 uv run sscc-api                                           # API on 127.0.0.1:8001 (+ /api/docs in dev)
 uv run python -m sscc.worker run                          # worker, in a second terminal (optional)
 
@@ -51,8 +50,9 @@ npm run dev                                                # http://localhost:51
 
 As an alternative, `docker compose up --build` runs the API, worker and web (http://localhost:8080) with SQLite.
 
-Open http://localhost:5173 and sign in with the test account from `.env` (`SSCC_AUTH_MODE=local_test`, ADR 0026).
-Other people get access in the Auth Gateway (`/gateway`, Dashboard Admin). With `SSCC_AUTH_MODE=dev` the API instead
+Open http://localhost:5173 and sign in with that account (`SSCC_AUTH_MODE=password`, ADR 0029); the first sign-in asks for a
+new password. Other people get an account, an initial password (shown once) and access in the Auth Gateway (`/gateway`,
+Dashboard Admin); forgotten passwords are reset there. With `SSCC_AUTH_MODE=dev` the API instead
 trusts the `X-SSCC-Dev-User` persona header (dashboard-admin, it-head, sec-admin, df2-owner, gold-owner, no-role) for
 role and scope checks. Application Owners (1–2 per Application) replace per-Finding assignment (ADR-0014).
 

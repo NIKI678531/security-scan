@@ -1,15 +1,20 @@
-// Sign-in page (ADR 0026 D10, Spec 0012 §页面): one white card on the brand-blue glyph field, the structure of
-// ResearchFlow's login card. Test accounts only in ``local_test``; Microsoft sign-in stays disabled until Entra.
+// Sign-in page (ADR 0026 D10, Spec 0012 / 0013 §页面): one white card on the brand-blue glyph field, the structure
+// of ResearchFlow's login card. Passwords only in ``password`` mode (ADR 0029): an initial password set by a
+// Dashboard Admin is replaced in a second step of the same card; Microsoft sign-in stays disabled until Entra.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
 import { ApiError, apiPost } from "../api/client";
 import { useAuth } from "../auth/context";
 import { Icon } from "../components/Icon";
+import { PasswordField } from "../components/PasswordField";
 import { LangSeg } from "../components/Shell";
 import { useI18n, type MessageKey } from "../i18n";
+import { accountErrorKey } from "../lib/account";
+import { clientRule, DEFAULT_MIN_LENGTH, isPasswordRule, ruleText } from "../lib/password";
 
 const DOMAIN = "csopasset.com";
+const TEST_ENVIRONMENTS = ["dev", "test"];
 
 function mulberry32(seed: number): () => number {
   let a = seed;
@@ -102,25 +107,32 @@ function parseAccount(raw: string): { email?: string; err?: MessageKey } {
 }
 
 type Alert = { tone: "error" | "info"; text: string } | null;
+type Step = "signin" | "set";
 
 export default function LoginPage() {
   const { t } = useI18n();
   const { config, refresh } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const [step, setStep] = useState<Step>("signin");
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
-  const [showPw, setShowPw] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [accountErr, setAccountErr] = useState<MessageKey | null>(null);
   const [passErr, setPassErr] = useState<MessageKey | null>(null);
+  const [newErr, setNewErr] = useState<string | null>(null);
+  const [confirmErr, setConfirmErr] = useState<string | null>(null);
   const [alert, setAlert] = useState<Alert>(null);
   const [busy, setBusy] = useState(false);
   const [lockUntil, setLockUntil] = useState(0);
   const [now, setNow] = useState(Date.now());
   const accountRef = useRef<HTMLInputElement>(null);
   const passRef = useRef<HTMLInputElement>(null);
+  const newRef = useRef<HTMLInputElement>(null);
   const notice = params.get("notice");
   const next = params.get("next");
+  const minLength = config?.password_min_length ?? DEFAULT_MIN_LENGTH;
 
   useEffect(() => {
     document.title = `SSCC — ${t("auth.title")}`;
@@ -131,6 +143,7 @@ export default function LoginPage() {
     noticeShown.current = true; // the sign-out / expiry notice is shown once per visit
     if (notice === "out") setAlert({ tone: "info", text: t("auth.n.out") });
     else if (notice === "expired") setAlert({ tone: "info", text: t("auth.n.expired") });
+    else if (notice === "disabled") setAlert({ tone: "error", text: t("auth.e.disabled") });
     accountRef.current?.focus({ preventScroll: true });
   }, [notice, t]);
   useEffect(() => {
@@ -144,11 +157,57 @@ export default function LoginPage() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [lockUntil]);
+  useEffect(() => {
+    if (step === "set") newRef.current?.focus();
+  }, [step]);
 
   if (config && config.mode === "none") return <Navigate to="/" replace />;
   const locked = lockUntil > now;
   const minutes = Math.max(1, Math.ceil((lockUntil - now) / 60000));
-  const testMode = config?.mode === "local_test";
+  const passwordMode = config?.mode === "password";
+  const testEnv = passwordMode && TEST_ENVIRONMENTS.includes(config?.environment ?? "");
+  const email = parseAccount(account).email ?? "";
+
+  function backToSignIn(message: Alert = null) {
+    setStep("signin");
+    setPassword("");
+    setNewPassword("");
+    setConfirm("");
+    setNewErr(null);
+    setConfirmErr(null);
+    setAlert(message);
+    window.setTimeout(() => passRef.current?.focus(), 0);
+  }
+
+  /** Errors shared by both steps; returns true when handled. */
+  function handleCommon(error: ApiError): boolean {
+    if (error.status === 429) {
+      const retry = typeof error.body?.retry_after === "number" ? error.body.retry_after : 900;
+      backToSignIn();
+      setLockUntil(Date.now() + retry * 1000);
+      setNow(Date.now());
+      return true;
+    }
+    if (error.status === 403 && error.detail === "password_expired") {
+      backToSignIn({ tone: "error", text: t("auth.e.expired") });
+      return true;
+    }
+    if (error.status === 403 && error.detail === "account_disabled") {
+      backToSignIn({ tone: "error", text: t("auth.e.disabled") });
+      return true;
+    }
+    if (error.status === 403 && error.detail === "access_not_granted") {
+      backToSignIn({ tone: "error", text: t("auth.e.noAccess") });
+      return true;
+    }
+    return false;
+  }
+
+  async function signIn(body: { account: string; password: string; new_password?: string }) {
+    await apiPost("/api/auth/login", body);
+    await refresh();
+    navigate(next && next.startsWith("/") && !next.startsWith("//") ? next : "/", { replace: true });
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -167,21 +226,19 @@ export default function LoginPage() {
     }
     setBusy(true);
     try {
-      await apiPost("/api/auth/login", { account, password });
-      await refresh();
-      navigate(next && next.startsWith("/") && !next.startsWith("//") ? next : "/", { replace: true });
+      await signIn({ account, password });
     } catch (error) {
+      if (error instanceof ApiError && error.status === 403 && error.detail === "password_change_required") {
+        setStep("set"); // keep the initial password: the second step sends it again with the new one
+        return;
+      }
       setPassword("");
       if (!(error instanceof ApiError)) {
         setAlert({ tone: "error", text: t("auth.e.wrong") });
-      } else if (error.status === 429) {
-        const retry = typeof error.body?.retry_after === "number" ? error.body.retry_after : 900;
-        setLockUntil(Date.now() + retry * 1000);
-        setNow(Date.now());
-      } else if (error.status === 403) {
-        setAlert({ tone: "error", text: t("auth.e.noAccess") });
+      } else if (handleCommon(error)) {
+        return;
       } else if (error.status === 422) {
-        setAccountErr(error.detail === "domain_not_allowed" ? "auth.e.domain" : error.detail === "account_required" ? "auth.e.account" : "auth.e.format");
+        setAccountErr(accountErrorKey(error.detail));
         accountRef.current?.focus();
         return;
       } else {
@@ -194,7 +251,45 @@ export default function LoginPage() {
     }
   }
 
+  async function submitNew(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    const rule = newPassword ? clientRule(newPassword, email, minLength) : null;
+    const nextErr = !newPassword ? t("auth.e.newPassword") : rule ? ruleText(t, rule, minLength) : null;
+    const nextConfirmErr = confirm === newPassword ? null : t("auth.e.mismatch");
+    setNewErr(nextErr);
+    setConfirmErr(nextConfirmErr);
+    setAlert(null);
+    if (nextErr || nextConfirmErr) {
+      newRef.current?.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      await signIn({ account, password, new_password: newPassword });
+    } catch (error) {
+      const code = error instanceof ApiError ? error.body?.rule : undefined;
+      if (!(error instanceof ApiError)) setAlert({ tone: "error", text: t("auth.e.wrong") });
+      else if (error.status === 422 && isPasswordRule(code)) {
+        setNewErr(ruleText(t, code, minLength));
+        newRef.current?.focus();
+      } else if (!handleCommon(error)) backToSignIn({ tone: "error", text: t("auth.e.wrong") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const shown: Alert = locked ? { tone: "error", text: t("auth.e.locked", { m: minutes }) } : alert;
+  const alertBlock = (
+    <div id="lgAlert" aria-live="polite">
+      {shown ? (
+        <div className={`auth__alert${shown.tone === "info" ? " auth__alert--info" : ""}`} role={shown.tone === "error" ? "alert" : "status"}>
+          <Icon name={shown.tone === "info" ? "info" : "warning"} />
+          <span>{shown.text}</span>
+        </div>
+      ) : null}
+    </div>
+  );
 
   return (
     <div className="auth">
@@ -203,7 +298,7 @@ export default function LoginPage() {
         <LangSeg />
       </div>
       <section className="auth__card" aria-labelledby="lgTitle">
-        {testMode ? <span className="tag auth__env">{t("auth.env")}</span> : null}
+        {testEnv ? <span className="tag auth__env">{t("auth.env")}</span> : null}
         <div className="auth__head">
           <div className="auth__logo">
             <span className="brand__mark">
@@ -212,79 +307,82 @@ export default function LoginPage() {
             <i aria-hidden="true" />
             <h1 id="lgTitle">SSCC</h1>
           </div>
-          <p className="auth__welcome">{t("auth.welcome2")}</p>
+          <p className="auth__welcome">{t(step === "set" ? "auth.setTitle" : "auth.welcome2")}</p>
         </div>
-        <form className="auth__form" noValidate onSubmit={(e) => void submit(e)}>
-          <div className="field">
-            <label htmlFor="lgAccount">{t("auth.account")}</label>
-            <div className={`input-group${accountErr ? " is-invalid" : ""}`}>
-              <input
-                ref={accountRef}
-                className="input"
-                id="lgAccount"
-                name="username"
-                autoComplete="username"
-                autoCapitalize="none"
-                spellCheck={false}
-                placeholder={t("auth.accountPh")}
-                aria-describedby="lgAccountErr"
-                aria-invalid={accountErr ? true : undefined}
-                value={account}
-                onChange={(e) => setAccount(e.target.value)}
-              />
-            </div>
-            <span className="field__error" id="lgAccountErr">
-              {accountErr ? t(accountErr) : ""}
-            </span>
-          </div>
-          {testMode ? (
+        {step === "set" ? (
+          <form className="auth__form" noValidate onSubmit={(e) => void submitNew(e)}>
             <div className="field">
-              <label htmlFor="lgPass">{t("auth.password")}</label>
-              <div className={`input-group${passErr ? " is-invalid" : ""}`}>
+              <label htmlFor="lgAccountRo">{t("auth.account")}</label>
+              <input className="input auth__readonly" id="lgAccountRo" name="username" autoComplete="username" value={email} readOnly />
+            </div>
+            <PasswordField id="lgNew" label={t("auth.newPassword")} value={newPassword} onChange={setNewPassword} autoComplete="new-password" error={newErr} inputRef={newRef} />
+            <PasswordField id="lgConfirm" label={t("auth.confirmPassword")} value={confirm} onChange={setConfirm} autoComplete="new-password" error={confirmErr} />
+            {alertBlock}
+            <button className="btn btn--primary" type="submit" disabled={busy}>
+              {busy ? t("auth.setBusy") : t("auth.setSubmit")}
+            </button>
+            <button className="btn btn--ghost" type="button" onClick={() => backToSignIn()}>
+              <Icon name="back" />
+              {t("back")}
+            </button>
+          </form>
+        ) : (
+          <form className="auth__form" noValidate onSubmit={(e) => void submit(e)}>
+            <div className="field">
+              <label htmlFor="lgAccount">{t("auth.account")}</label>
+              <div className={`input-group${accountErr ? " is-invalid" : ""}`}>
                 <input
-                  ref={passRef}
+                  ref={accountRef}
                   className="input"
-                  id="lgPass"
-                  name="password"
-                  type={showPw ? "text" : "password"}
-                  autoComplete="current-password"
-                  placeholder={t("auth.passwordPh")}
-                  aria-describedby="lgPassErr"
-                  aria-invalid={passErr ? true : undefined}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  id="lgAccount"
+                  name="username"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder={t("auth.accountPh")}
+                  aria-describedby="lgAccountErr"
+                  aria-invalid={accountErr ? true : undefined}
+                  value={account}
+                  onChange={(e) => setAccount(e.target.value)}
                 />
-                <button className="icon-btn icon-btn--sm" type="button" aria-pressed={showPw} aria-label={t(showPw ? "auth.hide" : "auth.show")} onClick={() => setShowPw((s) => !s)}>
-                  <Icon name={showPw ? "eyeoff" : "eye"} />
-                </button>
               </div>
-              <span className="field__error" id="lgPassErr">
-                {passErr ? t(passErr) : ""}
+              <span className="field__error" id="lgAccountErr">
+                {accountErr ? t(accountErr) : ""}
               </span>
             </div>
-          ) : null}
-          <div id="lgAlert" aria-live="polite">
-            {shown ? (
-              <div className={`auth__alert${shown.tone === "info" ? " auth__alert--info" : ""}`} role={shown.tone === "error" ? "alert" : "status"}>
-                <Icon name={shown.tone === "info" ? "info" : "warning"} />
-                <span>{shown.text}</span>
-              </div>
+            {passwordMode ? (
+              <PasswordField
+                id="lgPass"
+                name="password"
+                label={t("auth.password")}
+                placeholder={t("auth.passwordPh")}
+                value={password}
+                onChange={setPassword}
+                autoComplete="current-password"
+                error={passErr ? t(passErr) : null}
+                inputRef={passRef}
+              />
             ) : null}
-          </div>
-          <button className="btn btn--primary" type="submit" disabled={busy || locked || !testMode}>
-            {busy ? t("auth.busy") : t("auth.submit")}
-          </button>
-        </form>
-        <div className="auth__or">{t("auth.or")}</div>
-        <button className="btn btn--ms" type="button" disabled={!config?.microsoft_enabled} aria-describedby="lgMsSoon">
-          <MsMark />
-          {t("auth.ms")}
-          {config?.microsoft_enabled ? null : (
-            <span className="tag" id="lgMsSoon">
-              {t("auth.soon")}
-            </span>
-          )}
-        </button>
+            {alertBlock}
+            <button className="btn btn--primary" type="submit" disabled={busy || locked || !passwordMode}>
+              {busy ? t("auth.busy") : t("auth.submit")}
+            </button>
+          </form>
+        )}
+        {step === "signin" ? (
+          <>
+            <div className="auth__or">{t("auth.or")}</div>
+            <button className="btn btn--ms" type="button" disabled={!config?.microsoft_enabled} aria-describedby="lgMsSoon">
+              <MsMark />
+              {t("auth.ms")}
+              {config?.microsoft_enabled ? null : (
+                <span className="tag" id="lgMsSoon">
+                  {t("auth.soon")}
+                </span>
+              )}
+            </button>
+          </>
+        ) : null}
         <p className="auth__help">{t("auth.help")}</p>
       </section>
       <p className="auth__org">{t("auth.org")}</p>

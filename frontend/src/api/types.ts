@@ -19,12 +19,13 @@ export const LEAD_SEVERITIES: Severity[] = ["critical", "high", "medium"];
 export const PIPELINES: Pipeline[] = ["ci", "uat", "cd"];
 
 export interface AuthConfig {
-  mode: "entra" | "local_test" | "none";
+  mode: "entra" | "password" | "none";
   raw_mode: string;
   domain: string;
   microsoft_enabled: boolean;
   environment: string;
   session_hours: number;
+  password_min_length: number;
 }
 
 export interface ScopeApp {
@@ -546,6 +547,9 @@ export interface AuditView {
   data_updated_at: string;
 }
 
+/** Shown instead of the password itself (ADR 0029 D2). */
+export type PasswordStatus = "none" | "initial" | "initial_expired" | "user_set";
+
 export interface GatewayUser {
   oid: string;
   name: string;
@@ -553,13 +557,23 @@ export interface GatewayUser {
   source: string;
   roles: Role[];
   granted_roles: Role[];
-  bootstrap_roles: Role[];
   owned_applications: string[];
   pages: PageKey[] | null;
   scope_all: boolean;
   application_ids: string[];
-  row_version: number;
+  access_row_version: number;
   no_role: boolean;
+  status: "active" | "disabled";
+  disabled_at: string | null;
+  disabled_by: string | null;
+  password_status: PasswordStatus;
+  password_set_at: string | null;
+  password_set_by: string | null;
+  password_expires_at: string | null;
+  credential_row_version: number;
+  last_sign_in_at: string | null;
+  /** Account (e-mail, name, status) version. */
+  row_version: number;
 }
 
 export interface Gateway {

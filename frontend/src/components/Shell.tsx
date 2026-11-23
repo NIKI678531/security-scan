@@ -9,6 +9,7 @@ import { useI18n, type Lang } from "../i18n";
 import { pageHref } from "../lib/filters";
 import { roleKey } from "../lib/labels";
 import { Icon } from "./Icon";
+import { ChangePasswordModal } from "./ChangePasswordModal";
 import { TipLayer } from "./Overlays";
 import { useToast } from "./toast";
 import { Avatar } from "./ui";
@@ -52,7 +53,8 @@ function currentPage(pathname: string, ownerView: boolean): PageKey | "gateway" 
 export function Shell() {
   const { t } = useI18n();
   const me = useMeRequired();
-  const { switchRole, signOut } = useAuth();
+  const { config, switchRole, signOut } = useAuth();
+  const [changingPassword, setChangingPassword] = useState(false);
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -165,6 +167,11 @@ export function Shell() {
                 <strong>{me.name}</strong>
                 <span>{me.email ?? t(`role.${roleKey(me.active_role)}`)}</span>
               </span>
+              {config?.mode === "password" ? (
+                <button className="icon-btn icon-btn--sm" type="button" aria-label={t("pw.change")} data-tip={t("pw.change")} onClick={() => setChangingPassword(true)}>
+                  <Icon name="key" />
+                </button>
+              ) : null}
               <button className="icon-btn icon-btn--sm" type="button" aria-label={t("auth.logout")} data-tip={t("auth.logout")} onClick={() => void signOut()}>
                 <Icon name="logout" />
               </button>
@@ -177,6 +184,7 @@ export function Shell() {
         </main>
       </div>
       <TipLayer />
+      {changingPassword && me.email ? <ChangePasswordModal email={me.email} onClose={() => setChangingPassword(false)} /> : null}
     </>
   );
 }

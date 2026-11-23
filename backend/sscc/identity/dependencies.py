@@ -1,8 +1,9 @@
 """FastAPI dependencies that turn a request into a fully-resolved :class:`Principal`.
 
-Identity comes from the auth mode (Entra bearer token, ``local_test`` session cookie, dev persona header, or
+Identity comes from the auth mode (Entra bearer token, ``password`` session cookie, dev persona header, or
 the anonymous local mode). Roles, page bundle and Application Scope always come from the database
-(Auth Gateway grants, ``application_owners``) and are resolved on every request (Spec 0010).
+(Auth Gateway grants, ``application_owners``) and are resolved on every request (Spec 0010). A disabled
+person (ADR 0029 D7) is refused on every request.
 """
 
 from __future__ import annotations
@@ -11,19 +12,26 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sscc.audit import service as audit
 from sscc.config import AuthMode, Settings, get_settings
 from sscc.db import get_session
 from sscc.domain import GRANTABLE_ROLES, ROLE_ORDER, ROLE_PAGES, Role
-from sscc.identity.accounts import load_test_accounts
 from sscc.identity.dev import DEV_PERSONAS
 from sscc.identity.entra import APP_ROLES, TokenError, validate_bearer_token
 from sscc.identity.principal import Principal
 from sscc.identity.sessions import find_session
-from sscc.models import Application, ApplicationOwner, AuthSession, Person, UserAccess, UserRole
+from sscc.models import (
+    Application,
+    ApplicationOwner,
+    AuthSession,
+    LocalCredential,
+    Person,
+    UserAccess,
+    UserRole,
+)
 from sscc.timeutil import utcnow
 
 DEV_USER_HEADER = "X-SSCC-Dev-User"
@@ -121,7 +129,7 @@ def touch_person(session: Session, ident: Identity) -> None:
     person = session.get(Person, ident.oid)
     now = utcnow()
     if person is None:
-        source = "local" if ident.auth_mode == AuthMode.LOCAL_TEST else "entra"
+        source = "local" if ident.auth_mode == AuthMode.PASSWORD else "entra"
         person = Person(
             entra_oid=ident.oid,
             display_name=ident.name,
@@ -140,15 +148,26 @@ def touch_person(session: Session, ident: Identity) -> None:
 
 
 def _adopt_gateway_placeholder(session: Session, person: Person) -> None:
-    """A person added in the Auth Gateway has a ``gateway:<email>`` placeholder until the first SSO sign-in;
-    that sign-in takes over the placeholder's role grants, page / scope access and Application ownership."""
+    """A person added in the Auth Gateway (or by ``sscc-auth``) has a placeholder record until the first SSO
+    sign-in with the same e-mail; that sign-in takes over the placeholder's role grants, page / scope access,
+    Application ownership and account status. The match is on ``people.email`` because the placeholder ID is
+    opaque and survives e-mail changes (Spec 0013); its password is dropped (Entra replaces it, D12)."""
     if not person.email:
         return
-    placeholder = session.get(Person, f"gateway:{person.email.lower()}")
+    placeholder = session.scalars(
+        select(Person)
+        .where(
+            func.lower(Person.email) == person.email.lower(),
+            Person.source.in_(("gateway", "local")),
+            Person.entra_oid != person.entra_oid,
+        )
+        .order_by(Person.entra_oid)
+    ).first()
     if placeholder is None:
         return
     old = placeholder.entra_oid
     person.added_by, person.added_at = placeholder.added_by, placeholder.added_at
+    person.disabled_at, person.disabled_by = placeholder.disabled_at, placeholder.disabled_by
     session.flush()
     for grant in session.scalars(select(UserRole).where(UserRole.person_oid == old)):
         grant.person_oid = person.entra_oid
@@ -170,6 +189,9 @@ def _adopt_gateway_placeholder(session: Session, person: Person) -> None:
             )
         )
         session.delete(access)
+    credential = session.get(LocalCredential, old)
+    if credential is not None:
+        session.delete(credential)
     session.flush()
     session.delete(placeholder)
     actor = Principal(oid=person.entra_oid, name=person.display_name, email=person.email)
@@ -177,13 +199,18 @@ def _adopt_gateway_placeholder(session: Session, person: Person) -> None:
 
 
 def person_for_email(session: Session, email: str) -> Person | None:
-    return session.scalars(select(Person).where(Person.email == email).order_by(Person.entra_oid)).first()
+    """Case-insensitive: Registry / Entra rows may keep mixed-case addresses; sign-in input is lowercased."""
+    return session.scalars(
+        select(Person).where(func.lower(Person.email) == email.lower()).order_by(Person.entra_oid)
+    ).first()
 
 
 def _session_identity(request: Request, session: Session, settings: Settings) -> Identity:
     row = find_session(session, request.cookies.get(settings.session_cookie_name))
     if row is None or row.revoked_at is not None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not_signed_in")
+        # The holder of a session ended by disabling the account is told why (ADR 0029 D7).
+        disabled = row is not None and row.revoke_reason == "disabled"
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "account_disabled" if disabled else "not_signed_in")
     now = utcnow()
     if row.expires_at <= now:
         row.revoked_at, row.revoke_reason = now, "expired"
@@ -202,18 +229,20 @@ def _session_identity(request: Request, session: Session, settings: Settings) ->
         row.last_seen_at = now
         session.commit()
     person = session.get(Person, row.person_oid)
-    accounts = load_test_accounts(settings)
-    account = accounts.get(row.email)
-    idp_roles = frozenset(account.roles) if account else frozenset()
     return Identity(
-        row.person_oid, person.display_name if person else row.email, row.email, idp_roles, row.auth_mode, row
+        row.person_oid,
+        person.display_name if person else row.email,
+        row.email,
+        frozenset(),
+        row.auth_mode,
+        row,
     )
 
 
 def identity_from_request(request: Request, session: Session, settings: Settings) -> Identity:
     if settings.auth_mode is AuthMode.NONE:
         return Identity("anonymous", "Local admin", None, frozenset({Role.DASHBOARD_ADMIN}), "none")
-    if settings.auth_mode is AuthMode.LOCAL_TEST:
+    if settings.auth_mode is AuthMode.PASSWORD:
         return _session_identity(request, session, settings)
     if settings.auth_mode is AuthMode.DEV:
         key = request.headers.get(DEV_USER_HEADER, "dashboard-admin")
@@ -240,6 +269,20 @@ def identity_from_request(request: Request, session: Session, settings: Settings
     return Identity(tok.oid, tok.name, tok.email, frozenset(roles), "entra")
 
 
+def _refuse_disabled(session: Session, ident: Identity) -> None:
+    """ADR 0029 D7: a disabled person keeps no session. Disabling already ends sessions; this is the
+    per-request backstop (and the only check for bearer-token sign-ins)."""
+    person = session.get(Person, ident.oid)
+    if person is None or person.disabled_at is None:
+        return
+    row = ident.session_row
+    if row is not None:
+        row.revoked_at, row.revoke_reason = utcnow(), "disabled"
+        session.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "account_disabled")
+    raise HTTPException(status.HTTP_403_FORBIDDEN, "account_disabled")
+
+
 def get_principal(
     request: Request,
     session: Session = Depends(get_session),
@@ -247,6 +290,7 @@ def get_principal(
 ) -> Principal:
     ident = identity_from_request(request, session, settings)
     touch_person(session, ident)
+    _refuse_disabled(session, ident)
     try:
         principal = build_principal(session, ident, request.headers.get(ROLE_HEADER), settings)
     except AccessNotGranted as exc:

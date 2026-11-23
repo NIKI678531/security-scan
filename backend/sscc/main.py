@@ -10,6 +10,8 @@ from collections.abc import Awaitable, Callable
 
 import uvicorn
 from fastapi import FastAPI, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm.exc import StaleDataError
@@ -20,6 +22,7 @@ from sscc.config import Environment, get_settings
 from sscc.context import client_ip_var, request_id_var
 from sscc.github import webhook
 from sscc.health import router as health
+from sscc.identity.passwords import PasswordPolicyError
 
 log = logging.getLogger("sscc")
 
@@ -128,6 +131,17 @@ def create_app() -> FastAPI:
         return JSONResponse(
             {"detail": "This record changed since you opened it. Reload and retry."}, status_code=409
         )
+
+    @app.exception_handler(PasswordPolicyError)
+    async def password_policy(_: Request, exc: PasswordPolicyError) -> JSONResponse:
+        return JSONResponse({"detail": "password_policy", "rule": exc.rule}, status_code=422)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI echoes the submitted value in ``input`` (and limits in ``ctx``); a password must never
+        # travel back in an error body (Spec 0013 §API).
+        issues = [{k: v for k, v in e.items() if k not in ("input", "ctx", "url")} for e in exc.errors()]
+        return JSONResponse({"detail": jsonable_encoder(issues)}, status_code=422)
 
     for module in (auth, identity, overview, scan_runs, findings, applications, reports, gateway, system):
         app.include_router(module.router)

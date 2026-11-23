@@ -10,7 +10,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_SECRET_FINGERPRINT_KEY = "dev-only-secret-fingerprint-key-change-me"  # noqa: S105 - refused outside dev/test
@@ -27,7 +27,7 @@ class AuthMode(StrEnum):
     NONE = "none"
     ENTRA = "entra"
     DEV = "dev"
-    LOCAL_TEST = "local_test"  # ADR 0026: test-account sign-in, refused outside dev/test
+    PASSWORD = "password"  # noqa: S105 - auth mode name (ADR 0029: admin-managed passwords until Entra)
 
 
 class Settings(BaseSettings):
@@ -48,15 +48,15 @@ class Settings(BaseSettings):
     group_it_head: str = ""
     group_security_admin: str = ""
 
-    # --- Sign-in (ADR 0026 / Spec 0012) ---
+    # --- Sign-in (ADR 0026 / 0029, Spec 0012 / 0013) ---
     auth_domain: str = "csopasset.com"
-    # JSON array: [{"email", "display_name", "password_hash" (argon2id), "roles": [...]}]. Never committed.
-    test_accounts: SecretStr = SecretStr("")
     session_hours: int = 8
     session_cookie_name: str = "sscc_session"
     cookie_secure: bool = True
     login_lock_after: int = 5
     login_lock_minutes: int = 15
+    password_min_length: int = 12
+    initial_password_days: int = 7
 
     # --- HTTP ---
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
@@ -105,15 +105,27 @@ class Settings(BaseSettings):
     email_sender: str = ""  # mailbox used with Microsoft Graph sendMail (managed identity)
     sla_due_soon_days: int = 3
 
+    @field_validator("auth_mode", mode="before")
+    @classmethod
+    def _retired_auth_mode(cls, value: object) -> object:
+        if value == "local_test":
+            raise ValueError(
+                "SSCC_AUTH_MODE=local_test was replaced by SSCC_AUTH_MODE=password (ADR 0029); set a password"
+                " with `uv run sscc-auth set-password <email> --grant-admin`"
+            )
+        return value
+
     @model_validator(mode="after")
     def _guard_environment(self) -> Settings:
         deployed = self.environment in (Environment.UAT, Environment.PRODUCTION)
-        if deployed and self.auth_mode in (AuthMode.DEV, AuthMode.NONE, AuthMode.LOCAL_TEST):
+        if deployed and self.auth_mode in (AuthMode.DEV, AuthMode.NONE):
             raise ValueError(
                 f"SSCC_AUTH_MODE={self.auth_mode.value} is forbidden outside dev/test environments"
             )
-        if self.auth_mode is AuthMode.LOCAL_TEST and not self.test_accounts.get_secret_value().strip():
-            raise ValueError("SSCC_AUTH_MODE=local_test requires SSCC_TEST_ACCOUNTS")
+        if not 8 <= self.password_min_length <= 64:
+            raise ValueError("SSCC_PASSWORD_MIN_LENGTH must be between 8 and 64")
+        if deployed and self.auth_mode is AuthMode.PASSWORD and not self.cookie_secure:
+            raise ValueError("SSCC_AUTH_MODE=password requires SSCC_COOKIE_SECURE=true outside dev/test")
         if self.auth_mode is AuthMode.ENTRA and not (self.entra_tenant_id and self.entra_api_audience):
             raise ValueError("Entra auth requires SSCC_ENTRA_TENANT_ID and SSCC_ENTRA_API_AUDIENCE")
         if deployed and self.secret_fingerprint_key.get_secret_value() == DEV_SECRET_FINGERPRINT_KEY:

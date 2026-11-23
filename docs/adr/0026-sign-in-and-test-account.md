@@ -1,7 +1,8 @@
 # ADR 0026 — 登录页、CSOP 企业账号与测试账号
 
 * Status: Accepted（2026-11-20，随 [Spec 0012](../specs/0012-sign-in-and-access-onboarding.md) 批准；同日第六轮评审按
-  ResearchFlow 登录页修订 D2、D3、D5、D7、D10，新增 D11）
+  ResearchFlow 登录页修订 D2、D3、D5、D7、D10，新增 D11）。D3 的测试账号白名单与「UAT / Production 拒绝」、D4 的 `.env` 引导管理员、
+  D11 的「不做修改密码」由 [ADR 0029](0029-admin-managed-password-sign-in.md)（Accepted，2026-11-23）取代；其余各条继续有效
 * Related: [ADR 0010](0010-local-single-node-mode.md)、[ADR 0022](0022-v2-page-boundaries-and-access.md)、
   [ADR 0024](0024-v2-ui-redesign-zh-default-and-owner-first.md) D15、[ADR 0027](0027-owner-access-to-reports-and-audit.md)、
   [Spec 0010](../specs/0010-v2-functional-scope-and-page-access.md)、[PRD §2.3](../PRD.md)、[threat-model.md](../threat-model.md)

@@ -28,7 +28,7 @@ export function me(role: Role, extra: Partial<Me> = {}): Me {
     capabilities: [],
     scope: { all: role !== "application_owner", application_ids: role === "application_owner" ? ["datafabric2"] : [] },
     applications: [],
-    auth_mode: "local_test",
+    auth_mode: "password",
     session_expires_at: null,
     ...extra,
   };
@@ -36,7 +36,7 @@ export function me(role: Role, extra: Partial<Me> = {}): Me {
 
 export function auth(user: Me | null, extra: Partial<AuthValue> = {}): AuthValue {
   return {
-    config: { mode: "local_test", raw_mode: "local_test", domain: "csopasset.com", microsoft_enabled: false, environment: "dev", session_hours: 8 },
+    config: { mode: "password", raw_mode: "password", domain: "csopasset.com", microsoft_enabled: false, environment: "dev", session_hours: 8, password_min_length: 12 },
     me: user,
     loading: false,
     signedOut: user === null,

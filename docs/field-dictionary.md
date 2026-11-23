@@ -304,7 +304,7 @@ Removed by the v2 baseline migration: the single-axis `status`, triage / retest 
 
 | Column | Meaning |
 |---|---|
-| person_oid | `people.entra_oid` (test accounts use `local:<email>`) |
+| person_oid | `people.entra_oid` (opaque; early test accounts use `local:<email>`) |
 | role | `dashboard_admin` · `it_head` · `security_admin`. `application_owner` is never granted: it is derived from `application_owners` |
 | granted_by / created_at / revoked_at / revoked_by | Revocation instead of deletion |
 
@@ -312,10 +312,29 @@ Removed by the v2 baseline migration: the single-axis `status`, triage / retest 
 
 | Column | Meaning |
 |---|---|
-| entra_oid / display_name / email | Person; populated on sign-in, by registry `owners` and by 添加用户 in the Auth Gateway. A person added in the Auth Gateway has the placeholder `gateway:<email>` until the first Entra sign-in with that e-mail takes over its grants, access and ownership (`access.identity_linked`) |
+| entra_oid / display_name / email | Person; populated on sign-in, by registry `owners` and by 添加用户 in the Auth Gateway. A person added in the Auth Gateway or by `sscc-auth set-password` has the opaque placeholder `gateway:<random id>` (older rows: `gateway:<email>`) until the first Entra sign-in with that e-mail (matched on `people.email`) takes over its grants, access, ownership and status (`access.identity_linked`) |
 | source | `entra` · `local` (test-account sign-in) · `registry` · `gateway` (added in the Auth Gateway) |
 | added_by / added_at | Who added the person in the Auth Gateway |
 | last_seen_at | Last sign-in or directory refresh |
+| disabled_at / disabled_by | *(Spec 0013)* Set when a Dashboard Admin disables the account (ADR 0029 D7): sign-in refused and sessions revoked, while roles, pages, Scope and ownership are kept. Null = active |
+| row_version | *(Spec 0013)* Optimistic lock for Auth Gateway account edits (e-mail, name, status); bumped only by those edits, not by `last_seen_at` refreshes |
+
+After an e-mail change (Spec 0013) `entra_oid` values such as `gateway:<email>` / `local:<email>` no longer match the e-mail; treat
+`entra_oid` as opaque and look people up by `email`.
+
+### `local_credentials` — passwords for `SSCC_AUTH_MODE=password` *(Spec 0013; ADR 0029)*
+
+| Column | Meaning |
+|---|---|
+| person_oid | PK, `people.entra_oid` |
+| password_hash | argon2id hash; plaintext is never stored, logged or audited and cannot be read back |
+| kind | `initial` (set by an admin or `sscc-auth set-password`; must be changed at first sign-in) · `user_set` (chosen by the person) |
+| set_at / set_by | When and by whom (admin name, `system:cli`, or the person) |
+| expires_at | `initial` only: `set_at + 7 days`; afterwards sign-in returns `password_expired` until an admin resets it |
+| row_version | Optimistic concurrency for set / reset |
+
+Password status shown in the Auth Gateway is derived: `none` · `initial` · `initial_expired` · `user_set`. All rows are deleted by
+`sscc-auth purge-passwords` after the switch to Entra.
 
 ### `user_access` — page bundle and Application Scope per person (Auth Gateway)
 
@@ -326,14 +345,14 @@ Removed by the v2 baseline migration: the single-axis `status`, triage / retest 
 | scope_all / application_ids | Application Scope for Dashboard Admin / IT Head / Security Admin; Owners are always limited to owned Applications |
 | updated_by / updated_at / row_version | Audited as `access.changed`; optimistic concurrency |
 
-### `auth_sessions` — sign-in sessions (`local_test`, ADR 0026)
+### `auth_sessions` — sign-in sessions (`password` mode, ADR 0026 / 0029)
 
 | Column | Meaning |
 |---|---|
 | id | Keyed hash of the session token (the token itself lives only in the HttpOnly cookie) |
 | person_oid / email / auth_mode | Who signed in and how |
 | created_at / expires_at / last_seen_at | 8-hour absolute lifetime |
-| revoked_at / revoke_reason | Sign-out or expiry |
+| revoked_at / revoke_reason | Sign-out or expiry; Spec 0013 adds `password_changed` · `password_reset` · `email_changed` · `disabled` |
 
 ### `auth_attempts` — failed sign-in counters. Unique `(kind, key_hash)`
 
@@ -348,7 +367,7 @@ Removed by the v2 baseline migration: the single-axis `status`, triage / retest 
 |---|---|
 | created_at | Event time (UTC) |
 | actor_oid / actor_name / actor_role | Identity, display name and the active role at the time; `system` / reminder service for automation; failed sign-ins use `account:<hash16>` |
-| action | e.g. `auth.signed_in`, `auth.sign_in_failed`, `auth.locked`, `me.role_switched`, `access.changed`, `finding.state_changed`, `finding.priority_changed`, `finding.work_updated`, `application.sla_policy_changed`, `application.owners_changed`, `application.onboarding_completed`, `access.identity_linked`, `package.generated`, `package.downloaded`, `export.findings`, `export.report`, `notification.sent`, `scan_run.replay_requested`, `security_gate.decided` |
+| action | e.g. `auth.signed_in`, `auth.sign_in_failed`, `auth.locked`, `me.role_switched`, `access.changed`, `finding.state_changed`, `finding.priority_changed`, `finding.work_updated`, `application.sla_policy_changed`, `application.owners_changed`, `application.onboarding_completed`, `access.identity_linked`, `package.generated`, `package.downloaded`, `export.findings`, `export.report`, `notification.sent`, `scan_run.replay_requested`, `security_gate.decided`; Spec 0013 adds `access.password_set`, `access.user_updated`, `access.user_disabled`, `access.user_enabled`, `access.passwords_purged`, `auth.password_changed` (never with a password or hash) |
 | category | Audit event type for the audit view: `access` · `work` · `package` · `export` · `notify` · `replay`; ingestion and projection events are `system` and stay out of the audit view (`domain.audit_category`) |
 | target_type / target_id / application_id | Subject and scope; Owners see events of owned Applications plus their own (ADR 0027) |
 | before_digest / after_digest | SHA-256 of canonical state before/after |

@@ -6,10 +6,10 @@ title = "SSCC"
 [extend]
 useDefault = true
 
-# Spec 0012 / ADR 0026: test-account password hashes live only in the local backend/.env (SSCC_TEST_ACCOUNTS).
+# ADR 0029 / Spec 0013: password hashes live only in the database (local_credentials); never in the repository.
 [[rules]]
 id = "sscc-argon2id-hash"
-description = "argon2id password hash (SSCC test account) committed to the repository"
+description = "argon2id password hash committed to the repository"
 regex = '''\$argon2id\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]{16,}\$[A-Za-z0-9+/]{16,}'''
 keywords = ["argon2id"]
 
