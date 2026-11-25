@@ -1,6 +1,14 @@
 # Spec 0010 — v2 功能范围与页面权限
 
-* Status: Approved（2026-11-18；整改操作边界按 ADR 0023 修订）
+* Status: Approved（2026-11-18；整改操作边界按 ADR 0023 修订）。**部分取代（2026-11-24）**：四角色、页面权限包与查看身份切换由
+  [ADR 0031](../adr/0031-three-roles-configurable-permissions-and-scope.md) / [Spec 0015](0015-three-roles-configurable-permissions.md) 取代；Applications 页与整改包入口由
+  [ADR 0030](../adr/0030-overview-hosts-remediation-board.md) / [Spec 0014](0014-overview-remediation-board.md) 取代。其余（Overview 不显示 Run health 与 Pipeline 状态、Findings 范围、两态生命周期）不变。
+  **部分取代（2026-11-25）**：批量更新、逐条修改 Priority、Overdue 提醒对象与应用配置 / 负责人的维护入口由
+  [ADR 0034](../adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) 取代（Priority 按「应用 × 严重级别」设置、不改到期日；
+  工作字段只在问题详情逐条修改；新增、删除应用与修改负责人在扫描运行与管理后台「应用」页签，默认平台管理员与管理员）
+  **部分取代（2026-11-25 第四轮）**：工作字段、审计视图、整改包的问题选择与 Application List 排序由 [ADR 0035](../adr/0035-drop-work-fields-and-audit-view-importance-sort-package-per-application.md) 取代
+  （删除工作字段与 `update_work_fields`；「Reports & Audit」改为「报告」，删除审计视图与 `view_audit`；整改包一个应用一个、含全部待整改问题；
+  总览应用列表默认按重要程度、同级按风险排序；应用负责人没有管理后台）
 * PRD: §2、§5、§6、§10、§11、§16.3–§16.4
 * ADR: [0022](../adr/0022-v2-page-boundaries-and-access.md)、[0023](../adr/0023-application-remediation-actions.md)
 * Lifecycle: [Spec 0009](0009-source-independent-fingerprint-and-series-state.md)
@@ -29,7 +37,7 @@ Findings 或 Finding Detail。
 不做：
 
 * 不在 Overview 放 Run health 表或 CI / CD / UAT 三条 Pipeline 的状态明细。
-* 不把 Findings 改名或收敛为纯 Run Monitoring，不从该页删除 Finding 列表与批量更新。
+* 不把 Findings 改名或收敛为纯 Run Monitoring，不从该页删除 Finding 列表。
 * 不在 Findings 或 Finding Detail 提供整改包入口；整改包和整改完成反馈只归 Applications / Application Detail。
 * 不实施旧 Spec 0005 的 Work Item / Release Manifest 驱动状态、Owner actions / External blockers、Stalled、Top 5 和 Measurement confidence 页面。
 * 不执行扫描，不写 GitHub，不创建 PR，不 Push，不自动改代码，不展示完整 GitHub Job 日志。
@@ -72,7 +80,8 @@ Overview API 和 DOM 不得返回或渲染 Run health 表、每条 Workflow heal
 
 * 列表字段：标题、Application、Rule / CVE、严重程度、Finding State、负责人、发现时间、到期日、剩余工作日、来源 Run。
 * 筛选：页面顶部一张筛选卡，包含页面筛选（时间、Application、负责人、严重程度、Finding State，本页独立）与 SLA 状态、搜索、快捷视图、扫描类型、Workflow、发现时间（ADR 0024 D6 第五轮，Proposed：原列表内筛选并入筛选卡，功能不变）；支持排序。
-* 人工字段：Priority、预计完成时间、工作说明、处理中信号。任何单项或批量操作都不得写 To do / Done。
+* ~~工作字段：预计完成时间、工作说明、处理中信号~~ 删除（ADR 0035 D1）：Finding Detail 没有可编辑字段，右栏为只读「整改状态」。Priority（P0–P3）按「应用 × 严重级别」设置，
+  Finding 上只读，不改变到期日与统计（ADR 0034 D3 / D4）。任何操作都不得写 To do / Done。
 * Scan Runs 总览按 Application 显示最近 CI、CD、UAT Workflow 的时间、状态、结果数量和失败原因；支持 Application / Workflow 历史筛选。
 * Run 处理阶段固定为接收报告、格式解析、规则处理、结果写入。失败显示阶段、错误信息和受影响范围。
 * Run Detail 显示 Repository、Workflow、Run ID、触发时间、Artifact、解析日志、数据数量和错误摘要。
@@ -85,7 +94,7 @@ Overview API 和 DOM 不得返回或渲染 Run health 表、每条 Workflow heal
 
 * Owner 当前工作概览显示负责 Application 数、当前 To do、Critical / High / Medium / Low、Due soon、Overdue、本期 Done 和整改率，并列出最近到期与优先处理项。
 * Application 列表显示名称、负责人、最近扫描、CI / CD / UAT 状态、To do、各严重级别、Overdue、整改率和人均整改耗时。
-* 看板只有 To do / Done 两个 lane。Due soon、Overdue 和处理中是标签或信号，不是生命周期状态；禁止拖拽改状态。
+* 看板只有 To do / Done 两个 lane。Due soon、Overdue 是标签，不是生命周期状态（「处理中」信号由 ADR 0035 D1 删除）；禁止拖拽改状态。
 * 页面筛选的 Application 字段可多选，勾选后点「应用」生效，所应用的范围决定指标带（合计）、看板分节、Application 列表与集中整改机会；看板按所应用的
   Application 分节列出，每节有自己的整改包下载，不再有看板自己的 Application 选择器（ADR 0024 D7 / D14 第五、六轮，Proposed）。
 * 集中整改机会按重复 Rule、CVE 或组件提示统一升级依赖、模板或公共配置的影响范围；只给建议，不自动改变数据。
@@ -95,8 +104,8 @@ Overview API 和 DOM 不得返回或渲染 Run health 表、每条 Workflow heal
 #### 整改包下载
 
 整改包是 Applications / Application Detail 的整改操作。Dashboard Admin 可为任意 Application 生成；Application Owner 只能为自己
-负责的 Application 生成。用户可为单个 Finding 或同一 Application 内选中的一组 Finding 生成 ZIP。系统在生成时重新校验
-Application Scope，记录下载人、生成时间、筛选范围和文件校验值。
+负责的 Application 生成。~~用户可为单个 Finding 或同一 Application 内选中的一组 Finding 生成 ZIP。~~ ADR 0035 D5：一个 Application 一个 ZIP，
+包含该 Application 当前全部 To do Finding，不受页面筛选影响。系统在生成时重新校验 Application Scope，记录下载人、生成时间、问题清单和文件校验值。
 
 | 文件 | 内容 |
 |---|---|
@@ -125,9 +134,10 @@ Application Owner 完成代码修改后无需在本平台重复上传材料。Ap
 * 周期报告显示当前 To do、Critical / High / Medium / Low、Overdue、本期 Done、整改率、人均整改耗时、Application 重要程度、主要变化和待跟进事项。
 * 每次生成保存数据快照和统计口径，可按日期查找、重新下载并比较周期（ADR 0024 D10 第六轮，Proposed：报告快照库移出范围，不保存、不按日期查找或
   重新下载报告快照；周期比较由报告视图「周期对比」的本期 / 上期给出；导出写审计，不生成快照）。
-* 审计覆盖登录、角色切换、角色 / Scope 变化、Priority / 工作说明、整改包下载、Owner 调整、报告导出、提醒、安全门禁审批和 Replay。
+* 审计覆盖登录、角色切换、角色 / Scope 变化、应用 Priority 设置 / 工作说明、整改包下载、Owner 调整、报告导出、提醒、安全门禁审批和 Replay。
   审计视图按登录与权限、问题处理、整改包、导出、提醒、门禁与重放六类显示，有自己的时间、操作人、事件类型与内容筛选；扫描导入结果在 Run 记录中查看
   （ADR 0024 D10 / D14 第五轮，Proposed）。
+* **ADR 0035 D4（2026-11-25）**：页面改名「报告」，删除审计视图、审计筛选与 `view_audit`；审计照常写入，界面不提供查看。上两条中关于审计视图的内容不再适用。
 
 ### API 契约变化
 
@@ -136,12 +146,12 @@ Application Owner 完成代码修改后无需在本平台重复上传材料。Ap
 | `GET /api/me` | 返回四角色、当前视角、页面访问组合和 Application Scope |
 | `GET /api/overview` | 返回 §Overview 模块和 `run_anomalies`；删除 Overview `run_health` 消费方 |
 | `GET /api/findings`、`GET /api/findings/{id}` | 支持列表、筛选、详情与 Owner Scope |
-| `POST /api/findings/bulk` | 只更新允许的人工字段；拒绝 To do / Done 写入 |
+| ~~`POST /api/findings/bulk`~~ | 删除（ADR 0034 D4）；~~工作字段走 `PATCH /api/findings/{id}`~~ `PATCH /api/findings/{id}` 随工作字段删除（ADR 0035 D1） |
 | `GET /api/scan-runs/groups`、`GET /api/scan-runs`、`GET /api/scan-runs/{id}` | Findings 的 CI / CD / UAT 总览、历史、详情和四阶段状态 |
 | `POST /api/scan-runs/{id}/replay` | Dashboard Admin、原因必填、幂等、审计 |
 | `GET /api/applications`、`GET/PATCH /api/applications/{id}` | Owner / Dashboard Admin Scope；列表含精简 Pipeline 状态 |
-| `POST /api/applications/{id}/remediation-package` | Applications 的单个 / 多选 Finding 整改包；Scope 复核、异步生成、校验值和下载审计 |
-| `GET /api/reports`、`GET /api/audit-events` | 仅 Dashboard Admin、IT Head、Security Admin（ADR 0027 Proposed：Application Owner 亦可，按其 Application Scope 过滤，范围外 `application_id` 返回 404） |
+| `POST /api/applications/{id}/remediation-package` | ~~单个 / 多选 Finding 整改包~~ 按 Application 生成、含全部 To do Finding，不接受 `finding_ids`（ADR 0035 D5）；Scope 复核、异步生成、校验值和下载审计 |
+| `GET /api/reports`、~~`GET /api/audit-events`~~ | 仅 Dashboard Admin、IT Head、Security Admin（ADR 0027 Proposed：Application Owner 亦可，按其 Application Scope 过滤，范围外 `application_id` 返回 404）；`GET /api/audit-events` 下线（ADR 0035 D4） |
 
 兼容期可保留 `/api/run-health`，但 Overview 不得请求、渲染或导出该接口的数据。
 
@@ -149,7 +159,7 @@ Application Owner 完成代码修改后无需在本平台重复上传材料。Ap
 
 * Critical / High 新问题立即通过 Teams 或邮件提醒。
 * Due soon 是到期前 3 个香港工作日，每日向 Owner 发送摘要。
-* Overdue 当日提醒 Owner 和 Security Admin。
+* Overdue 当日提醒 Owner；逾期满 3 个香港工作日仍未完成时提醒数据范围覆盖该应用的管理员（ADR 0034 D5）。
 * 发送结果写审计；所有显示时间使用 HKT。
 
 ## 验收标准
@@ -161,7 +171,7 @@ Application Owner 完成代码修改后无需在本平台重复上传材料。Ap
 4. Overview 页面、API 响应和导出没有 Run health 表、Workflow health 或 CI / CD / UAT 三条 Pipeline 状态明细。
 5. Overview 异常提示覆盖扫描失败、长期未运行、解析失败和结果不完整，并能进入授权 Run 详情。
 6. 整改率公式、分子分母、0 分母 `—`、未 Done Age 和 Done 样本耗时正确。
-7. Findings 显示 Finding 列表和全部指定筛选；批量操作不允许人工写 To do / Done。
+7. Findings 显示 Finding 列表和全部指定筛选；没有批量更新，任何操作都不允许人工写 To do / Done。
 8. Findings 的 Scan Runs 总览按 Application 显示 CI / CD / UAT 最近状态，并可按 Workflow / Application 查看历史。
 9. Run 四阶段、错误阶段、受影响范围、详情和 Replay 原因 / 幂等 / 审计正确。
 10. Findings 和 Finding Detail 不显示整改包入口；整改包只从 Applications / Application Detail 生成。
@@ -170,7 +180,7 @@ Application Owner 完成代码修改后无需在本平台重复上传材料。Ap
 13. Applications 概览、列表、两 lane、集中整改机会、详情和 Pipeline 摘要正确；Pipeline 摘要不出现在 Overview。
 14. 有效扫描仍出现时保持 To do，全部 active bindings 确认消失后进入 Done；数据缺失、扫描失败、解析异常或 DQ 异常不能误判完成。
 15. Dashboard Admin 的 Application / Owner / Workflow 配置校验、乐观锁和前后值审计正确。
-16. Reports & Audit 的权限、筛选、快照、重新下载、周期比较和审计事件范围正确。（ADR 0024 D10 第六轮 Proposed：快照与重新下载移出范围；ADR 0027 Proposed：权限含 Application Owner 的本人范围。）
+16. Reports & Audit 的权限、筛选、快照、重新下载、周期比较和审计事件范围正确。（ADR 0024 D10 第六轮 Proposed：快照与重新下载移出范围；ADR 0027 Proposed：权限含 Application Owner 的本人范围；ADR 0035 D4：页面改为「报告」，没有审计视图。）
 17. Critical / High、Due soon、Overdue 提醒的时间、收件人与审计符合本 spec。
 18. Datafabric2、Intelligence Hub、Gold Bar management system 在首期 Registry、权限与页面中可用。
 19. DQ 异常显示状态而不是 0；To do / Done 与 Spec 0009 的多 Series 状态一致。
@@ -178,7 +188,7 @@ Application Owner 完成代码修改后无需在本平台重复上传材料。Ap
 
 ## 测试策略
 
-* 后端：四角色与 Scope、Overview 契约无 `run_health`、Finding 列表 / bulk、Application-scoped 整改包、Run 分组 / Replay、Applications 配置、Reports / Audit。
+* 后端：四角色与 Scope、Overview 契约无 `run_health`、Finding 列表 / 工作字段、Application-scoped 整改包、Run 分组 / Replay、Applications 配置、Reports / Audit。
 * 前端：角色导航、Overview 模块排除检查、Findings 双职责且无整改包入口、Applications Owner Scope / 整改包 / 完成反馈、Run 四阶段、路由与六态。
 * 安全：直接 URL、查询参数、导出、ZIP 生成时的越权负测；ZIP Slip、CSV 注入、Secret / Token 脱敏。
 * 浏览器：四种角色和四个目标宽度；逐页核对 Spec 0010 与最新功能需求。

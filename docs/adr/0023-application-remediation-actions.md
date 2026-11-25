@@ -1,6 +1,9 @@
 # ADR 0023 — 整改操作归属 Applications
 
-* Status: Accepted (2026-11-18)
+* Status: Accepted (2026-11-18); superseded in part (2026-11-24) by [ADR 0030](0030-overview-hosts-remediation-board.md) — D1 package entry moves
+  to the Overview remediation board and Application Detail — and [ADR 0031](0031-three-roles-configurable-permissions-and-scope.md) — D3 package
+  download is the `download_remediation_package` permission. D2, D4 and D5 remain accepted
+  Superseded in part by [ADR 0035](0035-drop-work-fields-and-audit-view-importance-sort-package-per-application.md)（2026-11-25）：D2「可包含单个 Finding 或该 Application 内选中的一组 Finding」与 Consequences 中的 `finding_ids` 选择集、Finding Detail 的工作字段（整改包改为一个应用一个、含全部待整改问题）
 * Related: [PRD 1.7](../PRD.md)、[Spec 0010](../specs/0010-v2-functional-scope-and-page-access.md)、
   [ADR 0022](0022-v2-page-boundaries-and-access.md)、[ADR 0021](0021-source-independent-occurrence-fingerprint-and-series-state.md)
 * Supersedes: ADR 0022 及 Spec 0010 中把整改包入口放在 Findings / Finding Detail 的页面边界

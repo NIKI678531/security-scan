@@ -1,9 +1,38 @@
 # SSCC v2 页面功能设计规范
 
-**状态**：Confirmed  
+**状态**：Confirmed；部分被取代（2026-11-24、2026-11-25 第三轮、2026-11-25 第四轮）  
 **日期**：2026-11-18  
 **界面语言**：English  
 **文档语言**：中文
+
+> **2026-11-24 起以下章节被取代，不再按本文实施**（本文不重写，保留为历史设计）：
+>
+> * §2.1 角色与页面、§3 Auth Gateway 的角色 / 页面组合部分 → [ADR 0031](../adr/0031-three-roles-configurable-permissions-and-scope.md) ·
+>   [Spec 0015](../specs/0015-three-roles-configurable-permissions.md)：三个角色（平台管理员 / 管理员 / 应用负责人）、可调整功能权限与数据范围；
+>   「权限门户」改名「管理后台」；去掉查看身份切换。管理后台的页签与管理员数据范围按 ADR 0034（见下）。
+> * §7 Applications、§8 Application Detail 的入口与配置位置 → [ADR 0030](../adr/0030-overview-hosts-remediation-board.md) ·
+>   [Spec 0014](../specs/0014-overview-remediation-board.md)：删除 Applications 页，整改看板与整改包移到总览（应用风险趋势一行与 AI 风险总结一行之间），
+>   Application Detail 保留为非导航详情页；§7.3 指标带、§7.7 集中整改机会删除。
+> * §4 Overview 的 Application 筛选（改为多选）、应用列表列（加整改率、人均整改耗时）→ ADR 0030 / Spec 0014。
+> * §5.8 Scan Runs 增加「上传扫描结果」与手动运行 → [ADR 0032](../adr/0032-manual-scan-upload-and-pdf-parsing.md) ·
+>   [Spec 0016](../specs/0016-manual-scan-upload.md)。
+> * 全文中 IT Head、Security Admin 的角色表述 → 管理员（`admin`）。
+>
+> **2026-11-25 起**（[ADR 0034](../adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md)，原型第十轮；§2.4、§2.8、§5.2–§5.5、§5.8、§6 已就地修改）：
+>
+> * 管理员数据范围只有全部应用 / 指定应用，没有直属上级与汇报链；管理后台三个页签：人员、应用、角色与权限（只持有 `maintain_application` /
+>   `maintain_owners` 的人只看到「应用」）；三个角色都可在「人员」勾选，应用负责人勾选负责的应用。
+> * Priority 按「应用 × 严重级别」设置（筛选卡「批量调整 Priority」），问题上只读，不改到期日与统计；没有批量更新。
+> * §7.8 / §8 的应用登记与负责人维护 → 持有 `maintain_application` / `maintain_owners` 的人（默认平台管理员、管理员）在安全问题 › 扫描运行与
+>   管理后台「应用」页签新增、删除（不物理删除，可恢复）应用和修改负责人。
+>
+> **2026-11-25 第四轮起**（[ADR 0035](../adr/0035-drop-work-fields-and-audit-view-importance-sort-package-per-application.md)，原型第十一轮；本文不就地重写，以下各处不再按本文实施）：
+>
+> * §5、§6 Finding Detail 与 §7 中的工作字段（预计完成时间、工作说明、处理中信号）、`update_work_fields` 与 Work fields 对话框删除；问题详情右栏为只读「整改状态」卡（状态由扫描决定 + Priority）。
+> * §10 Reports & Audit → 「报告」：删除「报告 / 审计」切换、审计视图（审计筛选、审计事件、审计活动）与 `view_audit`；审计照常写入，界面不查看。
+> * 整改包一个应用一个、含该应用全部待整改问题，组头与 Application Detail「下载整改包（n）」不需勾选；待整改卡片没有勾选框与整改包按钮。
+> * `maintain_application` / `maintain_owners` 不能授予应用负责人，管理后台只对平台管理员与管理员；管理后台 › 应用每行「负责人与重要程度」，
+>   重要程度（关键 / 高 / 中）决定总览应用列表的默认排序（同级按风险分）。
 
 ## 1. 目的与范围
 
@@ -80,8 +109,9 @@ Application Owner 的导航为「应用」与「报告与审计」（ADR 0027，
 ### 2.4 负责人模型
 
 - Finding 的负责人只读显示所属 Application 的 `Application Owners`，不建立逐条 Assignee。
-- Application Owners 仅 Dashboard Admin 可在 Application 配置中修改，每个 Application 为 1–2 人。
-- Finding 单项和批量操作只允许修改 Business Priority、预计完成时间、工作说明和处理中信号。
+- Application Owners 由持有 `maintain_owners` 的人（默认平台管理员、管理员，可下放）在问题列表组头、Application Detail 与管理后台修改，
+  每个 Application 为 1–2 人（ADR 0034 D6 / D7）。
+- Finding 只能在问题详情逐条修改预计完成时间、工作说明和处理中信号，没有批量更新；Priority 按「应用 × 严重级别」设置，问题上只读（ADR 0034 D3 / D4）。
 - 任意角色都不能人工写入 To do 或 Done。
 
 ### 2.5 六态与数字规则
@@ -119,7 +149,7 @@ Application Owner 的导航为「应用」与「报告与审计」（ADR 0027，
 
 ### 2.8 SLA 展示规则
 
-| Business Priority | 时限 |
+| Scanner Severity | 时限 |
 |---|---:|
 | Critical | 1 个香港工作日 |
 | High | 5 个香港工作日 |
@@ -127,7 +157,7 @@ Application Owner 的导航为「应用」与「报告与审计」（ADR 0027，
 | Low | 30 个香港工作日 |
 | Info | 无强制时限 |
 
-Due soon 表示到期前 3 个香港工作日。To do 显示 Age、Due date、Remaining business days 与 SLA 状态；Done 显示本轮 Response time。打开页面、添加工作说明或处理中信号都不停止时钟。
+Due soon 表示到期前 3 个香港工作日。到期日只由严重度与应用 SLA 设置决定，Priority 不影响时限（ADR 0034 D3）。To do 显示 Age、Due date、Remaining business days 与 SLA 状态；Done 显示本轮 Response time。打开页面、添加工作说明或处理中信号都不停止时钟。
 
 Critical / High 新问题、Due soon 和 Overdue 的提醒由后端发送并记录审计；页面不增加通知中心或顶栏通知铃。
 
@@ -313,24 +343,24 @@ Dashboard Admin、IT Head、Security Admin 在一个页面内完成 Finding 管�
 Findings                                  Data updated · HKT  [Findings | Scan Runs]
 ┌ Filter card ─────────────────────────────────────────────────────────────────┐
 │ Period | Application | Owner | Severity | State | SLA state                 │
-│ Search (2 cols) | Quick views | Clear filters | More filters | Bulk-edit SLA │
+│ Search | Quick views | Clear | More filters | Bulk Priority | Bulk-edit SLA  │
 │ (More filters) Scan type | Workflow | First seen                            │
 └──────────────────────────────────────────────────────────────────────────────┘
 ┌ Concentrated issues / Blind spots summary ───────────────────────────────────┐
 └──────────────────────────────────────────────────────────────────────────────┘
 Finding list · n findings · m applications     Sort ▾  Expand all  Export
-Selection: N      [Edit planning fields] [Clear]          (after selecting)
 ┌ Application groups / Workflow monitor ───────────────────────────────────────┐
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 使用分段切换（与 Reports & Audit 的「报告 / 审计」同一控件），默认 `Findings`，次级 `Scan Runs`；URL 参数为 `tab=findings|runs`。两个 Tab 共用页面 Scope，但保留各自筛选；筛选卡只在 Findings Tab 显示。
-第五轮评审（ADR 0024 D6，Proposed）：页面筛选与列表工具栏合并为页面顶部一张筛选卡；摘要与分组之间不再有列表卡，计数、排序、全部展开与导出移到「Finding list」标题行（无卡片），批量栏在标题行下方；分组列表上移约 150px，1280–1680px 视口首屏可见第一个分组。
+第五轮评审（ADR 0024 D6，Proposed）：页面筛选与列表工具栏合并为页面顶部一张筛选卡；摘要与分组之间不再有列表卡，计数、排序、全部展开与导出移到「Finding list」标题行（无卡片）；分组列表上移约 150px，1280–1680px 视口首屏可见第一个分组。勾选后不出现批量栏（ADR 0034 D4）。
 
 ### 5.3 Findings Tab 筛选与固定视图
 
 筛选卡（本页独立，ADR 0024 D6 / D14 第五轮，Proposed）：第一行六个字段 Period、Application、Owner、Severity、Finding State（默认 To do）、SLA state；
-第二行为 Search（占两列宽）、固定视图（Quick views）、Clear filters（有筛选时出现，同时恢复第一行）、`More filters` 与「批量调整 SLA」
+第二行为 Search（占两列宽）、固定视图（Quick views）、Clear filters（有筛选时出现，同时恢复第一行）、`More filters`、「批量调整 Priority」
+（持有 `set_priority` 的人；按应用 × 严重级别设置 P0–P3，不填原因，ADR 0034 D3）与「批量调整 SLA」
 （Dashboard Admin、IT Head、Security Admin；ADR 0024 D13，Proposed；应用 SLA 的唯一入口）；`More filters` 展开第三行：Scan type、Workflow、发现日期。
 
 集中问题卡片宽约 212px，只显示严重度图形与名称、Rule / CVE、Application 数 · To do 数 · Overdue 数与涉及的 Application（单行截断）；修复方式与全部涉及的
@@ -354,11 +384,11 @@ Application 分组头不提供 SLA 设置按钮；SLA 偏离公司默认时显�
 
 | 列 | 组件与表现 | 交互 |
 |---|---|---|
-| Select | Checkbox | 仅用于允许的批量操作 |
+| Select | Checkbox | 只用于下载整改包（ADR 0033 / 0034 D4）；没有整改包权限时不渲染 |
 | Finding | ID + title | 行点击进入 Finding Detail |
 | Application | 文本 | 可筛选 |
 | Rule / CVE | `TypeTag` + 外链 | CVE 使用 `ExternalLink` |
-| Severity | Scanner Severity / Business Priority 明确标识 | `PriorityBadge`；两者不得混为一个值 |
+| Severity | Scanner Severity + Priority（P0–P3） | 严重度用 severity 组件；Priority 为中性标签、只读，不用 severity 色；两者不得混为一个值 |
 | Finding state | To do / Done | `StatusChip`；只读 |
 | Owners | Application Owners | `OwnerList`；只读 |
 | First seen | HKT | 可排序 |
@@ -370,14 +400,9 @@ Application 分组头不提供 SLA 设置按钮；SLA 偏离公司默认时显�
 
 ### 5.5 批量操作
 
-选择后显示范围条，明确 Finding 数和 Application。允许操作：
-
-- Set priority
-- Set expected completion
-- Add work note
-- Set processing signal
-
-使用 `FormDialog` 和 `ConfirmCheck`；提交携带 `row_version`。不提供 Assign owner、Set To do、Set Done、Close、Exception、Merge 或 Split。
+没有批量更新（ADR 0034 D4，取代原「Set priority / Set expected completion / Add work note / Set processing signal」批量操作与范围条）：
+预计完成时间、工作说明与处理中信号只在 Finding Detail 逐条修改；Priority 只能通过筛选卡「批量调整 Priority」按应用设置；
+应用 SLA 只能通过「批量调整 SLA」设置。不提供 Assign owner、Set To do、Set Done、Close、Exception、Merge 或 Split。
 
 ### 5.6 导出
 
@@ -417,13 +442,16 @@ Scan Runs
 
 Dashboard Admin 在 Run 行或 Run Detail 可见 Replay；IT Head、Security Admin 只读。安全门禁审批仅 Dashboard Admin 可见，审批不改变 Finding State。
 
+持有 `maintain_application` 的人在 Scan Runs 标题行看到「新增应用」，应用行末尾的「⋯」菜单中有「删除应用」：确认框显示受影响的问题数、不填原因；
+应用从所有页面、统计与提醒中移除并停止采集，记录全部保留，平台管理员可在管理后台「应用」页签恢复（ADR 0034 D8）。
+
 ## 6. Finding Detail
 
 ### 6.1 低保真布局
 
 ```text
 Findings › Application › Finding
-Finding title                                   [Priority] [Work fields]
+Finding title                                                  [Work fields]
 State · Severity · Priority · Owners
 ┌──────────────────────────────────────────────┬───────────────────────────────┐
 │ Meaning and risk                             │ Application / Owners          │
@@ -439,16 +467,16 @@ State · Severity · Priority · Owners
 
 | 区域 | 展示内容 | 组件与交互 |
 |---|---|---|
-| Header | Title、Finding ID、Application、Finding State、Priority、Scanner Severity、Owners | `PageHeader`、`StatusChip`、`PriorityBadge`、`OwnerList` |
+| Header | Title、Finding ID、Application、Finding State、Priority（只读）、Scanner Severity、Owners | `PageHeader`、`StatusChip`、Priority 中性标签、`OwnerList` |
 | Time and SLA | First seen、Last seen、Due、Remaining business days、Response time 或 Age | Done 显示 Response time；To do 显示 Age |
 | Meaning and risk | 问题含义、风险说明 | 纯文本 |
 | Evidence | 脱敏代码或配置片段 | `<pre>` 纯文本；禁止 HTML 注入 |
 | Identity | Location、Rule、CVE | 路径和 Rule 使用等宽字体；CVE 用 `ExternalLink` |
 | Remediation | 修复建议 | 纯文本，不提供自动修复 |
 | Provenance | Observation、Source Run、Workflow、时间 | 表格；Run 行进入 Run Detail |
-| Work fields | Priority、预计完成时间、工作说明、处理中信号 | `FormDialog`；按角色能力显示 |
+| Work fields | 预计完成时间、工作说明、处理中信号 | `FormDialog`；按功能权限（`update_work_fields`）显示 |
 
-Application Owner 从 Applications 进入同一详情，只能访问自有 Application，可修改工作字段但不能修改 Priority。页面不展示整改包入口、审计 Timeline、Exception、人工状态转换、完整仓库或自动修复操作。
+Application Owner 从 Applications 进入同一详情，只能访问自有 Application，可修改工作字段。Priority 由应用设置推导，任何人都不能在单个问题上修改（ADR 0034 D3）。页面不展示整改包入口、审计 Timeline、Exception、人工状态转换、完整仓库或自动修复操作。
 
 ## 7. Applications
 
@@ -717,7 +745,7 @@ Period comparison 的本期 / 上期给出。
 | Audit events（8） | 表格：Time、Actor（头像 + 姓名 + 当时角色；系统服务用图标）、Event type 标签、内容、ID | 默认 12 条，「再显示 12 条」；底部「共 n 条 · 只追加」；行展开显示允许查看的前后值、Request ID 与事件详情（第五轮原型未画出，保留与否见 Spec 0011 未决） |
 | Audit activity（4） | 事件总数与时间范围；每日事件柱状图（今天用强调色，其余浅蓝；悬停显示当日各类型数量；下方「查看数据表」）；按类型的横向条（单一色相，按数量排序） | 与事件表使用同一筛选 |
 
-事件类型（Event type）只有六类：登录与权限、问题处理、整改包、导出、提醒、门禁与重放；对应的事件范围只包括：登录（含登录失败、锁定、退出登录、会话过期，见 ADR 0026 / Spec 0012，Proposed）、角色切换、角色与 Application Scope 变更、添加用户、Priority / 工作说明修改、整改包下载、Owner 调整、报告导出、提醒发送、安全门禁审批和 Run Replay。扫描导入结果是 Run 记录，不在审计视图显示。
+事件类型（Event type）只有六类：登录与权限、问题处理、整改包、导出、提醒、门禁与重放；对应的事件范围只包括：登录（含登录失败、锁定、退出登录、会话过期，见 ADR 0026 / Spec 0012，Proposed）、角色切换、角色与 Application Scope 变更、添加用户、应用 Priority 设置 / 工作说明修改、整改包下载、Owner 调整、报告导出、提醒发送、安全门禁审批和 Run Replay。扫描导入结果是 Run 记录，不在审计视图显示。
 
 Application Owner（ADR 0027，Proposed）只看到 `application_id` 属于本人范围的事件与本人执行的事件；其他 Application 的事件与其他人没有 Application 的登录与权限事件不显示，Actor 选项来自同一范围。
 
@@ -733,7 +761,7 @@ Audit 不提供事件删除、修改、重放或 hash 链管理界面。
 | `PriorityBadge`、`StatusChip`、`DqBadge`、`SlaChip`、`TypeTag` | Findings、详情、Applications、Run |
 | `ImportedCell`、`DqHero` | Findings Scan Runs、Run Detail、Application 扫描摘要 |
 | `SortHeader`、`Pagination`、`MultiSelect`、`Menu`、`Tabs`、`SearchInput` | 所有列表和页内 Tab |
-| `FormDialog`、`ConfirmCheck` | Priority、工作字段、批量操作、Replay、安全门禁、配置 |
+| `FormDialog`、`ConfirmCheck` | 应用 Priority / SLA 设置、工作字段、Replay、安全门禁、配置 |
 | `EmptyState`、`ErrorState`、`InlineError`、Skeletons | 每个数据区块 |
 | `StatTile`、`BarList`、`SegmentedMeter`、`TrendChart`、`TrendTable`、`ChartCard` | Overview、Applications、Application Detail、Reports 摘要 |
 | `SeverityCount`、`ProgressMeter`、`RunProgress`、`RunResultCell` | Overview、Findings、Applications、Run Detail |
@@ -761,7 +789,7 @@ Audit 不提供事件删除、修改、重放或 hash 链管理界面。
 | 身份、角色、页面包、Application Scope | Auth Gateway | 顶栏角色切换 |
 | 组合风险、整改趋势、热点 | Overview | 图表钻取 Findings |
 | 运行异常提示 | Overview | Run Detail |
-| Finding 管理与批量处理 | Findings / Findings Tab | Finding Detail |
+| Finding 管理与按应用的 Priority / SLA 设置 | Findings / Findings Tab | Finding Detail |
 | Scan Runs 总览与历史 | Findings / Scan Runs Tab | Run Detail |
 | Finding 证据与人工工作字段 | Finding Detail | Applications 进入同一详情 |
 | Owner 工作概览与两 lane 看板 | Applications | Application Detail |

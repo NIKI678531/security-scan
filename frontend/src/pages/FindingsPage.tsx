@@ -105,6 +105,7 @@ export default function FindingsPage() {
   const seg = (
     <Seg<View>
       label={t("page.findings")}
+      size="lg"
       value={view}
       onChange={setView}
       options={[

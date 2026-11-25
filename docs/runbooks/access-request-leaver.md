@@ -39,4 +39,5 @@ monthly.
 ## Periodic review (monthly)
 
 Export Auth Gateway role / page / Scope mappings, `user_roles` grants and Application Owners; owners confirm and stale entries are removed.
-Record the review in the audit trail (Reports & Audit → attach export to the review ticket).
+Record the review in the review ticket with the export attached. There is no audit page since ADR 0035; pull `audit_events` server-side
+(Dashboard Admin, read-only SQL) for Owner, importance and permission changes in the period.

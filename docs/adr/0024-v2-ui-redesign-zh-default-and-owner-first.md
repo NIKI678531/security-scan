@@ -1,6 +1,9 @@
 # ADR 0024 — v2 界面重设计：简体中文默认、Overview 应用风险趋势与 Owner 整改优先
 
 * Status: Accepted（2026-11-20，随 [Spec 0011](../specs/0011-v2-ui-redesign-and-i18n.md) 批准；提出于 2026-11-18；2026-11-19 修订 D2、D6、D7、D8，新增 D10–D12；同日第三轮评审修订 D6、D11，新增 D13；同日第四轮评审修订 D6、D7、D10、D13，新增 D14–D15；2026-11-20 第五轮评审修订 D6、D7、D10、D13、D14；同日第六轮评审修订 D7、D10、D14）
+* Superseded in part（2026-11-24）：D7 整改看板所在页面与 D10 Applications 指标带、D14「Applications 的 Application 字段多选、其余页单选」由
+  [ADR 0030](0030-overview-hosts-remediation-board.md) 取代（看板与多选移到总览，Applications 页删除）；D13 中应用 SLA 设置的角色列表由
+  [ADR 0031](0031-three-roles-configurable-permissions-and-scope.md) 的 `set_application_sla` 功能权限取代。其余决定不变
 * Related: [ADR 0011](0011-design-system.md)、[ADR 0014](0014-application-ownership-replaces-assignment.md)、
   [ADR 0022](0022-v2-page-boundaries-and-access.md)、[ADR 0023](0023-application-remediation-actions.md)、
   [ADR 0025](0025-scan-onboarding-status-and-page-data-boundaries.md)、[ADR 0027](0027-owner-access-to-reports-and-audit.md)、

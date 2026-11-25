@@ -4,13 +4,14 @@ Plan §16 (retention, backup, recovery), §17 (observability), §21 (responsibil
 
 ## 1. Responsibilities
 
+Roles follow [ADR 0034](adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) (2026-11-25): Admins decide, Owners execute.
+
 | Party | Responsibilities | Primary tools |
 |---|---|---|
-| Dashboard Admin | Roles and Application scope, Application Owners, Repository / Workflow configuration, Priority changes, Replay Run, security-gate approval and permission audit | Auth Gateway, SSCC UI |
-| Security Admin | Finding review, Business Priority, scan evidence, SLA follow-up and audit review | Overview, Findings, Reports & Audit |
+| Dashboard Admin (平台管理员) | Accounts, roles, role and personal permissions, Admin data scopes; restoring removed Applications; Repository / Workflow configuration and onboarding; Replay Run, security-gate approval and permission audit | 管理后台, SSCC UI |
+| Admin (管理员, within their data scope) | Decide what is fixed first and by when: Application Priority and SLA settings (Findings → 批量调整 Priority / 批量调整 SLA); add and remove Applications, change Owners and importance (管理后台 › 应用 「负责人与重要程度」); void wrongly uploaded scan results; follow up overdue escalations; portfolio reports | Overview, Findings, Reports, 管理后台 › 应用 |
 | Platform/IT | Azure runtime, GitHub App and webhook, monitoring and alerts, backup/restore drills, incident handling, releases | Azure Portal, `az`, worker CLI, runbooks |
-| Application Owner (1–2 per Application, set by Dashboard Admin) | Review and remediate Findings for owned Applications, maintain work notes and expected completion, download remediation packages, coordinate engineers outside SSCC | Applications, GitHub |
-| IT Head | Portfolio oversight, periodic reports and compliance review | Overview, Findings, Reports & Audit |
+| Application Owner (1–2 per Application) | Remediate Findings for owned Applications (progress shows through later scans; no work fields, ADR 0035); download one remediation package per Application; upload and void scan results; coordinate engineers outside SSCC; no Admin console | Findings, GitHub |
 
 Recurring duties:
 
@@ -18,8 +19,8 @@ Recurring duties:
 |---|---|---|
 | Daily | Review Overview run anomalies, then use Findings Scan Runs for CI / CD / UAT status, processing stage, DQ and history; check Worker logs for dead-lettered jobs and act per runbook | Platform/IT |
 | Daily (UAT) | GitHub ↔ SSCC reconciliation sheet (`uat/uat-script.md`) | Security/IT + Owner |
-| Weekly | Review Critical / High, Due soon and Overdue Findings; clear pending security-gate decisions | Security Admin + Dashboard Admin |
-| Monthly | Export the period report; review overdue, remediation rate and response time; review roles and Application Scope | IT Head + Security Admin + Dashboard Admin |
+| Weekly | Review Critical / High, Due soon and Overdue Findings; clear pending security-gate decisions | Admin + Dashboard Admin |
+| Monthly | Export the period report; review overdue, remediation rate and response time; review roles, Admin data scopes, Owner changes and removed Applications (audit, 管理后台 › 应用) | Admin + Dashboard Admin |
 | Quarterly | Backup restore drill (`runbooks/backup-restore-drill.md`); alert test; GitHub App permission review | Platform/IT |
 | Every November | Load next year's HK holidays: update `sscc/findings/holidays.py`, release, run `sscc-seed --registry …` (`sla-policy.md` §6; no in-product entry, PRD G14) | Security/IT + Platform/IT |
 | Yearly | Threat model review; retention/destruction job approval | Security/IT + Platform/IT |

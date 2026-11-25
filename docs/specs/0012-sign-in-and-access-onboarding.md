@@ -1,7 +1,8 @@
 # Spec 0012 — 登录页与访问开通
 
 * Status: Approved（2026-11-20，需求方要求按原型与本 spec 实施；同日第六轮评审按 ResearchFlow 登录页修订）。工单 1–6 已实施，见「实施记录」。
-  `local_test` 测试账号白名单与「不做修改密码」由 [Spec 0013](0013-admin-managed-accounts-and-passwords.md)（Done，2026-11-23）取代
+  `local_test` 测试账号白名单与「不做修改密码」由 [Spec 0013](0013-admin-managed-accounts-and-passwords.md)（Done，2026-11-23）取代；
+  四角色、页面组合（`user_access.pages`）与权限门户名称由 [Spec 0015](0015-three-roles-configurable-permissions.md)（ADR 0031，2026-11-24）取代——改为三个角色、可调整功能、数据范围规则与「管理后台」
 * PRD: §2.2–§2.3、§4（身份）、§9（安全）· ADR: [0026](../adr/0026-sign-in-and-test-account.md)（Accepted）、0010、0022、
   [0027](../adr/0027-owner-access-to-reports-and-audit.md)、0024 D15 ·
   CONTEXT 新词: 登录页（Sign-in page）、测试账号（Test account）、`local_test` 模式、未分配角色（No role）

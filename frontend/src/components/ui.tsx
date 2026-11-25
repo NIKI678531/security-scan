@@ -213,14 +213,17 @@ export function Seg<T extends string>({
   options,
   value,
   onChange,
+  size,
 }: {
   label: string;
   options: Array<{ value: T; label: string }>;
   value: T;
   onChange: (value: T) => void;
+  /** "lg": the page-level view switch in a page head (ADR 0028). */
+  size?: "lg";
 }) {
   return (
-    <div className="seg" role="group" aria-label={label}>
+    <div className={`seg${size ? ` seg--${size}` : ""}`} role="group" aria-label={label}>
       {options.map((o) => (
         <button key={o.value} className="seg__btn" type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>
           {o.label}

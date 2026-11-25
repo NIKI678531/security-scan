@@ -4,6 +4,13 @@ Source of truth: `backend/sscc/models.py` (SQLAlchemy). Regenerate the column li
 `cd backend && uv run python -c "from sscc.db import Base; import sscc.models; [print(t.name, [c.name for c in t.columns]) for t in Base.metadata.sorted_tables]"`
 and keep this file in the same PR as any model change.
 
+Planned changes from [ADR 0031](adr/0031-three-roles-configurable-permissions-and-scope.md) /
+[Spec 0015](specs/0015-three-roles-configurable-permissions.md) (roles, permissions, data scope),
+[ADR 0032](adr/0032-manual-scan-upload-and-pdf-parsing.md) / [Spec 0016](specs/0016-manual-scan-upload.md) (manual upload) and
+[ADR 0034](adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) (2026-11-25: Priority per Application, removed
+Applications, Owners from the Admin console, no reporting line, simpler manual upload) are marked *(planned)*: they are not in `models.py` yet,
+and the final column names are fixed by those specs.
+
 Conventions: all timestamps are stored in **UTC** (`DATETIMEOFFSET` on Azure SQL) and displayed in
 Asia/Hong_Kong. `row_version` columns implement optimistic concurrency (HTTP 409 on mismatch). `gh_*`
 columns are copied from the GitHub API. Nothing in the business tables is hard-deleted (ADR 0003).
@@ -18,17 +25,20 @@ columns are copied from the GitHub API. Nothing in the business tables is hard-d
 | id | varchar(64) PK | Stable Application ID; never reused or renamed |
 | name | varchar(200) | Display name |
 | description | text | Free-text description |
-| importance | varchar(20) | `critical` · `high` · `medium` · `low`; maintained by Dashboard Admin |
+| importance | varchar(20) | `critical` · `high` · `medium` · `low` (the UI offers 关键 / 高 / 中); maintained with `maintain_application` (ADR 0031) in Application Detail 配置应用 and Admin console › 应用 「负责人与重要程度」 (ADR 0035 D3, audited `application.importance_changed`). Orders the Overview Application list by default (critical → high → medium → low, then risk score); never changes SLA, due dates, Priority, KPIs or reminders |
 | status | varchar(20) | `onboarding` · `active` · `retired` (retired = history kept, ingestion stopped) |
-| onboarding_status / onboarded_at | varchar(20) / datetime | Scan onboarding status `not_onboarded` · `onboarded` (ADR 0025). Only Dashboard Admin sets it, atomically with `status=active`, `tracking_mode=official` and `onboarded_at`; run failures never change it. Not-onboarded Applications show `—`, never 0 |
+| onboarding_status / onboarded_at | varchar(20) / datetime | Scan onboarding status `not_onboarded` · `onboarded` (ADR 0025). Only Dashboard Admin sets it, atomically with `status=active`, `tracking_mode=official` and `onboarded_at`; run failures never change it. Not-onboarded Applications show `—`, never 0. Exception *(planned, ADR 0032 D10)*: a manual-only Application is set to `onboarded` by the system on its first confirmed manual upload (audited) |
+| onboarding_source | varchar(10) | *(planned, ADR 0032)* `github` · `manual` — shown as 已接入 / 已接入（手动）; manual-only Applications have no Repository / Workflow and never become 长时间未运行 |
 | tracking_mode | varchar(20) | `dry_run` (excluded from official numbers) · `official` |
 | notify_emails | json[] | Extra e-mail recipients for Application-level notifications |
 | teams_webhook_secret_name | varchar(127) | Key Vault secret *name* holding the Application's Teams webhook URL (never the URL) |
 | sla_days | json nullable | Application SLA settings `{critical, high, medium, low}` in HK working days (1–365); null = company default 1 / 5 / 15 / 30 (ADR 0024 D13) |
 | sla_clock_start | date nullable | Overdue clock start: due dates count from the later of first seen and this date; null = first seen |
 | sla_reason / sla_changed_by / sla_changed_at | | Reason, actor and time of the last SLA change (also in `application.sla_policy_changed`) |
+| priority_policy | json nullable | *(planned, ADR 0034 D3)* Priority setting `{critical, high, medium, low}` → `P0`–`P3`; null = default P0 / P1 / P2 / P3; Info has none. Changed with `set_priority` through `PUT /api/applications/priority-policy` (no reason; audited `application.priority_policy_changed` per Application). Drives the Finding Priority label and card sort only — never due dates, SLA, KPIs, statistics or reminders |
+| removed_at / removed_by | datetime / varchar | *(planned, ADR 0034 D8)* 删除应用 (`maintain_application`, `POST /api/applications/{id}/remove`, audited `application.removed`). Not a deletion: the Application leaves every list, filter, statistic, reminder and collection while its Findings, Runs, uploads and audit are kept; cleared by restore (`manage_access`, `application.restored`). Null = not removed |
 | retired_at | datetime | Retirement |
-| created_at / updated_at / row_version | | Bookkeeping, concurrency. Changing Owners or SLA settings also bumps `row_version` |
+| created_at / updated_at / row_version | | Bookkeeping, concurrency. Changing Owners, SLA or Priority settings, removing or restoring also bumps `row_version` |
 
 Removed by the v2 baseline migration `20261120_0001` (pre-production cut-over): `owner_migration_required`,
 `escalation_contact*`, `sla_tier`, `auditor_group_id` and the v1 owner columns.
@@ -43,10 +53,12 @@ Removed by the v2 baseline migration `20261120_0001` (pre-production cut-over): 
 | display_order | int | Position in the Owner list (0, 1) |
 | created_at / added_by | | When and by whom the link was created |
 
-Rules: 1–2 rows per Application, no duplicates; written only through the ownership service (API `PUT owners` by a
-Security Admin, registry import, migration CLI, demo seed). Updates replace the whole set; the full before/after oid
-lists are recorded in `audit_events` (`application.owners_changed`), which is the history of record. Owners grant the
-Application Owner role for that Application on the next request.
+Rules: 1–2 rows per Application, no duplicates; written only through the ownership service — per Application with `PUT /api/applications/{id}/owners`
+(`maintain_owners`: Dashboard Admin and Admin; never the Application Owner role, ADR 0035 D2), per person with `PUT /api/gateway/users/{oid}/access`
+`owned_application_ids` in 管理后台 › 人员 *(planned, ADR 0034 D6)*, registry import, migration CLI, demo seed. Both paths edit the same rows;
+a save that would give an Application a third Owner or none is rejected (422 `owners_full` / `owners_empty`). Updates replace the whole set; the full
+before/after oid lists are recorded in `audit_events` (`application.owners_changed`, one per Application), which is the history of record. Owners grant the
+Application Owner role (`application_owner`, data scope `owned`) for that Application on the next request.
 
 ### `repositories` — GitHub repositories mapped to an Application. Unique `(installation_id, github_repo_id)`
 
@@ -79,22 +91,25 @@ Application Owner role for that Application on the next request.
 | repository_id | FK | |
 | github_workflow_id | bigint | GitHub workflow ID (runs are matched on this, not the name) |
 | name / path | varchar | Workflow name / `.github/workflows/*.yml` path |
-| pipeline | varchar(10) | `ci` · `uat` · `cd` — the Pipeline column in Scan Runs and Applications, and part of the Scan Series key |
+| pipeline | varchar(10) | `ci` · `uat` · `cd` — the Pipeline column in Scan Runs, and part of the Scan Series key |
 | expected_cadence_hours | int | A Pipeline's latest Run older than twice this is 长时间未运行 (stale); null = event-driven, never stale. Older Runs in a history list are never stale |
-| required | bool | Counts toward Scan Runs summaries in Findings and Applications; never adds a Pipeline status table to Overview |
+| required | bool | Counts toward Scan Runs summaries in Findings; never adds a Pipeline status table to Overview (Applications page removed, ADR 0030) |
 | environment_id | FK environments | Default environment for runs (DAST binding) |
 | expected_artifacts | json[] | Artifact contract (ADR 0008): globs (always required), `{pattern, required_when_jobs}` (required when a matching job ran) or `{pattern, role: "copy", source}` (archived, not parsed) |
 | active | bool | |
 
 ## Ingestion
 
-### `scan_runs` — one GitHub workflow run. Unique `(repository_id, github_run_id)`
+### `scan_runs` — one GitHub workflow run, or one manual upload *(planned, ADR 0032)*. Unique `(repository_id, github_run_id)` for GitHub runs
 
 | Column | Type | Meaning |
 |---|---|---|
 | id | bigint PK | |
-| repository_id / workflow_id | FK | |
-| github_run_id / run_number / run_attempt | | GitHub identifiers (latest attempt kept) |
+| source | varchar(20) | *(planned)* `github` (default) · `manual_upload`. Manual runs have no GitHub identifiers, no Jobs and no Artifact download; the Scan Runs list shows 来源「手动上传」 and the Application |
+| application_id | FK applications | *(planned)* Required for `manual_upload` (a manual-only Application has no Repository) |
+| manual_number | varchar(8) unique | *(planned)* `M-` + 6 digits, the display key of a manual run; upload metadata is in `manual_uploads` (`scan_run_id`) |
+| repository_id / workflow_id | FK | Nullable for `manual_upload` runs |
+| github_run_id / run_number / run_attempt | | GitHub identifiers (latest attempt kept); null for `manual_upload`. The `(repository_id, github_run_id)` uniqueness applies only to `source=github` *(planned)* |
 | event | varchar(50) | `push`, `pull_request`, `schedule`, `workflow_dispatch`, … |
 | status / conclusion | varchar(30) | GitHub status (`completed`) and conclusion (`success`, `failure`, `cancelled`, …) |
 | head_branch / head_sha | | Branch and commit scanned |
@@ -113,6 +128,57 @@ Application Owner role for that Application on the next request.
 | raw_record_count | int | Records counted directly in the raw files (independent of parsers) |
 | imported_observation_count | int | Observations written for this run (must equal raw count when passed) |
 | ingest_attempts / last_ingested_at | | Retry bookkeeping |
+
+### `manual_uploads` — metadata of one manual upload *(planned, ADR 0032 / 0034 / Spec 0016)*
+
+| Column | Type | Meaning |
+|---|---|---|
+| id | bigint PK | Upload; the run it creates is displayed by `scan_runs.manual_number` |
+| scan_run_id | FK scan_runs | The `manual_upload` Scan Run, linked on confirm |
+| application_id | FK applications | Chosen first; must be inside the uploader's `upload_scan_results` data scope |
+| method | varchar(20) | `file` (SARIF 2.1.0 / supported JSON) · `report` (PDF or Word `.docx`, ADR 0034 D11; legacy `.doc` not accepted) · `manual_entry` |
+| test_type | varchar(20) | `pentest` · `sast` · `dast` · `sca` · `secret` · `other` (渗透测试 / SAST / DAST / SCA / Secret / 其他) |
+| tool_vendor | varchar nullable | Optional tool or vendor (工具或厂商); display only, not part of the Series key (ADR 0034 D9) |
+| test_completed_on | date | 测试完成日期 — fact field; orders snapshots inside the manual Series, never the SLA clock |
+| version_ref / notes | | Optional version or commit; notes |
+| status | varchar(20) | `draft` · `confirmed` · `discarded` · `voided`. Only `confirmed` uploads create Observations and snapshots |
+| uploaded_by / uploaded_at | | Uploader (audited `scan.manual_uploaded`) |
+| confirmed_by / confirmed_at | | Who confirmed and when; `confirmed_at` is the first-seen / SLA / response-clock time for Findings this upload creates (ADR 0032 D9) |
+| voided_by / voided_at / void_reason | | `void_manual_upload` (every role by default; Owners on owned Applications); reason mandatory; the append-only record is `manual_upload_voids` |
+| row_version | | Optimistic concurrency for draft edits, confirm, discard and void |
+
+Manual Series key: `manual|{application}|{test_type}` (ADR 0034 D9). Every confirmed upload is a complete snapshot of its Series: Findings of the
+Series it does not report get a valid absent snapshot (listed before confirmation); there is no test scope and no retest type. Snapshot order inside the
+Series is `test_completed_on` + upload id. The Asset Scope of each row comes from its own location (ADR 0034 D10; see `findings.asset_scope_key`).
+
+### `manual_upload_files` — original files of a manual upload *(planned)*
+
+| Column | Meaning |
+|---|---|
+| upload_id | `manual_uploads.id` |
+| purpose | `source` (parsed: SARIF / JSON / PDF / Word `.docx`) · `evidence` (attachment of a manual entry, never parsed) |
+| filename / content_type / size | Original name and type; ≤ 50 MB per file |
+| sha256 / blob_uri | Content-addressed, write-once storage; downloaded only as an attachment, never rendered inline |
+
+### `manual_draft_items` — 待确认草稿 rows *(planned)*
+
+| Column | Meaning |
+|---|---|
+| upload_id / seq | Upload and row order |
+| extracted_by | `parser:<name>@<ver>` (file or known PDF / Word template) · `ai:<service>` (PDF / Word, only after PRD §14.2 D8 is decided) · `user` (typed in) |
+| evidence_page | Page number in the source PDF / Word report (also used for the remediation package page reference) |
+| title / severity / cve / cwe / vendor_issue_id / endpoint / method / parameter / file_path / symbol / line / description / recommendation | Editable values; `line` is evidence only, never Fingerprint material |
+| edited / included / row_version | Whether the uploader changed the extracted values; whether the row is confirmed into the import; concurrency |
+
+Draft rows never reach statistics, boards or reminders. On confirm, included rows become Observations of the upload's `manual_upload` Scan Run
+(Observation records `manual_upload_id` and `evidence_page`).
+
+### `manual_upload_voids` — append-only *(planned)*
+
+| Column | Meaning |
+|---|---|
+| upload_id / reason / voided_by / voided_at | Void of a confirmed upload; reason mandatory |
+| affected findings | Number of Findings affected. Exclusion is applied through `observation_corrections` and a projection correction; nothing is deleted (ADR 0032 D11) |
 
 ### `artifacts` — GitHub artifacts of a run. Unique `(scan_run_id, github_artifact_id)`
 
@@ -159,7 +225,8 @@ Application Owner role for that Application on the next request.
 | endpoint / http_method / parameter | | DAST location (endpoint normalised, IDs templated) |
 | evidence | json | Masked evidence (never plaintext secrets) |
 | raw_snapshot | json | Sanitised copy of the original record fields |
-| observed_at | datetime | Run completion time |
+| observed_at | datetime | Run completion time; for `manual_upload` runs the confirmation time *(planned)* |
+| manual_upload_id / evidence_page | | *(planned, Spec 0016)* Source upload and report page (PDF / Word) for Observations of `manual_upload` runs |
 | is_preliminary | bool | From a PR/feature branch (excluded from official metrics) |
 | environment_id | FK | DAST environment |
 
@@ -168,7 +235,7 @@ Application Owner role for that Application on the next request.
 | Column | Meaning |
 |---|---|
 | observation_id | Corrected Observation |
-| kind | `superseded` (newer parser version) · `relinked` (merge/split) · `invalidated` (data error) |
+| kind | `superseded` (newer parser version) · `relinked` (merge/split) · `invalidated` (data error; also written for every Observation of a voided manual upload, *planned* ADR 0032 D11) |
 | from_finding_id / to_finding_id | Link before/after a re-link |
 | reason / actor / created_at | Mandatory justification and who did it |
 
@@ -182,7 +249,7 @@ State is a projection of Scan Series presence (ADR 0020 / 0021, spec 0008 / 0009
 |---|---|---|
 | id | bigint PK | Displayed as key `F-000123` |
 | application_id / repository_id / environment_id | FK | Scope |
-| asset_scope_key | varchar | `repo:<github_repo_id>`, or `app:<id>` + `env:<env_id>` for DAST; unique together with `fingerprint` |
+| asset_scope_key | varchar | `repo:<github_repo_id>`, or `app:<id>` + `env:<env_id>` for DAST; unique together with `fingerprint`. *(planned, ADR 0034 D10)* Manual uploads by each row's location: repo-relative file path → `repo:` of the Application's registered repository (`app:<id>` when it cannot be determined uniquely, never merged with GitHub Findings); URL → `app:` + `env:` of the registered environment matched by host, else `app:<id>` + normalised host; no location → `app:<id>` (exact encoding fixed in Spec 0016) |
 | fingerprint | varchar(64) | `sha256(["v1", canonical_rule, canonical_finding, canonical_location])`; Source does not take part (ADR 0021) |
 | canonical_rule / canonical_finding / canonical_location | varchar | The three identity components, kept for explanation and replay |
 | identity_quality | varchar(20) | `strong` · `fallback_review` (Run passes with warnings) · `identity_ambiguous` (whole Run quarantined) |
@@ -196,9 +263,9 @@ State is a projection of Scan Series presence (ADR 0020 / 0021, spec 0008 / 0009
 | projection_revision | int | Bumped when a late Run rebuilds the history (`projection_corrected`) |
 | first_seen_at / last_seen_at / last_observed_run_id / status_basis_run_id / observation_count | | Aggregates; `status_basis_run_id` is the Run whose snapshot decided the current state |
 | due_date | date nullable | HK working-day SLA due date of the current To do cycle; null when Done |
-| business_priority | varchar(10) | `P0`–`P3`, set by the Application's Owner; never changes state and never extends the due date |
-| expected_completion / work_note / processing | date / text / bool | Owner work fields; `processing` is a work signal only (never Done) |
-| created_at / updated_at / row_version | | Bookkeeping, concurrency (`PATCH /api/findings/{id}`) |
+| business_priority | varchar(10) | Priority `P0`–`P3` (Info none). Today set per Finding with `set_priority`; *(planned, ADR 0034 D3)* derived from `applications.priority_policy` and `severity`, read-only — `PATCH /api/findings/{id}` rejects it (422). Card label and sort only; never changes state, due date, SLA, KPIs, statistics or reminders |
+| expected_completion / work_note / processing | date / text / bool | *(to be dropped, ADR 0035 D1)* Former Owner work fields. Migration `20261125_0002_drop_finding_work_fields` drops them (downgrade restores empty columns) and reports, per Application, how many Findings had any value; no API reads or writes them |
+| created_at / updated_at / row_version | | Bookkeeping, concurrency (bumped by projection; `PATCH /api/findings/{id}` is removed by ADR 0035) |
 
 Removed by the v2 baseline migration: the single-axis `status`, triage / retest / closure / exception columns,
 `ack_due_at` / `fix_due_at`, `assignee_*` and `fingerprint_version`. The `assignments`, `evidence`,
@@ -218,7 +285,7 @@ Removed by the v2 baseline migration: the single-axis `status`, triage / retest 
 |---|---|
 | asset_scope_key / workflow_id / job_key | Series ownership and Registry source |
 | scanner_coverage / target_scope / environment_id | Declared coverage; provenance only, never Fingerprint material |
-| series_key | Stable unique key over the registered scope |
+| series_key | Stable unique key over the registered scope; manual Series *(planned, ADR 0034 D9)* use `manual\|{application}\|{test_type}` (tool or vendor not included) and have no expected cadence (never Stale) |
 | retired_at / replaced_by_id | Explicit exit from state aggregation; Stale / Missing never sets this automatically |
 
 ### `scan_snapshots` — accepted complete source snapshots
@@ -265,7 +332,7 @@ Removed by the v2 baseline migration: the single-axis `status`, triage / retest 
 
 | Column | Meaning |
 |---|---|
-| from_priority / to_priority / reason / actor / created_at | Every Business Priority change |
+| from_priority / to_priority / reason / actor / created_at | Per-Finding Priority change (current code). *(planned, ADR 0034 D3)* Retired: no new rows once Priority is derived per Application; existing rows stay as history, the migration discards the per-Finding edits (Findings take the derived value) and lists the affected Findings in its report. Priority history is then `application.priority_policy_changed` |
 
 ### `security_gate_decisions` — append-only
 
@@ -291,7 +358,7 @@ Removed by the v2 baseline migration: the single-axis `status`, triage / retest 
 
 | Column | Meaning |
 |---|---|
-| event_type | v2: new Critical/High, SLA due soon/overdue, reopened, workflow anomaly, missing artifact, DQ failed. Older event values remain readable for migration compatibility only |
+| event_type | v2: new Critical/High, SLA due soon/overdue, reopened, workflow anomaly, missing artifact, DQ failed; *(planned, ADR 0034 D5)* overdue escalation: Owners on the overdue day, then — still To do after `SSCC_ESCALATION_STEP_BUSINESS_DAYS` (default 3) HK business days — the Admins whose data scope covers the Application, each level once. Older event values remain readable for migration compatibility only |
 | finding_id / scan_run_id / application_id | Subject |
 | recipient / channel | E-mail address or Teams target; `teams` · `email` |
 | immediate | Sent at once (Critical) vs daily digest |
@@ -305,8 +372,35 @@ Removed by the v2 baseline migration: the single-axis `status`, triage / retest 
 | Column | Meaning |
 |---|---|
 | person_oid | `people.entra_oid` (opaque; early test accounts use `local:<email>`) |
-| role | `dashboard_admin` · `it_head` · `security_admin`. `application_owner` is never granted: it is derived from `application_owners` |
+| role | `dashboard_admin` · `admin` *(planned, ADR 0031)*. `application_owner` is never granted: it is derived from `application_owners`. Retired: `it_head` · `security_admin` (migrated to `admin`, keeping their scope) |
+| scope_rule | *(planned)* Data scope of this assignment: `all` · `selected` (ADR 0034 D5; no `owned` / `owned_and_reports` for Admins). `dashboard_admin` is always `all`; `admin` defaults to `all` and is set per person in 管理后台 › 人员. The derived Application Owner role is always `owned` and has no row here |
+| application_ids | *(planned)* json[]; `selected` only. A fixed list: Applications added later are not included (unlike `all`), except those this Admin adds (ADR 0034 D8) |
 | granted_by / created_at / revoked_at / revoked_by | Revocation instead of deletion |
+| row_version | *(planned)* Optimistic concurrency; saves take effect at once, no reason field (ADR 0031 D9), audited `access.changed` with before / after |
+
+### `role_permission_sets` — permission set of each adjustable role *(planned, ADR 0031 D2)*
+
+| Column | Meaning |
+|---|---|
+| role | PK: `admin` · `application_owner`. `dashboard_admin` is not stored — it always has every permission |
+| permissions | json[] from `view_overview` · `view_findings` · `view_scan_runs` · `view_reports` · `download_remediation_package` · `set_priority` · `set_application_sla` · `upload_scan_results` · `void_manual_upload` · `replay` · `decide_security_gate` · `maintain_application` · `maintain_owners`; never `manage_access` (Dashboard Admin only); the `application_owner` row never holds `maintain_application` / `maintain_owners` (ADR 0035 D2). `view_audit` and `update_work_fields` are removed (ADR 0035) and deleted by migration |
+| updated_by / updated_at / row_version | Edited in 管理后台 › 角色与权限; takes effect for every holder on the next request; audited `access.role_permissions_changed` (before / after), no reason |
+
+Seeded with the ADR 0034 D2 defaults less ADR 0035: `admin` has every permission except `replay`, `decide_security_gate` and `manage_access`;
+`application_owner` has the four views, `download_remediation_package`, `upload_scan_results` and `void_manual_upload`. Pages are derived, not stored: 总览 ← `view_overview`; 安全问题 ← `view_findings` or `view_scan_runs`;
+报告 ← `view_reports`. A role default change does not touch permissions a person has individually adjusted (`person_permission_overrides`).
+
+### `person_permission_overrides` — per-person adjustments *(planned, ADR 0033)*
+
+| Column | Meaning |
+|---|---|
+| person_oid | FK `people.entra_oid` |
+| role | `admin` · `application_owner` (never `dashboard_admin`) — the adjustment belongs to this person × role and applies only inside that role assignment's data scope |
+| permission | One of the `role_permission_sets` values; never `manage_access`, and never `maintain_application` / `maintain_owners` when `role` is `application_owner` (→ 422 `permission_locked`, ADR 0035 D2; existing rows deleted by migration) |
+| granted | bool: `true` opens a permission the role default lacks, `false` withdraws one the role default has. Unique (person_oid, role, permission); a row equal to the role default is deleted (「恢复角色默认」) |
+| updated_by / updated_at / row_version | Edited in 管理后台 › 人员 › 功能; saved at once without a reason; audited `access.person_permissions_changed` (before / after, category `access`). Rows for `application_owner` are kept when the person stops owning any Application and apply again when they become an Owner |
+
+Effective permission on Application A = for some role assignment covering A: (role default ∪ granted overrides) − withdrawn overrides.
 
 ### `people` — directory cache
 
@@ -336,13 +430,13 @@ After an e-mail change (Spec 0013) `entra_oid` values such as `gateway:<email>` 
 Password status shown in the Auth Gateway is derived: `none` · `initial` · `initial_expired` · `user_set`. All rows are deleted by
 `sscc-auth purge-passwords` after the switch to Entra.
 
-### `user_access` — page bundle and Application Scope per person (Auth Gateway)
+### `user_access` — page bundle and Application Scope per person (Auth Gateway) — *retired by ADR 0031 (planned)*
 
 | Column | Meaning |
 |---|---|
 | person_oid | PK, `people.entra_oid` |
-| pages | json nullable: subset of `overview` · `findings` · `applications` · `reports`; null = everything the roles allow. Effective pages = role pages ∩ this |
-| scope_all / application_ids | Application Scope for Dashboard Admin / IT Head / Security Admin; Owners are always limited to owned Applications |
+| pages | json nullable: subset of `overview` · `findings` · `applications` · `reports`; null = everything the roles allow. Effective pages = role pages ∩ this. **Retired**: pages now derive from `role_permission_sets`; the migration report lists people whose pages had been narrowed |
+| scope_all / application_ids | Application Scope for Dashboard Admin / IT Head / Security Admin; Owners are always limited to owned Applications. **Retired**: migrated to `user_roles.scope_rule` (`all` / `selected`) of the person's `admin` assignment |
 | updated_by / updated_at / row_version | Audited as `access.changed`; optimistic concurrency |
 
 ### `auth_sessions` — sign-in sessions (`password` mode, ADR 0026 / 0029)
@@ -366,10 +460,10 @@ Password status shown in the Auth Gateway is derived: `none` · `initial` · `in
 | Column | Meaning |
 |---|---|
 | created_at | Event time (UTC) |
-| actor_oid / actor_name / actor_role | Identity, display name and the active role at the time; `system` / reminder service for automation; failed sign-ins use `account:<hash16>` |
-| action | e.g. `auth.signed_in`, `auth.sign_in_failed`, `auth.locked`, `me.role_switched`, `access.changed`, `finding.state_changed`, `finding.priority_changed`, `finding.work_updated`, `application.sla_policy_changed`, `application.owners_changed`, `application.onboarding_completed`, `access.identity_linked`, `package.generated`, `package.downloaded`, `export.findings`, `export.report`, `notification.sent`, `scan_run.replay_requested`, `security_gate.decided`; Spec 0013 adds `access.password_set`, `access.user_updated`, `access.user_disabled`, `access.user_enabled`, `access.passwords_purged`, `auth.password_changed` (never with a password or hash) |
-| category | Audit event type for the audit view: `access` · `work` · `package` · `export` · `notify` · `replay`; ingestion and projection events are `system` and stay out of the audit view (`domain.audit_category`) |
-| target_type / target_id / application_id | Subject and scope; Owners see events of owned Applications plus their own (ADR 0027) |
+| actor_oid / actor_name / actor_role | Identity, display name and the active role at the time; `system` / reminder service for automation; failed sign-ins use `account:<hash16>`. *(planned, ADR 0031 D6)* With no active-role switching, `actor_role` records the roles held at the time |
+| action | e.g. `auth.signed_in`, `auth.sign_in_failed`, `auth.locked`, `me.role_switched`, `access.changed`, `finding.state_changed`, `finding.priority_changed`, `finding.work_updated` (history only after ADR 0035), `application.sla_policy_changed`, `application.owners_changed`, `application.onboarding_completed`, `access.identity_linked`, `package.generated`, `package.downloaded`, `export.findings`, `export.report`, `notification.sent`, `scan_run.replay_requested`, `security_gate.decided`; *(planned)* ADR 0031 adds `access.role_permissions_changed`, ADR 0033 adds `access.person_permissions_changed`, ADR 0032 adds `scan.manual_uploaded`, `scan.manual_draft_edited`, `scan.manual_confirmed`, `scan.manual_discarded`, `scan.manual_voided`, `application.created`, `application.onboarded_manual`, ADR 0034 adds `application.priority_policy_changed`, `application.removed`, `application.restored`, ADR 0035 adds `application.importance_changed`; `me.role_switched` and `finding.priority_changed` stay readable history only; Spec 0013 adds `access.password_set`, `access.user_updated`, `access.user_disabled`, `access.user_enabled`, `access.passwords_purged`, `auth.password_changed` (never with a password or hash) |
+| category | Audit event type (kept for server-side retrieval; no page shows it since ADR 0035 D4): `access` · `work` · `package` · `export` · `notify` · `replay`; *(planned)* a seventh type 扫描上传 (Uploads) for `scan.manual_*`, `application.created`, `application.onboarded_manual`, `application.removed` and `application.restored` (ADR 0032 / 0034; code value fixed in Spec 0016); `application.priority_policy_changed` is `work` like `application.sla_policy_changed`; `application.importance_changed` is `access` like `application.owners_changed`; `access.role_permissions_changed` / `access.person_permissions_changed` are `access`. Ingestion and projection events are `system` and stay out of the audit view (`domain.audit_category`) |
+| target_type / target_id / application_id | Subject and scope. No UI reads audit events since ADR 0035 D4 (`view_audit` and `GET /api/audit-events` removed); `application_id` is still required on Application-related writes for server-side retrieval |
 | before_digest / after_digest | SHA-256 of canonical state before/after |
 | details | Structured context (filters, reason, row counts) |
 | request_id / client_ip | Correlation |

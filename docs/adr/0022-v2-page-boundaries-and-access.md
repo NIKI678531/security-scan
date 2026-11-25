@@ -1,6 +1,9 @@
 # ADR 0022 — v2 页面边界与页面级访问
 
 * Status: Partially superseded by [ADR 0023](0023-application-remediation-actions.md) (2026-11-18); other decisions remain accepted
+* Superseded in part by [ADR 0030](0030-overview-hosts-remediation-board.md) (2026-11-24: D1 Applications page, D4 Applications as the Owner's
+  only entry) and [ADR 0031](0031-three-roles-configurable-permissions-and-scope.md) (2026-11-24: D1 four roles and page bundles, D4 / D5 role–page
+  boundaries). D2 (no Run health / Pipeline status on Overview), D3 (Findings includes Scan Runs) and D6 remain accepted
 * Related: [PRD 1.6](../PRD.md)、[Spec 0010](../specs/0010-v2-functional-scope-and-page-access.md)、
   [ADR 0014](0014-application-ownership-replaces-assignment.md)、[ADR 0021](0021-source-independent-occurrence-fingerprint-and-series-state.md)
 * Supersedes: ADR 0013 Decision 1–3 的统一导航、Overview Run health 与 Findings 展开结构；

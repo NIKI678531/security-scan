@@ -1,6 +1,9 @@
 # ADR 0027 — Application Owner 开放 Reports & Audit（仅本人负责的 Application）
 
-* Status: Accepted（2026-11-20，第六轮评审提出，随 Spec 0011 工单 11 实施）
+* Status: Accepted（2026-11-20，第六轮评审提出，随 Spec 0011 工单 11 实施）；由 [ADR 0031](0031-three-roles-configurable-permissions-and-scope.md)
+  部分取代（2026-11-24）：报告与审计的可见范围改为 `view_reports` / `view_audit` 功能 × 数据范围的通用规则（D10），「Owner 只能筛选、查看与导出」
+  改为按其角色功能判定；应用负责人默认仍可进入报告与审计
+  Superseded by [ADR 0035](0035-drop-work-fields-and-audit-view-importance-sort-package-per-application.md)（2026-11-25）：审计页签与 `view_audit` 删除，页面改为「报告」；本 ADR 的审计视图规则不再适用
 * Related: [ADR 0022](0022-v2-page-boundaries-and-access.md)、[ADR 0014](0014-application-ownership-replaces-assignment.md)、
   [ADR 0024](0024-v2-ui-redesign-zh-default-and-owner-first.md)、[Spec 0010](../specs/0010-v2-functional-scope-and-page-access.md)、
   [rbac-matrix.md](../rbac-matrix.md)、[PRD §2.2](../PRD.md)

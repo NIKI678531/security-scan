@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import type { PageKey, Role } from "../api/types";
+import csopLogo from "../assets/csop-logo.png";
+import csopMark from "../assets/csop-mark.png";
 import { useAuth, useMeRequired } from "../auth/context";
 import { useI18n, type Lang } from "../i18n";
 import { pageHref } from "../lib/filters";
@@ -86,15 +88,12 @@ export function Shell() {
   };
   const home = me.home ?? "overview";
 
+  // ADR 0028: the CSOP lockup heads the sidebar with the workspace name under it; the collapsed rail keeps only the emblem.
   const brand = (
-    <Link className="brand" to={pageHref(home)} aria-label="SSCC">
-      <span className="brand__mark">
-        <Icon name="shield" />
-      </span>
-      <span className="brand__name">
-        <strong>SSCC</strong>
-        <span>{t("brand.sub")}</span>
-      </span>
+    <Link className="brand" to={pageHref(home)} aria-label={t("brand.sub")}>
+      <img className="brand__logo" src={csopLogo} alt="" width={600} height={119} />
+      <img className="brand__emblem" src={csopMark} alt="" width={120} height={120} />
+      <span className="brand__name">{t("brand.sub")}</span>
     </Link>
   );
   const collapseLabel = t(isCollapsed ? "sidebar.expand" : "sidebar.collapse");
@@ -168,11 +167,11 @@ export function Shell() {
                 <span>{me.email ?? t(`role.${roleKey(me.active_role)}`)}</span>
               </span>
               {config?.mode === "password" ? (
-                <button className="icon-btn icon-btn--sm" type="button" aria-label={t("pw.change")} data-tip={t("pw.change")} onClick={() => setChangingPassword(true)}>
+                <button className="icon-btn" type="button" aria-label={t("pw.change")} data-tip={t("pw.change")} onClick={() => setChangingPassword(true)}>
                   <Icon name="key" />
                 </button>
               ) : null}
-              <button className="icon-btn icon-btn--sm" type="button" aria-label={t("auth.logout")} data-tip={t("auth.logout")} onClick={() => void signOut()}>
+              <button className="icon-btn" type="button" aria-label={t("auth.logout")} data-tip={t("auth.logout")} onClick={() => void signOut()}>
                 <Icon name="logout" />
               </button>
             </div>

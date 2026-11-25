@@ -1,6 +1,7 @@
 # ADR 0006 — HTML/Markdown reports are not a data source
 
-* Status: Accepted
+* Status: Accepted; superseded in part by [ADR 0032](0032-manual-scan-upload-and-pdf-parsing.md) (2026-11-24): manually uploaded **PDF** reports may
+  be parsed into drafts that a person confirms before import; HTML / Markdown are still never parsed, and a PDF is never counted directly
 * Related: plan §2 (HTML positioning), §6.2, §23 (HTML summary error)
 
 ## Context

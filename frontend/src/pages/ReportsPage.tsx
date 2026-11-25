@@ -52,6 +52,7 @@ export default function ReportsPage() {
       <DataUpdated at={tab === "audit" ? audit.query.data?.data_updated_at : reports.data?.data_updated_at} failedSince={refresh.failedSince} />
       <Seg<Tab>
         label={t("page.reports")}
+        size="lg"
         value={tab}
         onChange={setTab}
         options={[

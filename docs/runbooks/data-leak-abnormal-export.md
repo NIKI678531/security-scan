@@ -9,7 +9,7 @@ involved). Follow the corporate incident-response process; this runbook covers t
 ## Contain (first 30 minutes)
 
 1. Identify the actor and scope from the audit trail:
-   * Reports & Audit → Audit events, action `export.*`, `evidence.download`, time window; or SQL:
+   * SQL on `audit_events` (there is no audit page since ADR 0035), action `export.*`, `evidence.download`, time window:
      `SELECT created_at, actor_name, action, application_id, details FROM audit_events WHERE action LIKE 'export%' AND created_at > DATEADD(hour,-24,SYSUTCDATETIME()) ORDER BY created_at;`
    * Web access log by request ID:
      ```kusto

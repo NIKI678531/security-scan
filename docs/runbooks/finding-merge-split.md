@@ -14,8 +14,8 @@ remediation. For DAST, never merge across environments — use a `related` link 
 2. Result: A → status `duplicate`, `duplicate_of = P`; A's Observations re-linked to P (each re-link recorded
    as an `observation_corrections` row `relinked`); `finding_links` `merge` A→P; audit event; future
    Observations with A's fingerprint attach to P.
-3. P keeps its own SLA dates; if A had a stricter (earlier) deadline or higher priority, Security/IT sets P's
-   Business Priority explicitly (recorded with reason) — merging never silently extends an SLA.
+3. P keeps its own due date, which comes only from its severity and the Application SLA settings; Priority follows the Application's
+   Priority setting and cannot be set on P (ADR 0034 D3). If A had an earlier deadline, record it in the merge reason.
 
 ## Split (Finding F actually contains two problems)
 

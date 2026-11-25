@@ -6,6 +6,8 @@ three workflow files on `main` and the report-generator scripts in `.github/scri
 **not** committed (they contain real findings); the fixtures in `backend/tests/fixtures` and
 `backend/sscc/samples.py` reproduce their *structure* with synthetic content.
 
+Non-GitHub input (manual upload, ADR 0032): see §7.
+
 Verification evidence: workflow files at `main`, runs listed below, artifacts `ci-security-reports-package`
 (runs 41041834745, 41041642705, 41027810155) and `ci-static-security-reports` (run 41027794387).
 
@@ -151,3 +153,73 @@ ingested from the CI run itself). Unregistered artifacts are still parsed and fl
 - [ ] ZAP and Claude review samples captured from the next PRD release (all older ones have expired)
 
 Signed: Security/IT ____________ Platform/IT ____________ `datafabric2` Owner ____________
+
+## 7. 手动上传契约（非 GitHub 输入）— [ADR 0032](adr/0032-manual-scan-upload-and-pdf-parsing.md) · [ADR 0034](adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) D9–D11 · [Spec 0016](specs/0016-manual-scan-upload.md)
+
+Status: **decided 2026-11-24, revised 2026-11-25 (ADR 0034: Word 报告、工具或厂商选填、删除测试范围与复测类型), not implemented.** GitHub 仍是只读主输入；手动上传是第二条输入路径：人把已有检测结果交给 SSCC，
+SSCC 仍不执行扫描、不写 GitHub。
+
+### 7.1 入口、权限与用途
+
+| 项 | 规则 |
+|---|---|
+| 入口 | 安全问题 › 扫描运行页头「上传扫描结果」；从某应用分组进入时预填该应用 |
+| 权限 | `upload_scan_results`（ADR 0031）；应用必须在该功能的数据范围内，范围外 → 404 |
+| 第一项 | 选择「上传到哪个应用」；之后的所有数据都归属这个应用 |
+| 用途 | **数据接入**：应用没有 GitHub 流水线，手动上传即其接入方式（首次确认入库后「已接入（手动）」）；**扫描结果补充**：已接入 GitHub 的应用补充 GitHub 上没有的检测（如第三方渗透测试） |
+
+### 7.2 接受的输入
+
+| 方式 | 格式 | 处理 |
+|---|---|---|
+| 文件 | SARIF 2.1.0；已支持的 JSON：Trivy、Gitleaks、ZAP（`-J`）、Claude Code review、Codex Security | 与 GitHub Artifact 相同的 Parser 与数据质量闸门（§4、PRD §7.6）；结果先成为待确认草稿（解析结果与计数） |
+| PDF / Word 报告 | PDF；Word `.docx`（旧版 `.doc` 不支持） | 原件按 SHA-256 存证；已知模板用版本化专用解析器抽取草稿；识别不了的模板用公司批准的 AI 服务抽取——服务与首批模板未定（PRD §14.2 D8 / D9），获批前只存证并转为手工录入（报告与表单并排）。Word 与 PDF 规则相同 |
+| 手工录入 | 表单逐条：标题、严重度、Rule（CVE / CWE / 厂商问题编号，可空）、位置、描述、修复建议 | 可附 PDF / Excel / 截图作证据，证据不解析 |
+| Excel 模板 | — | 本期不做（PRD §14.2 D10） |
+
+HTML / Markdown 仍不解析（ADR 0006）；PDF / Word 本身不直接计数，只有人工确认后的结构化记录计数。
+
+### 7.3 必填与选填信息
+
+| 字段 | 必填 | 说明 |
+|---|:-:|---|
+| 应用 | ✔ | 上传人 `upload_scan_results` 范围内 |
+| 测试类型 | ✔ | 渗透测试 · SAST · DAST · SCA · Secret · 其他；与应用一起构成手动检测序列 |
+| 测试完成日期 | ✔ | 事实字段；只用于序列内排序，不作 SLA 起点 |
+| 工具或厂商 | | 选填，自由文本；不参与序列键 |
+| 版本或 commit | | 选填 |
+| 备注 | | 选填 |
+
+没有测试范围与复测类型（ADR 0034 D9）。每条记录的 Asset Scope 按其位置确定：仓库相对文件路径 → 该应用登记的仓库（无法唯一确定时不与 GitHub
+问题合并）；URL → 按域名匹配的已登记环境，匹配不上为「应用 + 域名」；没有位置 → 应用（[fingerprint-generation-rules §2](fingerprint-generation-rules.md)）。
+
+### 7.4 草稿与确认
+
+1. 三种方式都先生成「待确认草稿」；上传人逐条核对、可修改，点「确认入库」后才写入 Observation、快照与 Finding。
+2. 确认前列出「确认后将转为已完成的问题（n）」：同一手动序列中待整改、本次没有出现的问题（文件与 PDF / Word 在草稿步骤、手工录入在表单中），
+   防止把只复测了部分问题的报告当作完整结果。条目为 0 时只有在该序列有待整改问题时才能确认（即「本次未发现问题」）。
+3. 草稿不进入任何统计、看板或提醒；上传人可放弃草稿（审计 `scan.manual_discarded`）。
+4. 确认入库的时间是该次上传所生成问题的首次出现、SLA 与整改耗时起点（ADR 0032 D9）。
+5. 每次上传是一条 `source=manual_upload` 的 Scan Run（编号 `M-000123`），四阶段：接收报告 → 格式解析 → 规则处理 → 结果写入（确认后发生）。
+
+### 7.5 手动检测序列与状态
+
+| 规则 | 内容 |
+|---|---|
+| 序列键 | `manual\|{application}\|{test_type}`：应用 + 测试类型；工具或厂商不参与 |
+| 排序 | 序列内按「测试完成日期 + 上传编号」；晚上传的旧报告不覆盖新结论 |
+| 每次确认入库 | 都是该序列的完整快照：出现的问题为 To do；同一序列中本次没有再出现的问题获得有效 absent 快照。没有首次 / 完整 / 部分复测之分 |
+| Done | 仍按 ADR 0021：所有 active、曾发现该问题的序列都有更新且有效的 absent 快照才 Done；手动序列关不掉 GitHub 序列发现的问题，反之亦然 |
+| 频率 | 手动序列没有预期频率，不产生 Stale / 长时间未运行 |
+
+### 7.6 限制与安全
+
+- 单文件 ≤ 50 MB；ZIP（含 Word `.docx` 容器）沿用 PRD §7.3 第 7 步的安全解压限制（成员数、解压大小、压缩比、路径穿越、符号链接）。
+- PDF / Word 在无网络、不执行脚本或宏、有时间与内存上限的独立进程中解析，只提取文本；原件按 SHA-256 内容寻址、只写一次，只以附件方式下载，不内联渲染。
+- 报告与录入文本按纯文本渲染；Secret 只存脱敏值与带密钥 hash。
+- AI 抽取会把报告内容发送给外部服务：启用前须在 [threat-model](threat-model.md) 中评估并由安全负责人确认。
+
+### 7.7 作废
+
+持有 `void_manual_upload` 的人（默认三个角色都有；应用负责人只在本人负责的应用上）可「作废」一次上传，原因必填（审计 `scan.manual_voided`）。作废以追加记录排除该次上传的 Observation 与快照并重新投影状态；
+只由该次上传发现的问题撤出列表与统计，标记「来源已作废」；原件、草稿与审计保留。不提供删除。

@@ -2,7 +2,7 @@ import type { Dictionary } from "./zh-CN";
 
 export const en: Dictionary = {
   "skip": "Skip to content",
-  "brand.sub": "Security remediation workspace",
+  "brand.sub": "Security scan workspace",
   "menu.open": "Open navigation",
   "menu.close": "Close navigation",
   "sidebar.collapse": "Collapse sidebar",
@@ -85,6 +85,7 @@ export const en: Dictionary = {
   "rm.na": "Not onboarded in this period",
   "rm.table": "View data table",
   "rm.clearPins": "Clear highlight",
+  "rm.tipMore": "{n} more applications",
   "rm.noSev": "Select at least one severity",
   "rm.noApps": "No onboarded applications",
   "rm.app": "Application",

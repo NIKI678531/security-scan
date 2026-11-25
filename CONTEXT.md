@@ -8,23 +8,27 @@
 | 术语 | 含义 | 代码位置 |
 |---|---|---|
 | Application | 被管理的业务系统，稳定 ID（如 `datafabric2`）。`tracking_mode` 为 `official` 或 `dry_run`；dry-run 不计入正式 KPI | `applications` |
-| Scan onboarding status（扫描接入状态） | Application 对 SSCC 扫描采集的二态状态：未接入或已接入。仅 Dashboard Admin 在接入检查全部通过后以受审计的原子操作置为已接入；后续运行失败、长时间未运行或 DQ 异常只形成运行异常，不改变接入状态 | ADR 0025 · `applications.status` · `applications.tracking_mode` · `applications.onboarded_at` |
-| Auth Gateway | 四个业务页面之外的 SSO 与权限验证门户；识别角色、页面访问组合和 Application Scope；管理入口仅 Dashboard Admin。登录页与测试账号（ADR 0026 / Spec 0012）：CSOP 企业账号（@csopasset.com）登录；测试阶段一个测试账号；之后由权限门户开通权限。ADR 0029 / Spec 0013 起：管理员在门户为每个人开账号、设初始密码、重置密码、改邮箱、停用，并查看账号状态与密码状态（看不到密码） | ADR-0022 · spec 0010 |
+| 重要程度（Importance） | Application 的业务重要性：关键 / 高 / 中（`critical` · `high` · `medium`，库中另有 `low`）。持有 `maintain_application` 的人在管理后台「应用」页签的「负责人与重要程度」或 Application Detail「配置应用」修改，写审计 `application.importance_changed`；只决定总览应用列表的默认排序（关键 → 高 → 中，同级按风险分），不影响 SLA、到期日、Priority、统计、KPI 或提醒（ADR 0035 D3） | `applications.importance` |
+| Scan onboarding status（扫描接入状态） | Application 对 SSCC 扫描采集的二态状态：未接入或已接入。GitHub 来源由平台管理员在接入检查全部通过后以受审计的原子操作置为已接入；仅手动来源的应用在首次确认入库时由系统置为「已接入（手动）」（ADR 0032）。后续运行失败、长时间未运行或 DQ 异常只形成运行异常，不改变接入状态 | ADR 0025 · ADR 0032 · `applications.status` · `applications.tracking_mode` · `applications.onboarded_at` · `applications.onboarding_source` |
+| 管理后台（Admin console） | 原「权限门户 / Auth Gateway 管理入口」（ADR 0031 改名）：业务页面之外的三个页签。「人员」与「角色与权限」只对持有 `manage_access` 的平台管理员开放；「应用」页签对持有 `maintain_application` 或 `maintain_owners` 的人开放（这两项不能授予应用负责人，所以只有平台管理员与管理员能进入管理后台，ADR 0035 D2），只列其数据范围内的应用（新增、删除，每行「负责人与重要程度」；已删除的应用由平台管理员恢复）。「人员」页签：账号区（ADR 0029：开账号、初始密码、重置、改邮箱、停用，看账号状态与密码状态，看不到密码）、角色（三个角色都可勾选；管理员选数据范围，应用负责人勾选负责的应用）、功能（个人调整，ADR 0033）；「角色与权限」页签：功能 × 三个角色勾选表。保存即生效，不填原因、不弹确认，写审计。登录页（ADR 0026 / Spec 0012）不变 | ADR 0031 · Spec 0015 · `/gateway` |
 | 密码登录（`password` 模式） | Entra 就绪前的正式登录方式（ADR 0029 D1）：本机、UAT、Production 都可启用，取代只用于测试的 `local_test` 模式与 `SSCC_TEST_ACCOUNTS` 白名单（已取代）。账号为 `@csopasset.com` 邮箱，密码由管理员开通、只存 argon2id 哈希；Entra 就绪后整体切换为 `entra` 并清除全部哈希 | `SSCC_AUTH_MODE=password` · `local_credentials` · Spec 0013 |
 | 初始密码（Initial password） | 管理员在门户添加用户、设置或重置密码，或用 CLI `sscc-auth set-password` 设置的密码；默认随机生成 16 位，首次登录必须改为本人的新密码，7 天内未修改即作废 | `local_credentials.kind=initial` · ADR 0029 D3 |
 | 密码状态（Password status） | 门户中代替密码本身显示的信息：未设置 / 初始密码（谁于何时设置、何时作废）/ 初始密码已作废 / 用户已于何时修改。管理员看不到任何密码 | `GET /api/gateway/users` `password_status` · ADR 0029 D2 |
 | 一次性显示（Shown once） | 生成或重置的密码明文只在当次对话框中显示并可复制，关闭后任何人与任何接口都取不到 | `SecretReveal` · ADR 0029 D2 |
 | 停用账号（Disabled account） | 管理员在门户停用的人员：保留角色、页面组合、Scope 与 Owner 关系，但不能登录，现有会话立即失效；启用后原配置恢复。不做物理删除 | `people.disabled_at` · ADR 0029 D7 |
-| Page access bundle | Overview、Findings、Applications、Reports & Audit 四个页面级权限包；获得页面后使用该页定义的功能，不建立第二套页面内访问角色 | ADR-0022 · spec 0010 |
-| Application Owners | 每个 Application 1–2 位责任人，是责任与权限的唯一来源；只有 Dashboard Admin 可修改，整组替换并写审计 `application.owners_changed`（ADR 0014 / 0022） | `application_owners` · `sscc/ownership/` |
+| Page access bundle (retired) | 原 Overview、Findings、Applications、Reports & Audit 四个页面级权限包与 `user_access.pages`；ADR 0031 起页面由功能权限推导，不再单独授予 | ADR-0022 · ADR 0031 |
+| Application Owners | 每个 Application 1–2 位责任人，是责任的唯一来源，也自动带来「应用负责人」角色及其数据范围；持有 `maintain_owners` 的人（平台管理员、管理员；不能授予应用负责人，ADR 0035 D2）修改。按应用在问题列表组头与 Application Detail 维护，按人在管理后台「人员」的应用负责人角色中勾选应用——改的是同一份数据，整组替换并写审计 `application.owners_changed`（ADR 0014 / 0031，2026-11-25 修订） | `application_owners` · `sscc/ownership/` |
 | Owner group（Owner 组合） | 按 Owner oid 有序组合形成的统计单位。双 Owner 的 Application 作为一个组合行，不拆给两人重复计数；无 Owner 的应用归入空组合 | `GET /api/applications/owner-workloads` |
 | Owner migration required | 迁移或 Registry 加载时无法完整确定 Owners 的应用标记，仅管理员处理；成功指定 Owners 后清零。非退役且 active / official 的此类应用会阻止 Schema 清理迁移 `0004` | `applications.owner_migration_required` |
 | Portfolio item | 兼容的 Application 统计行：Owners、30 d progress、To do critical / high / medium、Backlog、Overdue、SLA met、Done 30 d、Scans；Owner 新工作面以 Remediation dashboard 为目标口径 | `ApplicationPortfolioItem` · `sscc/overview/portfolio.py` |
-| Remediation dashboard | Applications 的 Owner 工作面：当前工作概览、Application 列表、To do / Done 看板、集中整改机会、扫描摘要、整改包和整改完成反馈 | `GET /api/applications/remediation-dashboard` · spec 0010 · ADR 0023 |
-| Remediation package | 只从 Applications / Application Detail 为单个 Finding 或同一 Application 的选择集生成的整改 ZIP；生成时复核 Scope 并写下载审计 | `POST /api/applications/{id}/remediation-package` · ADR 0023 |
+| Remediation dashboard (retired) | 原 Applications 的 Owner 工作面；ADR 0030 删除 Applications 页后，整改看板与整改包移到总览，应用表、集中整改机会与 10 格指标带删除 | ~~`GET /api/applications/remediation-dashboard`~~ · ADR 0030 |
+| Remediation package | 一个 Application 一个整改 ZIP，包含该应用当前全部待整改问题（不受页面筛选影响）：从安全问题问题列表组头与 Application Detail 的「下载整改包（n）」下载，n = 该应用待整改数，不需要勾选；需 `download_remediation_package`，生成时服务端重新取清单、复核数据范围并写下载审计；问题详情、运行详情与待整改卡片不提供；手动来源以确认记录与原报告页码代替 SARIF 片段（ADR 0035 D5） | `POST /api/applications/{id}/remediation-package` · ADR 0023 · ADR 0033 · ADR 0035 |
 | Remediation completion determination | Owner 无需上传完成材料；后续有效扫描仍出现即保持 To do，全部 active bindings 更新且 absent 才 Done；缺失、失败、解析或 DQ 异常不能证明完成 | ADR 0021 · ADR 0023 · spec 0009 / 0010 |
-| Remediation board | 单个 Application 的 Finding 两 lane：To do / Done；只读投影扫描中 Fingerprint 的出现 / 消失，禁止拖拽。Applications 页的整改看板按页面筛选所应用的 Application 分节，每节是一个 Application 的两 lane 与该节自己的整改包下载；Application Detail 为一个分节（ADR 0024 D7 第六轮） | `GET /api/applications/remediation-board` · ADR-0020 · spec 0008 |
-| 看板分节（Board section） | Applications 整改看板中一个 Application 的区块：节头（名称、负责人、待整改 / 已逾期 / 已完成计数、本节整改包下载）+ AI 一句话 + To do / Done 两 lane；已接入按风险排序，未接入置底且没有 lane；所应用 ≤ 3 个时全部展开，否则只展开第一节（ADR 0024 D7 第六轮 · spec 0011） | `RemediationBoard` |
+| Remediation board（整改看板） | 单个 Application 的 Finding 两列：待整改 / 已完成；只读投影扫描中 Fingerprint 的出现 / 消失，禁止拖拽。ADR 0033 起不再是独立模块：并入安全问题的问题列表，每个应用分组的组内为两列紧凑卡片（各默认 5 张、可展开），Application Detail 用同一组件且始终展开；总览不放看板 | `GET /api/findings/groups` · ADR-0020 · ADR 0033 |
+| 看板分节（Board section，retired） | 原 Applications / 总览整改看板中一个 Application 的区块；ADR 0033 起由安全问题问题列表的应用分组取代（组头不变 + 下载整改包（n），组内 AI 一句话与两列） | ADR 0024 D7 · ADR 0033 |
+| 卡片排序（Card sort） | 安全问题问题列表标题行对待整改列的排序：紧急程度（默认：已逾期 → 即将到期 → 严重度 → 到期日）/ 到期日 / 发现时间 / 严重度；分组排序另有风险 / 待整改数 / 逾期数 / 名称 | ADR 0033 · spec 0014 |
+| 选择条 / 批量更新（Selection strip / Bulk update，retired） | 原勾选待整改卡片后一次修改 Priority、预计完成时间、工作说明、处理中的「已选 n 个 · 批量调整 · 清除」；2026-11-25 删除（ADR 0034）。同日第四轮卡片勾选也删除，整改包按应用下载（ADR 0035 D5） | ADR 0033 D4 |
+| 工作字段（Work fields，retired） | 原问题详情中由应用负责人逐条填写的预计完成时间、工作说明与「处理中」信号（`update_work_fields`）；ADR 0035 D1 删除，整改进度只由扫描决定。问题详情右栏改为只读「整改状态」卡（状态由扫描决定的提示 + Priority） | ADR 0035 · ~~`PATCH /api/findings/{id}`~~ |
 | Finding lane | Finding State 的只读展示：To do / Done；例外不改变 lane，禁止拖拽写状态 | ADR-0020 · spec 0008 |
 | Remediation Work Item (optional evidence) | GitHub / Jira 中的外部工作项；可以作为 Evidence 展示，但 SSCC 不判断它是否修复 Finding，也不以它推进状态 | ADR-0020 |
 | GitHub Remediation Connector (retired proposal) | ADR 0019 / spec 0007 中的 PR 修复归因组件；产品已决定不实施 | ADR-0020 |
@@ -32,7 +36,7 @@
 | Deterministic / Ambiguous Remediation Correlation (retired proposal) | ADR 0019 / spec 0007 的修复归因概念；产品已决定不建立 PR ↔ Finding 状态关联 | ADR-0020 |
 | Qualifying Retest (retired) | 原多阶段状态机的完成门槛；已由“有效扫描中出现 / 消失”规则取代 | ADR-0020 · spec 0008 |
 | Release Manifest | CD workflow 的部署事实，可用于来源展示与审计；不再驱动 Finding 状态 | ADR-0020 |
-| Scan run summary | Findings 内按 Application 展示 CI / CD / UAT 最近 Run 的时间、状态、结果数量和失败原因；Applications 只显示 Owner Scope 的精简摘要 | `GET /api/scan-runs/groups` · spec 0010 |
+| Scan run summary | 安全问题 › 扫描运行中按 Application 展示 CI / CD / UAT 最近 Run 的时间、状态、结果数量和失败原因；手动上传按手动检测序列显示；按 `view_scan_runs` 的数据范围 | `GET /api/scan-runs/groups` · spec 0010 · spec 0016 |
 | Run anomaly | 扫描失败、长时间未运行、SARIF / JSON 解析失败或结果不完整；Overview 只提示异常并链接 Run，不展示 Pipeline 状态表 | ADR-0022 · spec 0010 |
 | Run monitoring group | Findings 内 Scan Runs 模块的 Application → workflow → Runs 只读结构；不取代 Finding 列表 | `GET /api/scan-runs/groups` · spec 0004 / 0010 |
 | Workflow run history | 某条 workflow 在所选时间与状态筛选下的所有分支 Runs | `GET /api/scan-runs?workflow_id=` |
@@ -44,10 +48,18 @@
 | Comparable Scan | Profile / Coverage 可比的 source scan；可用于来源分析，但 ADR 0020 后不再是 To do / Done 的前置条件 | ADR-0018 · ADR-0020 |
 | Source Artifact | scanner 本次执行直接产出的机器可解析原件；与 copy / reference 相对，只解析 source，副本不产生新 Observation | ADR-0018 · spec 0006 |
 | Registry | Application 及其仓库、环境、workflow 的 JSON 登记文档，由 `sscc-seed --registry` 导入 | `backend/registry/*.json` · `sscc/registry.py` |
-| Scan Run | 一次 GitHub Workflow Run（含 attempt） | `scan_runs` |
+| Scan Run | 一次 GitHub Workflow Run（含 attempt），或一次确认入库的手动上传（`source=manual_upload`，编号 `M-000123`，无 GitHub Run ID） | `scan_runs` · ADR 0032 |
+| 手动上传（Manual upload） | 安全问题 › 扫描运行「上传扫描结果」：先选应用，再上传 SARIF / JSON 文件、PDF / Word 报告或手工录入，填写上传信息（必填：应用、测试类型、测试完成日期；选填：工具或厂商、版本或 commit、备注；没有测试范围与复测类型），经待确认草稿逐条核对后确认入库；只能作废不能删除 | ADR 0032 · spec 0016 · `manual_uploads` |
+| 数据接入 / 扫描结果补充（Onboarding / Supplement） | 手动上传的两种用途：应用没有 GitHub 流水线时，手动上传就是它的接入方式；已接入 GitHub 的应用用它补充 GitHub 上没有的检测（如第三方渗透测试），计入同一看板与统计 | ADR 0032 D1 |
+| 待确认草稿（Pending draft） | 手动上传解析或录入后、确认前的条目集合；上传人逐条核对、修改、排除或新增；不进入任何统计、看板或提醒，可放弃 | `manual_draft_items` · ADR 0032 D4 |
+| 确认入库（Confirm import） | 把草稿写成手动 Scan Run、Observation 与手动检测序列快照的一步；首次出现、SLA 起算与整改耗时以确认时间计 | `POST /api/manual-uploads/{id}/confirm` |
+| 手动检测序列（Manual scan series） | 手动上传归属的 Scan Series，键为「应用 + 测试类型」（工具或厂商不参与）；同一序列下一次确认入库的上传中没有再出现的问题转为 Done（确认前列出将转为已完成的问题），没有复测类型；没有预期频率，不产生「长时间未运行」；不能关闭 GitHub 序列发现的问题 | ADR 0032 D7 · spec 0016 |
+| 作废上传（Void upload） | 持有 `void_manual_upload` 的人（默认三个角色都有，应用负责人只在本人负责的应用上）对一次手动上传的撤回，即用户口中的「删除上传的扫描报告」：原因必填，追加记录排除其 Observation 与快照并重新投影；只由它发现的问题撤下并标「来源已作废」；不删除 | `manual_upload_voids` · ADR 0032 D11 |
+| 新增应用（Add application） | 持有 `maintain_application` 的人（默认平台管理员、管理员）在安全问题 › 扫描运行标题行或管理后台「应用」页签登记应用（仓库与 Workflow 可空）；数据范围为指定应用的管理员新建后，该应用自动加入其指定应用清单 | `POST /api/applications` · ADR 0032 D10 |
+| 删除应用（Remove application） | 持有 `maintain_application` 的人在扫描运行应用行「⋯」或管理后台「应用」页签移除一个应用：从所有页面、筛选、统计、提醒中消失并停止采集；问题、运行、上传原件与审计保留，平台管理员可在「已删除」中恢复；确认框显示受影响问题数，不填原因，写审计。不是物理删除 | 2026-11-25 |
 | Artifact | Run 上传的 zip。首次下载按 SHA-256 内容寻址落盘，之后不可改 | `artifacts` · blobstore |
 | Artifact Parse | 一个 Parser 版本对 Artifact 中一个文件的一次解析 | `artifact_parses` |
-| Asset Scope | Fingerprint 之外的资产隔离边界：代码类使用 Repository ID，DAST 使用 Application + Environment；相同 Fingerprint 在不同 Asset Scope 不合并 | ADR-0021 · spec 0009 |
+| Asset Scope | Fingerprint 之外的资产隔离边界：代码类使用 Repository ID，DAST 使用 Application + Environment；手动上传的问题按每条位置判断（文件路径 → 该应用登记的仓库；URL → 按域名匹配的已登记环境，匹配不上为「应用 + 域名」；无位置 → 应用）；相同 Fingerprint 在不同 Asset Scope 不合并 | ADR-0021 · spec 0009 |
 | Scan Series | 持续产生同一资产 / target coverage 完整快照的一条登记扫描序列；Pipeline、workflow、scanner coverage 属于 Series provenance，不进入 Fingerprint | ADR-0021 · spec 0009 |
 | Series Binding | 某 Finding 曾在某 Scan Series 出现后建立的 presence 关系；只有 active bindings 全部获得更新且有效的 absent 快照，Finding 才能 Done | `finding_scan_bindings` · spec 0009 |
 | Observation（单次发现记录） | 某一次扫描对某个具体漏洞位置的一次记录；相同三元组跨 Run / Pipeline 可有多条 Observation 并归到同一 Finding。事实字段不可改写 | `observations` |
@@ -66,7 +78,7 @@
 | 术语 | 含义 |
 |---|---|
 | Scanner Severity | 扫描器原始严重度，不可改 |
-| Business Priority | Triage 后的业务优先级：Critical / High / Medium / Low / Info，改动写 `priority_changes`。组合统计中未 Triage 的 Finding 用 Scanner Severity 暂代 |
+| Priority（应用 Priority 设置） | 按「应用 × 严重级别」设定的处理优先级 P0–P3（默认 Critical P0、High P1、Medium P2、Low P3；Info 无）：持有 `set_priority` 的人（默认平台管理员、管理员）在安全问题筛选卡「批量调整 Priority」（「批量调整 SLA」旁）为一个或多个应用修改，作用于当前待整改与以后出现的问题；只决定卡片 P 标签与排序，不改到期日与任何统计；单个问题不能单独改，问题详情只读。取代 Triage 后的 Business Priority（Critical…Info） | 2026-11-25 |
 | Finding State | 唯一当前生命周期状态：To do / Done。任一 active Series Binding 最新有效快照仍出现即 To do；所有 active bindings 都有更新且有效的 absent 快照才 Done | ADR-0020 · ADR-0021 · spec 0009 |
 | Finding Review State (retired) | 原 Untriaged / Confirmed / Exception 双轴设计；仅用于旧数据回放，不是 v2 属性、决策或当前状态轴 | ADR-0020 |
 | Remediation State / Outcome (retired) | 原 In progress / Verifying / Done 与 Outcome 设计；当前状态只认 Finding State，例外不改变状态 | ADR-0020 |
@@ -131,37 +143,45 @@
 | Import local | 离线导入手工下载的 Run JSON + Artifact 目录，走同一条处理路径 |
 | Ownership migration | **已退役**（v2 基线迁移 `20261120_0001`，生产前切换不迁移旧数据）。原一次性 CLI `worker migrate-ownership`：映射 Owners、退役 Assignment 与 `assigned`、撤销旧授权（ADR 0014） |
 | SLA 时钟 | 一条从本轮问题首次出现到 Done 的时钟；所有 Finding 类型同口径，例外不暂停；应用 SLA 设置可改变到期天数与起算日（ADR 0024 D13） |
-| 应用 SLA 设置（Application SLA settings） | Dashboard Admin、IT Head、Security Admin 设置某个 Application 严重 / 高危 / 中危 / 低危的到期天数与逾期起算日：只从 Findings 筛选卡的「批量调整 SLA」修改，一次一个或多个 Application（只改一个即只勾选一个；全部成功或全部失败，每个 Application 各写一条审计）；必填原因、`row_version`、追加审计 `application.sla_policy_changed`；作用于当前 To do 与之后的 Finding，不改写 Done 的按期 / 逾期结果；偏离公司默认时分组头显示只读「SLA 已调整」，所有角色可见（ADR 0024 D13，入口按第五轮评审 · spec 0011） |
-| 页面筛选（Page filters） | Overview、Findings、Applications、Reports & Audit 页头下方的同一组筛选（时间、Application、负责人、严重程度、Finding State）；每页独立，互不同步；钻取只把来源页条件写入目标页作为初始值。取代「全局筛选」（ADR 0024 D14）。Findings 的页面筛选与 SLA 状态、搜索、快捷视图、更多筛选、批量调整 SLA 合为一张筛选卡；Applications 的 Application 字段可多选，其余页单选（第五轮评审）；Applications 的多选先勾选草稿、点「应用」后生效，取消 / Esc / 点击外部丢弃草稿（第六轮评审） |
+| 应用 SLA 设置（Application SLA settings） | 持有 `set_application_sla` 的人（默认平台管理员、管理员；ADR 0031）设置某个 Application 严重 / 高危 / 中危 / 低危的到期天数与逾期起算日：只从安全问题筛选卡的「批量调整 SLA」修改，一次一个或多个 Application（只改一个即只勾选一个；全部成功或全部失败，每个 Application 各写一条审计）；必填原因、`row_version`、追加审计 `application.sla_policy_changed`；作用于当前 To do 与之后的 Finding，不改写 Done 的按期 / 逾期结果；偏离公司默认时分组头显示只读「SLA 已调整」，所有角色可见（ADR 0024 D13，入口按第五轮评审 · spec 0011） |
+| 页面筛选（Page filters） | 总览、安全问题、报告页头下方的同一组筛选（时间、Application、负责人、严重程度、Finding State）；每页独立，互不同步；钻取只把来源页条件写入目标页作为初始值。取代「全局筛选」（ADR 0024 D14）。安全问题的页面筛选与 SLA 状态、搜索、快捷视图、更多筛选、批量调整 SLA 合为一张筛选卡；总览与安全问题的 Application 字段可多选（先勾选草稿、点「应用」后生效，取消 / Esc / 点击外部丢弃草稿），报告单选；Finding State 默认 To do 和 Done；从总览钻取到安全问题带入全部所应用的 Application（ADR 0030 / 0033） |
 | 逾期起算日（Overdue clock start） | 应用 SLA 设置中计算到期日的起点：默认为首次发现日；指定日期时，首次发现早于该日的 Finding 从该日起算，到期日 = max(首次发现日, 起算日) + 天数（ADR 0024 D13） |
 | Response clock start | 当前 Response cycle 的首次出现时间；Done 后再次出现时重置 | `findings.response_started_at` |
 | SLA State | `on_track` · `due_soon`（到期前 3 个香港工作日内）· `overdue` · `done` · `none`（无到期日）；两状态生命周期下没有 `paused` / `met` / `missed` | `findings/sla.py` `sla_state` |
-| 查看身份（Active role） | 多角色用户当前使用的角色；前端以 `X-SSCC-Role` 请求头携带，服务端校验属于本人角色后才生效，切换写审计 `me.role_switched`；导航与首页跟随当前角色 | `identity/dependencies.py` · `POST /api/me/active-role` |
+| 查看身份（Active role，retired） | 原多角色用户的当前视角（`X-SSCC-Role`、`POST /api/me/active-role`）；ADR 0031 起多角色按「功能 × 应用」合并，不再切换；历史审计 `me.role_switched` 保留 | ADR 0031 |
 | HK business day | 香港公众假期 + 公司假期之外的工作日，存 `holidays` |
 | Audit event / Hash chain | 每个写操作一条追加式审计记录，`prev_hash → hash` 链接（ADR-0005） |
-| 审计事件类型（Audit event type） | Reports & Audit 审计视图对事件的六类分组：登录与权限（Sign-in & access）、问题处理（Finding work）、整改包（Packages）、导出（Exports）、提醒（Reminders）、门禁与重放（Gate & replay）；扫描导入结果是 Run 记录，不作为审计事件显示（ADR 0024 D10 第五轮 · spec 0011）。Application Owner 只看到本人 Application 的事件与本人执行的事件（ADR 0027） |
+| 审计事件类型（Audit event type） | `audit_events.category`：原报告与审计审计视图对事件的七类分组（ADR 0035 D4 删除审计视图后只供服务端检索）：登录与权限（Sign-in & access，含角色功能变更）、问题处理（Finding work）、整改包（Packages）、导出（Exports）、提醒（Reminders）、门禁与重放（Gate & replay）、扫描上传（Uploads，ADR 0032 新增：上传、草稿修改、确认、放弃、作废、新增与删除应用）；扫描导入结果是 Run 记录，不作为审计事件显示（ADR 0024 D10 第五轮 · spec 0011）。原可见范围规则（`view_audit`，ADR 0031 D10）随审计视图删除 |
 | Row version | 乐观锁版本号，冲突返回 409 |
 | Request ID | 每个请求的追踪 ID，写入审计 |
 | 数据更新时间（Data updated） | 页面所用数据的最近更新时间（HKT），显示在四个业务页面与权限门户页头；页面 API 每 60 秒自动刷新且不改变筛选；不同于扫描快照（ADR 0024 / 0025） |
 
 ## 角色
 
+ADR 0031（2026-11-24）起只有三个角色；角色决定能做什么（功能权限），数据范围决定对哪些 Application 做。
+
 | 术语 | 含义 |
 |---|---|
-| Dashboard Admin | 四页与全部 Application 的管理员；管理角色 / Scope、Application / Owners / Workflow 配置、Priority、Replay Run 和安全门禁审批 |
-| IT Head | 访问 Overview、Findings、Reports & Audit 的管理角色；查看组合风险、报告与审计 |
-| Security Admin | 访问 Overview、Findings、Reports & Audit 的安全运维角色；管理 Finding、核对 Run 与扫描证据 |
-| Application Owner | 应用负责人（`application_owners` 中的 1–2 人）：访问 Applications（默认首页）与 Reports & Audit（ADR 0027），只看并处理自己负责的 Application |
+| 平台管理员（Dashboard Admin，`dashboard_admin`） | 系统管理者：全部功能、全部 Application，不可调整；唯一持有 `manage_access`（账号、角色、功能权限）的角色；可以有多位，至少保留一位启用中的 |
+| 管理员（Admin，`admin`） | 监督管控者（安全团队、部门主管）：在分配给他的应用上看全部数据，决定先修什么、多久修完，处理传错的上传，维护应用、重要程度与负责人；取代原 IT Head、Security Admin；默认功能见 rbac-matrix §2，可由平台管理员调整；数据范围由平台管理员为每位管理员单独设置，默认全部应用 |
+| 应用负责人（Application Owner，`application_owner`） | 整改执行者：只在本人负责的 Application 上下载整改包、上传与作废扫描结果（整改进度由扫描体现，ADR 0035 D1）；角色与范围来自 Application Owners，可在管理后台勾选；默认功能见 rbac-matrix §2，可由平台管理员按角色或按人调整，但 `maintain_application` / `maintain_owners` 不能授予，因此没有管理后台（ADR 0035 D2） |
+| 功能权限（Permission） | 角色能做的一件事，如 `view_overview`、`set_priority`、`upload_scan_results`；只在数据范围内生效；页面由查看类功能推导（总览 ← `view_overview`，安全问题 ← `view_findings` / `view_scan_runs`，报告 ← `view_reports`；ADR 0035 删除 `view_audit` 与 `update_work_fields`）。有效功能 = 角色默认 ± 个人调整 |
+| 个人调整（Personal adjustment） | 平台管理员在角色默认之上为某个人的某个角色单独开放或收回的功能（人员详情「功能」区，标「个人调整」，可恢复角色默认）；只在该角色分配的数据范围内生效；修改角色默认时已调整的项保持；`manage_access` 不可按人开放，应用负责人一列的 `maintain_application` / `maintain_owners` 锁定（ADR 0033；ADR 0035 D2） | `person_permission_overrides` |
+| 数据范围规则（Scope rule） | 一条角色分配作用于哪些 Application：管理员二选一：`all` 全部应用（默认）、`selected` 指定应用；应用负责人固定 `owned` 本人负责；平台管理员固定 `all`。管理员的「本人负责」「本人及下属负责」已于 2026-11-25 删除 |
+| 直属上级 / 汇报链（Direct manager / Reporting line，retired） | ADR 0031 引入、2026-11-25 删除：不再维护上下级。逾期当日提醒负责人，逾期满 3 个香港工作日仍未完成时提醒数据范围覆盖该应用的管理员 |
+| 功能 × 应用合并 | 多角色的判定方式：能否在 Application A 上执行功能 P = 是否存在一条角色分配拥有 P 且 A 在其范围内；没有视角切换 |
+| IT Head / Security Admin (retired) | ADR 0031 前的两个管理角色；授权迁移为管理员，界面与文档不再使用这两个名称 |
 | Assignee | **已退役**（ADR 0014）。原「工程师：整改、提交证据、申请复测」；`assignee` 授权已撤销，不再授予任何能力 |
-| Management / Auditor (legacy) | 旧合并角色名；v2 分为 IT Head 与页面权限包，不再作为界面角色 |
-| Scope | 用户可见的 Application 集合；越权一律 404 |
+| Management / Auditor (legacy) | 旧合并角色名，不再作为界面角色 |
+| Scope | 用户对某项功能可见的 Application 集合；越权一律 404 |
 | Persona switcher | dev 模式顶栏的身份切换器，仅本地 |
+| 演示账号（Demo accounts，仅原型） | 原型 `docs/design/prototype/index.html` 中用于演示不同人视图的切换器（两位平台管理员、管理员（全部应用）、管理员（指定应用）、应用负责人（含个人调整：修改应用负责人））；不是产品功能 |
 
 ## 运行形态
 
 | 术语 | 含义 |
 |---|---|
-| Local single-node mode（本地单机模式） | SQLite + 本地文件 Blob + 数据库队列 + 轮询 + 免登录（`SSCC_AUTH_MODE=none`）。仅用于开发，本地身份按 Dashboard Admin；可观测性使用健康检查、Run anomaly、Worker 日志与 CLI | ADR-0010 · ADR-0022 |
+| Local single-node mode（本地单机模式） | SQLite + 本地文件 Blob + 数据库队列 + 轮询 + 免登录（`SSCC_AUTH_MODE=none`）。仅用于开发，本地身份按平台管理员；可观测性使用健康检查、Run anomaly、Worker 日志与 CLI | ADR-0010 · ADR-0022 |
 | Azure target mode | Azure SQL + Blob + Storage Queue + Entra + GitHub App + Container Apps。ADR-0001 |
 | Workspace（工作区） | 页面中除侧栏、顶栏之外的主内容区；设计要求 ≥ 视口 80%（ADR-0011） |
 | Token | `tokens.css` 中的 CSS 变量，唯一的颜色 / 字号 / 间距来源 |

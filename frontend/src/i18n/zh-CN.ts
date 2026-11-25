@@ -3,7 +3,7 @@
 
 export const zhCN = {
   "skip": "跳到主要内容",
-  "brand.sub": "安全整改工作台",
+  "brand.sub": "安全扫描工作台",
   "menu.open": "打开导航",
   "menu.close": "关闭导航",
   "sidebar.collapse": "收起侧边栏",
@@ -86,6 +86,7 @@ export const zhCN = {
   "rm.na": "该期尚未接入扫描",
   "rm.table": "查看数据表",
   "rm.clearPins": "清除高亮",
+  "rm.tipMore": "其余 {n} 个应用",
   "rm.noSev": "至少选择一个等级",
   "rm.noApps": "没有已接入的应用",
   "rm.app": "应用",

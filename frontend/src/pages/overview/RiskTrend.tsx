@@ -1,7 +1,7 @@
 // 应用风险趋势 (Spec 0011 §Overview): one coloured line per onboarded Application, a right-hand label rail joined
 // by leader lines, hover / focus highlight, click-to-pin, a crosshair listing every Application, and an
 // equivalent data table. Colours follow onboarding order (series_slot) and never move when filtering.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { RiskSeries } from "../../api/types";
 import { useI18n } from "../../i18n";
@@ -96,12 +96,16 @@ export function RiskLineChart({ data, rows, monthly, highlight, pins, onHighligh
     return list;
   })();
 
-  useEffect(() => {
+  // Measure the tip, then sit right of the crosshair; flip left where the plot area runs out and stay inside the chart.
+  useLayoutEffect(() => {
     const el = tip.current;
     if (!el || hover === null) return;
-    const left = Math.min(Math.max(8, x(hover) + 12), W - 220);
-    el.style.left = `${left}px`;
-    el.style.top = `${T + 6}px`;
+    const tipW = el.offsetWidth;
+    const tipH = el.offsetHeight;
+    const cx = x(hover);
+    const left = cx + 12 + tipW <= W - R ? cx + 12 : cx - 12 - tipW;
+    el.style.left = `${Math.max(4, Math.min(left, W - tipW - 4))}px`;
+    el.style.top = `${Math.max(0, Math.min(T + 6, H - tipH))}px`;
   });
 
   const focusId = highlight;
@@ -110,6 +114,10 @@ export function RiskLineChart({ data, rows, monthly, highlight, pins, onHighligh
   const rx = W - R + 18;
   const tw = R - 22;
   const sorted = hover === null ? [] : [...rows].sort((a, b) => (b.values[hover] ?? -1) - (a.values[hover] ?? -1));
+  // Rows the chart height can hold (header + padding ≈ 44px, 18px per row); the rest fold into one line.
+  const cap = Math.max(3, Math.floor((H - 44) / 18));
+  const tipRows = sorted.length > cap ? sorted.slice(0, cap - 1) : sorted;
+  const tipRest = sorted.length - tipRows.length;
 
   return (
     <div className={`chart chart--fill${focusId ? " has-hl" : ""}${pinned ? " has-pins" : ""}`} ref={box}>
@@ -223,15 +231,16 @@ export function RiskLineChart({ data, rows, monthly, highlight, pins, onHighligh
           <b>
             {labels[hover]} · {t(`rm.m.${data.metric === "to_do" ? "todo" : data.metric === "new" ? "new" : "overdue"}`)}
           </b>
-          {sorted.map((r) => (
+          {tipRows.map((r) => (
             <div className="tip__row" key={r.id}>
-              <span>
+              <span className="tip__name">
                 <LineSwatch slot={r.slot} />
-                {r.name}
+                <span>{r.name}</span>
               </span>
               <span>{r.values[hover] === null ? t("rm.na") : fmtNum(r.values[hover])}</span>
             </div>
           ))}
+          {tipRest ? <div className="tip__more">{t("rm.tipMore", { n: tipRest })}</div> : null}
         </div>
       ) : null}
     </div>

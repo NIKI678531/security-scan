@@ -1,6 +1,7 @@
 # ADR 0025 — 扫描接入二态与页面数据边界
 
-* Status: Accepted（2026-11-19）
+* Status: Accepted（2026-11-19）；D1 对仅手动来源的应用由 [ADR 0032](0032-manual-scan-upload-and-pdf-parsing.md) D10 部分取代（2026-11-24：
+  首次确认入库由系统置为「已接入（手动）」并写审计）；其余不变
 * Related: [ADR 0022](0022-v2-page-boundaries-and-access.md)、[ADR 0024](0024-v2-ui-redesign-zh-default-and-owner-first.md)、[Spec 0011](../specs/0011-v2-ui-redesign-and-i18n.md)
 
 ## Context
