@@ -17,7 +17,18 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm.exc import StaleDataError
 
 from sscc import __version__
-from sscc.api import applications, auth, findings, gateway, identity, overview, reports, scan_runs, system
+from sscc.api import (
+    applications,
+    auth,
+    findings,
+    gateway,
+    identity,
+    manual_uploads,
+    overview,
+    reports,
+    scan_runs,
+    system,
+)
 from sscc.config import Environment, get_settings
 from sscc.context import client_ip_var, request_id_var
 from sscc.github import webhook
@@ -81,7 +92,12 @@ def create_app() -> FastAPI:
         client_ip_var.set(client_ip)
 
         length = request.headers.get("content-length")
-        if length and length.isdigit() and int(length) > settings.max_request_bytes:
+        # Manual uploads (Spec 0016) carry files up to SSCC_UPLOAD_MAX_MB; everything else stays small.
+        is_upload = request.method == "POST" and request.url.path == "/api/manual-uploads"
+        limit = (settings.upload_max_mb + 16) * 1024 * 1024 if is_upload else settings.max_request_bytes
+        if length and length.isdigit() and int(length) > limit:
+            if is_upload:
+                return JSONResponse({"detail": "file_too_large"}, status_code=422)
             return JSONResponse({"detail": "request too large"}, status_code=413)
         if request.url.path.startswith("/api/") and not limiter.allow(client_ip):
             return JSONResponse(
@@ -119,7 +135,6 @@ def create_app() -> FastAPI:
             "Accept-Language",
             "X-Request-ID",
             "X-SSCC-Dev-User",
-            "X-SSCC-Role",
             "X-SSCC-Request",
         ],
         expose_headers=["X-Request-ID", "Content-Disposition"],
@@ -143,7 +158,18 @@ def create_app() -> FastAPI:
         issues = [{k: v for k, v in e.items() if k not in ("input", "ctx", "url")} for e in exc.errors()]
         return JSONResponse({"detail": jsonable_encoder(issues)}, status_code=422)
 
-    for module in (auth, identity, overview, scan_runs, findings, applications, reports, gateway, system):
+    for module in (
+        auth,
+        identity,
+        overview,
+        scan_runs,
+        manual_uploads,
+        findings,
+        applications,
+        reports,
+        gateway,
+        system,
+    ):
         app.include_router(module.router)
     app.include_router(webhook.router)
     app.include_router(health.router)

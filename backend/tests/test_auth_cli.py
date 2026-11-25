@@ -50,7 +50,7 @@ def test_bootstrap_admin_with_a_generated_password(
     with TestClient(pw_app) as c:
         assert sign_in(c, "first.admin", password).json()["detail"] == "password_change_required"
         assert sign_in(c, "first.admin", password, "maple-river-lantern").status_code == 204
-        assert c.get("/api/me").json()["active_role"] == "dashboard_admin"
+        assert [r["role"] for r in c.get("/api/me").json()["roles"]] == ["dashboard_admin"]
     events = world.scalars(select(AuditEvent).where(AuditEvent.actor_oid == "system:cli")).all()
     assert [e.action for e in events] == ["access.user_added", "access.password_set", "access.changed"]
     assert all(password not in str(e.details) for e in events)

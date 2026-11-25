@@ -14,13 +14,15 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sscc.authorization.roles import adjustments_of, effective, role_defaults
 from sscc.config import get_settings
-from sscc.domain import NotificationEvent, Severity
-from sscc.models import Application, Finding, Notification, ScanRun
+from sscc.domain import LEGACY_ADMIN_ROLES, NotificationEvent, Permission, Role, ScopeRule, Severity
+from sscc.models import Application, Finding, Notification, Person, ScanRun, UserRole
 
 IMMEDIATE_EMAIL_EVENTS = {
     NotificationEvent.NEW_CRITICAL_HIGH,
     NotificationEvent.SLA_OVERDUE,
+    NotificationEvent.SLA_ESCALATED,
     NotificationEvent.GITHUB_SYNC_FAILING,
 }
 
@@ -40,6 +42,37 @@ def owner_recipients(app: Application) -> list[Recipient]:
     """Application Owners with an e-mail address, de-duplicated (ADR 0014)."""
     emails = [o.person.email.lower() for o in app.owners if o.person.email]
     return [Recipient("email", e) for e in dict.fromkeys(emails)]
+
+
+def admin_recipients(session: Session, application_id: str) -> list[Recipient]:
+    """Escalation level 2 (Spec 0015 §通知): every enabled Admin whose ``view_overview`` scope covers the
+    Application (``all``, or ``selected`` including it), after role defaults and personal adjustments."""
+    defaults = role_defaults(session)
+    rows = session.execute(
+        select(UserRole, Person)
+        .join(Person, Person.entra_oid == UserRole.person_oid)
+        .where(
+            UserRole.revoked_at.is_(None),
+            UserRole.role.in_((Role.ADMIN, *LEGACY_ADMIN_ROLES)),
+            Person.disabled_at.is_(None),
+            Person.email.is_not(None),
+        )
+        .order_by(Person.email)
+    ).all()
+    out: list[Recipient] = []
+    for grant, person in rows:
+        perms = effective(Role.ADMIN, defaults, adjustments_of(session, person.entra_oid))
+        if Permission.VIEW_OVERVIEW not in perms:
+            continue
+        if (
+            grant.role == Role.ADMIN
+            and grant.scope_rule == ScopeRule.SELECTED
+            and application_id not in (grant.application_ids or [])
+        ):
+            continue
+        if person.email:
+            out.append(Recipient("email", person.email.lower()))
+    return list(dict.fromkeys(out))
 
 
 def finding_recipients(
@@ -127,6 +160,7 @@ def notify_finding(
     headline: str,
     window: str,
     include_security: bool = False,
+    recipients: list[Recipient] | None = None,
 ) -> int:
     severity = finding.severity
     subject = f"[SSCC][{severity.upper()}] {headline}: {finding.key} {finding.title}"[:300]
@@ -148,7 +182,9 @@ def notify_finding(
         session,
         event,
         application=app,
-        recipients=finding_recipients(session, finding, app, include_security=include_security),
+        recipients=recipients
+        if recipients is not None
+        else finding_recipients(session, finding, app, include_security=include_security),
         subject=subject,
         body=body,
         window=window,

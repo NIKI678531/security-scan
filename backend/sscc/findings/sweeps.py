@@ -1,7 +1,10 @@
 """Scheduled sweeps (Spec 0010 §通知, PRD §10.4): SLA reminders and stale workflows.
 
 * Due soon (within 3 HK working days): daily digest to the Application Owners.
-* Overdue: on the day it becomes overdue, immediately to the Owners and Security Admin.
+* Overdue: on the day it becomes overdue, immediately to the Owners only; still To do after
+  ``SSCC_ESCALATION_STEP_BUSINESS_DAYS`` HK working days, to every Admin whose scope covers the Application
+  (Spec 0015 §通知). Each level is sent once per cycle and due date.
+* Removed Applications and withdrawn Findings send nothing (Spec 0016).
 * A required workflow that has not run for twice its cadence notifies the platform team.
 Deliveries are de-duplicated per Finding × window and their results are audited by the dispatcher.
 """
@@ -17,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from sscc.analytics.dataset import app_info, series_slots
 from sscc.analytics.runs import anomalies
+from sscc.config import get_settings
 from sscc.domain import FindingState, NotificationEvent
 from sscc.findings.sla import BusinessCalendar, hk_date, sla_state
 from sscc.models import Application, Finding
@@ -29,6 +33,7 @@ log = logging.getLogger(__name__)
 @dataclass
 class SweepStats:
     overdue: int = 0
+    escalated: int = 0
     due_soon: int = 0
     stale_workflows: int = 0
 
@@ -38,8 +43,15 @@ def run_sweep(session: Session, now: datetime | None = None) -> SweepStats:
     today = hk_date(now)
     calendar = BusinessCalendar.load(session)
     stats = SweepStats()
-    apps = {a.id: a for a in session.scalars(select(Application).where(Application.status != "retired"))}
-    for f in session.scalars(select(Finding).where(Finding.state == FindingState.TO_DO)):
+    step = get_settings().escalation_step_business_days
+    apps = {
+        a.id: a
+        for a in session.scalars(
+            select(Application).where(Application.status != "retired", Application.removed_at.is_(None))
+        )
+    }
+    todo = select(Finding).where(Finding.state == FindingState.TO_DO, Finding.withdrawn_at.is_(None))
+    for f in session.scalars(todo):
         app = apps.get(f.application_id)
         if app is None or not app.is_onboarded or f.due_date is None:
             continue
@@ -52,8 +64,17 @@ def run_sweep(session: Session, now: datetime | None = None) -> SweepStats:
                 app,
                 headline="SLA overdue",
                 window=f"overdue:{f.cycle_no}:{f.due_date.isoformat()}",
-                include_security=True,
             )
+            if calendar.working_days_between(f.due_date, today) >= step:
+                stats.escalated += notify.notify_finding(
+                    session,
+                    NotificationEvent.SLA_ESCALATED,
+                    f,
+                    app,
+                    headline=f"SLA overdue for {step}+ working days",
+                    window=f"escalated:{f.cycle_no}:{f.due_date.isoformat()}",
+                    recipients=notify.admin_recipients(session, app.id),
+                )
         elif state == "due_soon":
             stats.due_soon += notify.notify_finding(
                 session,

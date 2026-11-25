@@ -81,7 +81,7 @@ def _error(code: str, status_code: int, **extra: object) -> JSONResponse:
 def _anon(account_hash: str) -> Principal:
     """Failed / refused sign-ins are attributed to the keyed account hash, never the typed text."""
     label = f"account:{account_hash[:16]}"
-    return Principal(oid=label, name=label, active_role="none")
+    return Principal(oid=label, name=label)
 
 
 def _failed(
@@ -175,7 +175,7 @@ def login(
         return refuse("account_disabled", "disabled")
     ident = Identity(person.entra_oid, person.display_name, email, frozenset(), AUTH_MODE)
     try:
-        principal = build_principal(session, ident, None, settings)
+        principal = build_principal(session, ident, settings)
     except AccessNotGranted:
         return refuse("access_not_granted", "no_access")
     status_now = password_status(cred)

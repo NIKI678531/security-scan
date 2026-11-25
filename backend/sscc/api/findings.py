@@ -1,6 +1,9 @@
-"""Findings (Spec 0010 §Findings, Spec 0011 §Findings): grouped list, summary, detail, work fields and export.
+"""Findings (Spec 0010 §Findings, Spec 0011 §Findings, Spec 0014): grouped To do | Done columns, lane paging,
+summary, detail and export.
 
-No endpoint can write To do / Done; bulk and single updates accept the manual work fields only.
+No endpoint writes a Finding: To do / Done come from scans only, Priority is derived from the Application's
+setting (ADR 0034 D3) and there are no manual work fields (ADR 0035 D1). ``PATCH /api/findings/{id}`` answers
+405 and the retired ``POST /api/findings/bulk`` 404.
 """
 
 from __future__ import annotations
@@ -10,8 +13,7 @@ import io
 from datetime import date, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,16 +22,19 @@ from sscc.analytics import insights
 from sscc.analytics.filters import PageFilter, page_filter
 from sscc.analytics.runs import anomalies, run_label
 from sscc.api.deps import calendar, language, today
-from sscc.api.scan_runs import run_summary
+from sscc.api.scan_runs import run_summary, series_label
 from sscc.audit import service as audit
-from sscc.authorization.policy import Cap, can, require, require_finding_view, require_page
+from sscc.authorization.policy import Cap, can, not_found, require_page, require_view
 from sscc.db import get_session
+from sscc.domain import priority_of
+from sscc.findings import lanes
 from sscc.findings.query import (
     ListFilter,
     active_in,
     app_counts,
     app_header,
     list_filter,
+    priority_policy_dict,
     row_dict,
     run_labels,
     select_rows,
@@ -44,47 +49,14 @@ from sscc.models import (
     Finding,
     FindingScanBinding,
     Observation,
-    PriorityChange,
     ScanRun,
     ScanSeries,
     StatusHistory,
-    Workflow,
 )
 from sscc.reports.csv_safe import csv_cell
 from sscc.timeutil import HKT, utcnow
 
 router = APIRouter(prefix="/api/findings", tags=["findings"])
-
-PRIORITIES = ("P0", "P1", "P2", "P3")
-GROUP_ROWS = 5
-
-
-class WorkFields(BaseModel):
-    """Manual work fields (Spec 0010). ``state`` and every lifecycle field are rejected (extra=forbid)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    business_priority: str | None = Field(default=None, pattern=r"^P[0-3]$")
-    expected_completion: date | None = None
-    work_note: str | None = Field(default=None, max_length=4000)
-    processing: bool | None = None
-
-
-class FindingPatch(WorkFields):
-    row_version: int
-
-
-class BulkItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    id: int
-    row_version: int
-
-
-class BulkUpdate(WorkFields):
-    """Every Finding carries the ``row_version`` the user saw; one stale row rejects the whole request."""
-
-    items: list[BulkItem] = Field(min_length=1, max_length=500)
 
 
 @router.get("")
@@ -99,9 +71,8 @@ def list_findings(
     cal: BusinessCalendar = Depends(calendar),
     day: date = Depends(today),
 ) -> dict[str, Any]:
-    if not (can(principal, Cap.VIEW_FINDINGS) or can(principal, Cap.VIEW_APPLICATIONS)):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    ds = data.load(session, principal, flt)
+    require_page(principal, Cap.VIEW_FINDINGS)
+    ds = data.load(session, principal, flt, permission=Cap.VIEW_FINDINGS)
     sel = select_rows(ds, flt, lf, lang=lang, today=day, calendar=cal)
     apps = {a.id: a for a in ds.apps}
     page = sel.rows[offset : offset + limit]
@@ -112,26 +83,37 @@ def list_findings(
     }
 
 
+def _group_permissions(principal: Principal, app_id: str) -> dict[str, bool]:
+    return {
+        "package": can(principal, Cap.DOWNLOAD_PACKAGE, app_id),
+        "owners": can(principal, Cap.MAINTAIN_OWNERS, app_id),
+        "upload": can(principal, Cap.UPLOAD_SCAN_RESULTS, app_id),
+        "sla": can(principal, Cap.SET_APPLICATION_SLA, app_id),
+        "priority": can(principal, Cap.SET_PRIORITY, app_id),
+    }
+
+
 @router.get("/groups")
 def groups(
     flt: PageFilter = Depends(page_filter),
     lf: ListFilter = Depends(list_filter),
     sort: str = Query("risk", alias="group_sort"),
-    per_group: int = Query(GROUP_ROWS, ge=1, le=500),
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
     lang: str = Depends(language),
     cal: BusinessCalendar = Depends(calendar),
     day: date = Depends(today),
 ) -> dict[str, Any]:
-    """Findings grouped by Application (Spec 0011): header counts, first rows, then not-onboarded last."""
+    """Findings grouped by Application (Spec 0014): header counts, an AI line, the To do | Done columns (first
+    five cards each plus totals) and the per-Application package count; not-onboarded Applications last."""
     require_page(principal, Cap.VIEW_FINDINGS)
-    ds = data.load(session, principal, flt)
+    ds = data.load(session, principal, flt, permission=Cap.VIEW_FINDINGS)
     rng = flt.range(day)
     sel = select_rows(ds, flt, lf, lang=lang, today=day, calendar=cal)
+    shown_lanes = lanes.lanes_shown(flt, lf)
     filtered = (
         lf.active()
-        or flt.state != "to_do"
+        or flt.state != "all"
         or bool(flt.application_ids or flt.owner or flt.severity)
         or flt.period != "month"
     )
@@ -139,14 +121,13 @@ def groups(
     by_app_anoms: dict[str, list[dict[str, str]]] = {}
     for a in anoms:
         by_app_anoms.setdefault(a.app.id, []).append({"pipeline": a.pipeline, "kind": a.kind})
-    apps_map = {a.id: a for a in ds.apps}
-    labels = run_labels(session, [r for rows in sel.by_app.values() for r in rows[:per_group]])
     out = []
     for app in ds.onboarded:
         app_facts = [f for f in ds.all_facts if f.app_id == app.id]
         counts = app_counts(app_facts, rng, day, cal)
-        rows = sel.by_app.get(app.id, [])
-        state_total = sum(1 for f in app_facts if flt.state == "all" or (flt.state == "to_do") == f.is_todo)
+        todo_rows, done_rows = lanes.split(sel.by_app.get(app.id, []), rng)
+        todo_rows = lanes.sort_todo(todo_rows, lf.card_sort, app) if lanes.TODO in shown_lanes else []
+        done_rows = lanes.sort_done(done_rows) if lanes.DONE in shown_lanes else []
         out.append(
             {
                 "application": {
@@ -154,10 +135,14 @@ def groups(
                     "counts": counts,
                     "anomalies": by_app_anoms.get(app.id, []),
                     "sla_policy": sla_policy_dict(app),
+                    "priority_policy": priority_policy_dict(app),
                 },
-                "matched": len(rows),
-                "total": state_total,
-                "items": [row_dict(r, apps_map.get(app.id), lang, labels) for r in rows[:per_group]],
+                "matched": len(todo_rows) + len(done_rows),
+                "todo": lanes.lane_payload(session, todo_rows, app, lang, day, cal),
+                "done": lanes.lane_payload(session, done_rows, app, lang, day, cal),
+                "ai_line": insights.ai_application(app, app_facts, lang, day),
+                "permissions": _group_permissions(principal, app.id),
+                "package_count": sum(1 for f in app_facts if f.is_todo),
             }
         )
     key = {
@@ -169,18 +154,58 @@ def groups(
     shown = [g for g in out if g["matched"]] if filtered else out
     rest = [g for g in out if not g["matched"]] if filtered else []
     pending = [
-        {**app_header(a), "counts": None, "sla_policy": sla_policy_dict(a)}
+        {
+            **app_header(a),
+            "counts": None,
+            "sla_policy": sla_policy_dict(a),
+            "permissions": _group_permissions(principal, a.id),
+        }
         for a in ds.apps
         if not a.onboarded
     ]
     return {
         "filtered": filtered,
-        "total": len(sel.rows),
+        "lanes": shown_lanes,
+        "total": sum(g["matched"] for g in out),
         "applications_with_matches": sum(1 for g in out if g["matched"]),
         "groups": shown,
         "rest": rest,
         "not_onboarded": pending,
         "data_updated_at": utcnow(),
+    }
+
+
+@router.get("/groups/{app_id}/lane/{lane}")
+def group_lane(
+    app_id: str,
+    lane: str,
+    flt: PageFilter = Depends(page_filter),
+    lf: ListFilter = Depends(list_filter),
+    offset: int = Query(lanes.LANE_SIZE, ge=0),
+    limit: int = Query(200, ge=1, le=500),
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+    lang: str = Depends(language),
+    cal: BusinessCalendar = Depends(calendar),
+    day: date = Depends(today),
+) -> dict[str, Any]:
+    """The rest of one column (「展开其余 n 条」), same filters and card sort as the groups."""
+    if lane not in (lanes.TODO, lanes.DONE):
+        raise not_found()
+    require_page(principal, Cap.VIEW_FINDINGS)
+    if not can(principal, Cap.VIEW_FINDINGS, app_id):
+        raise not_found()
+    flt.application_ids = [app_id]
+    ds = data.load(session, principal, flt, permission=Cap.VIEW_FINDINGS)
+    app = ds.app(app_id)
+    if app is None:
+        raise not_found()
+    sel = select_rows(ds, flt, lf, lang=lang, today=day, calendar=cal)
+    todo_rows, done_rows = lanes.split(sel.by_app.get(app_id, []), flt.range(day))
+    rows = lanes.sort_todo(todo_rows, lf.card_sort, app) if lane == lanes.TODO else lanes.sort_done(done_rows)
+    return {
+        "lane": lane,
+        **lanes.lane_payload(session, rows, app, lang, day, cal, offset=offset, limit=limit),
     }
 
 
@@ -193,9 +218,9 @@ def summary(
     cal: BusinessCalendar = Depends(calendar),
     day: date = Depends(today),
 ) -> dict[str, Any]:
-    """「集中问题 / 隐患」 summary (replaces the former analytics endpoint)."""
+    """「集中问题 / 隐患」 summary."""
     require_page(principal, Cap.VIEW_FINDINGS)
-    ds = data.load(session, principal, flt)
+    ds = data.load(session, principal, flt, permission=Cap.VIEW_FINDINGS)
     rng = flt.range(day)
     facts = [f for f in ds.facts if active_in(f, rng)]
     anoms = anomalies(session, ds.apps)
@@ -213,14 +238,25 @@ def export_findings(
     day: date = Depends(today),
 ) -> Response:
     require_page(principal, Cap.VIEW_FINDINGS)
-    require(principal, Cap.EXPORT)
-    ds = data.load(session, principal, flt)
+    ds = data.load(session, principal, flt, permission=Cap.VIEW_FINDINGS)
     sel = select_rows(ds, flt, lf, lang=lang, today=day, calendar=cal)
     apps = {a.id: a for a in ds.apps}
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\r\n")
     writer.writerow(
-        ["id", "name", "title", "application", "severity", "state", "sla_state", "owner", "due", "source_run"]
+        [
+            "id",
+            "name",
+            "title",
+            "application",
+            "severity",
+            "priority",
+            "state",
+            "sla_state",
+            "owner",
+            "due",
+            "source_run",
+        ]
     )
     labels = run_labels(session, sel.rows)
     for r in sel.rows:
@@ -234,6 +270,7 @@ def export_findings(
                     d["title"],
                     d["application"]["name"],
                     d["severity"],
+                    d["business_priority"] or "",
                     d["state"],
                     d["sla_state"],
                     " / ".join(d["owners"]),
@@ -259,19 +296,11 @@ def export_findings(
     )
 
 
-def _load_finding(session: Session, principal: Principal, finding_id: int) -> Finding:
-    finding = session.get(Finding, finding_id)
-    if finding is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    require_finding_view(principal, finding.application_id)
-    return finding
-
-
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
-@router.get("/{finding_id}")
+@router.get("/{finding_id:int}")
 def finding_detail(
     finding_id: int,
     principal: Principal = Depends(get_principal),
@@ -280,13 +309,15 @@ def finding_detail(
     cal: BusinessCalendar = Depends(calendar),
     day: date = Depends(today),
 ) -> dict[str, Any]:
-    f = _load_finding(session, principal, finding_id)
-    flt = PageFilter(application_ids=[f.application_id])
-    ds = data.load(session, principal, flt)
+    f = session.get(Finding, finding_id)
+    if f is None:
+        raise not_found()
+    require_view(principal, f.application_id)
+    ds = data.load(session, principal, PageFilter(application_ids=[f.application_id]))
     fact = next((x for x in ds.all_facts if x.id == f.id), None)
     app = ds.app(f.application_id)
     if fact is None or app is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+        raise not_found()
     sla, left, od = sla_of(fact, day, cal)
     expl = kb.explain(
         lang=lang,
@@ -310,12 +341,11 @@ def finding_detail(
         .order_by(StatusHistory.event_at, StatusHistory.id)
     ).all()
     bindings = session.execute(
-        select(FindingScanBinding, ScanSeries, Workflow)
+        select(FindingScanBinding, ScanSeries)
         .join(ScanSeries, ScanSeries.id == FindingScanBinding.series_id)
-        .join(Workflow, Workflow.id == ScanSeries.workflow_id)
         .where(FindingScanBinding.finding_id == f.id)
     ).all()
-    wf_ids = [wf.id for _, _, wf in bindings]
+    wf_ids = [s.workflow_id for _, s in bindings if s.workflow_id is not None]
     related = (
         session.scalars(
             select(ScanRun)
@@ -327,8 +357,6 @@ def finding_detail(
         else []
     )
     basis = session.get(ScanRun, f.status_basis_run_id) if f.status_basis_run_id else None
-    priority_allowed = can(principal, Cap.SET_PRIORITY, f.application_id)
-    work_allowed = can(principal, Cap.UPDATE_WORK_FIELDS, f.application_id)
     return {
         "id": f.id,
         "key": f.key,
@@ -345,6 +373,8 @@ def finding_detail(
         "overdue_days": od,
         "due_date": f.due_date.isoformat() if f.due_date else None,
         "sla_policy": sla_policy_dict(app),
+        "business_priority": priority_of(f.severity, app.priority_policy),
+        "priority_policy": priority_policy_dict(app),
         "rule_id": f.rule_id,
         "cwe": f.cwe,
         "cve": kb.safe_cve(f.cve),
@@ -411,8 +441,7 @@ def finding_detail(
         "bindings": [
             {
                 "series_id": s.id,
-                "pipeline": wf.pipeline,
-                "workflow": wf.name,
+                **series_label(session, s),
                 "scanner": s.scanner,
                 "presence": b.presence,
                 "last_present_at": b.last_present_at,
@@ -420,114 +449,8 @@ def finding_detail(
                 "watermark_at": b.watermark_at,
                 "retired": s.retired_at is not None,
             }
-            for b, s, wf in bindings
+            for b, s in bindings
         ],
         "related_runs": [run_summary(r) for r in related],
-        "work": {
-            "business_priority": f.business_priority,
-            "expected_completion": f.expected_completion.isoformat() if f.expected_completion else None,
-            "work_note": f.work_note,
-            "processing": f.processing,
-        },
-        "permissions": {"set_priority": priority_allowed, "update_work_fields": work_allowed},
-        "row_version": f.row_version,
         "generated_at": utcnow().astimezone(HKT),
     }
-
-
-def _apply_work(
-    session: Session, principal: Principal, f: Finding, body: WorkFields, fields: set[str], bulk: bool
-) -> dict[str, Any]:
-    if "business_priority" in fields and body.business_priority != f.business_priority:
-        require(principal, Cap.SET_PRIORITY, f.application_id)
-    elif fields - {"business_priority"}:
-        require(principal, Cap.UPDATE_WORK_FIELDS, f.application_id)
-    if not fields:
-        require(principal, Cap.UPDATE_WORK_FIELDS, f.application_id)
-    before = {
-        "business_priority": f.business_priority,
-        "expected_completion": f.expected_completion,
-        "work_note": f.work_note,
-        "processing": f.processing,
-    }
-    if "business_priority" in fields and body.business_priority != f.business_priority:
-        session.add(
-            PriorityChange(
-                finding_id=f.id,
-                from_priority=f.business_priority,
-                to_priority=body.business_priority,
-                reason="bulk update" if bulk else None,
-                actor=principal.label(),
-            )
-        )
-        f.business_priority = body.business_priority
-    if "expected_completion" in fields:
-        f.expected_completion = body.expected_completion
-    if "work_note" in fields:
-        f.work_note = (body.work_note or "").strip() or None
-    if "processing" in fields and body.processing is not None:
-        f.processing = body.processing
-    after = {
-        "business_priority": f.business_priority,
-        "expected_completion": f.expected_completion,
-        "work_note": f.work_note,
-        "processing": f.processing,
-    }
-    changed = {k: {"before": before[k], "after": after[k]} for k in before if before[k] != after[k]}
-    if changed:
-        audit.record(
-            session,
-            principal,
-            "finding.priority_changed" if set(changed) == {"business_priority"} else "finding.work_updated",
-            "finding",
-            f.id,
-            application_id=f.application_id,
-            before=before,
-            after=after,
-            details={"changes": changed, "bulk": bulk, "finding": f.key},
-        )
-    return changed
-
-
-@router.patch("/{finding_id}")
-def update_finding(
-    finding_id: int,
-    body: FindingPatch,
-    principal: Principal = Depends(get_principal),
-    session: Session = Depends(get_session),
-) -> dict[str, Any]:
-    f = _load_finding(session, principal, finding_id)
-    if body.row_version != f.row_version:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "This record changed since you opened it. Reload and retry."
-        )
-    changed = _apply_work(
-        session, principal, f, body, set(body.model_fields_set) - {"row_version"}, bulk=False
-    )
-    session.commit()
-    return {"id": f.id, "row_version": f.row_version, "state": f.state, "changed": sorted(changed)}
-
-
-@router.post("/bulk")
-def bulk_update(
-    body: BulkUpdate,
-    principal: Principal = Depends(get_principal),
-    session: Session = Depends(get_session),
-) -> dict[str, Any]:
-    fields = set(body.model_fields_set) - {"items"}
-    if not fields:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "nothing to update")
-    versions = {item.id: item.row_version for item in body.items}
-    findings = [_load_finding(session, principal, fid) for fid in versions]
-    stale = [f.key for f in findings if f.row_version != versions[f.id]]
-    if stale:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Changed since you selected them: {', '.join(stale[:10])}. Reload and retry.",
-        )
-    updated = 0
-    for f in findings:
-        if _apply_work(session, principal, f, body, fields, bulk=True):
-            updated += 1
-    session.commit()
-    return {"updated": updated, "requested": len(findings)}

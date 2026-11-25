@@ -1,8 +1,7 @@
 """Read model for page analytics: Applications in scope plus their Findings and Response cycles.
 
 Everything a page shows (KPI band, trends, lists, summaries) is computed from this one snapshot so the numbers
-agree with each other. Not-onboarded Applications are listed but never contribute numbers (ADR 0025).
-"""
+agree with each other. Not-onboarded Applications are listed but never contribute numbers (ADR 0025)."""
 
 from __future__ import annotations
 
@@ -43,6 +42,9 @@ class AppInfo:
     sla_reason: str | None
     sla_changed_by: str | None
     sla_changed_at: datetime | None
+    priority_policy: dict[str, str] | None = None
+    onboarding_source: str | None = None
+    repo_count: int = 0
     slot: int | None = None  # 0-based onboarding order → colour (ADR 0024)
 
     @property
@@ -111,7 +113,9 @@ def series_slots(session: Session) -> dict[str, int]:
     rows = list(
         session.execute(
             select(Application.id, Application.name, Application.onboarded_at).where(
-                Application.onboarding_status == "onboarded", Application.status != "retired"
+                Application.onboarding_status == "onboarded",
+                Application.status != "retired",
+                Application.removed_at.is_(None),
             )
         ).all()
     )
@@ -119,10 +123,13 @@ def series_slots(session: Session) -> dict[str, int]:
     return {r.id: i for i, r in enumerate(rows)}
 
 
-def scope_applications(session: Session, principal: Principal) -> list[Application]:
+def scope_applications(
+    session: Session, principal: Principal, permission: str | None = None
+) -> list[Application]:
+    """Live Applications inside ``permission``'s scope (a page's view permission), or any view scope."""
     stmt = (
         select(Application)
-        .where(Application.status != "retired")
+        .where(Application.status != "retired", Application.removed_at.is_(None))
         .options(
             selectinload(Application.owners),
             selectinload(Application.repositories).selectinload(Repository.workflows),
@@ -130,7 +137,9 @@ def scope_applications(session: Session, principal: Principal) -> list[Applicati
         .order_by(Application.name)
     )
     apps = list(session.scalars(stmt))
-    return [a for a in apps if principal.sees(a.id)]
+    if permission is None:
+        return [a for a in apps if principal.sees(a.id)]
+    return [a for a in apps if principal.can(permission, a.id)]
 
 
 def app_info(app: Application, slots: dict[str, int]) -> AppInfo:
@@ -156,6 +165,9 @@ def app_info(app: Application, slots: dict[str, int]) -> AppInfo:
         sla_reason=app.sla_reason,
         sla_changed_by=app.sla_changed_by,
         sla_changed_at=app.sla_changed_at,
+        priority_policy=app.priority_policy,
+        onboarding_source=app.onboarding_source,
+        repo_count=sum(1 for r in app.repositories if r.active),
         slot=slots.get(app.id),
     )
 
@@ -180,7 +192,12 @@ class Dataset:
 def load_facts(session: Session, app_ids: list[str]) -> list[Fact]:
     if not app_ids:
         return []
-    findings = list(session.scalars(select(Finding).where(Finding.application_id.in_(app_ids))))
+    # Findings whose only source was a voided manual upload are withdrawn (Spec 0016): no list, KPI or report.
+    findings = list(
+        session.scalars(
+            select(Finding).where(Finding.application_id.in_(app_ids), Finding.withdrawn_at.is_(None))
+        )
+    )
     if not findings:
         return []
     cycles: dict[int, list[CycleFact]] = defaultdict(list)
@@ -203,10 +220,17 @@ def load_facts(session: Session, app_ids: list[str]) -> list[Fact]:
 
 
 def load(
-    session: Session, principal: Principal, flt: PageFilter, *, ignore_app_filter: bool = False
+    session: Session,
+    principal: Principal,
+    flt: PageFilter,
+    *,
+    permission: str | None = None,
+    ignore_app_filter: bool = False,
 ) -> Dataset:
+    """``permission``: the page's view permission (its data scope); ``None`` = any view scope (detail
+    pages)."""
     slots = series_slots(session)
-    apps = [app_info(a, slots) for a in scope_applications(session, principal)]
+    apps = [app_info(a, slots) for a in scope_applications(session, principal, permission)]
     if flt.application_ids and not ignore_app_filter:
         wanted = set(flt.application_ids)
         apps = [a for a in apps if a.id in wanted]

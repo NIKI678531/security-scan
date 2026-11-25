@@ -39,6 +39,7 @@ from sscc.models import (
     ScanSnapshot,
     StatusHistory,
 )
+from sscc.timeutil import utcnow
 
 AUTOMATION_VERSION = "series-v1"
 
@@ -47,6 +48,13 @@ OrderKey = tuple[datetime, int, int]
 
 def order_key(snapshot: ScanSnapshot) -> OrderKey:
     return (snapshot.completed_at, snapshot.github_run_id, snapshot.run_attempt)
+
+
+def run_order_number(run: ScanRun) -> int:
+    """Tie-break inside a Series: the GitHub run ID, or the manual upload number (``M-000123``, Spec 0016)."""
+    if run.github_run_id is not None:
+        return run.github_run_id
+    return run.manual_number if run.manual_number is not None else run.id
 
 
 @dataclass
@@ -108,14 +116,14 @@ class Projector:
             series_id=series.id,
             scan_run_id=run.id,
             completed_at=completed_at,
-            github_run_id=run.github_run_id,
+            github_run_id=run_order_number(run),
             run_attempt=run.run_attempt,
             artifact_lineage=lineage,
             present_count=len(present_ids),
         )
         newest = self.session.execute(
             select(ScanSnapshot.completed_at, ScanSnapshot.github_run_id, ScanSnapshot.run_attempt)
-            .where(ScanSnapshot.series_id == series.id)
+            .where(ScanSnapshot.series_id == series.id, ScanSnapshot.voided_at.is_(None))
             .order_by(
                 ScanSnapshot.completed_at.desc(),
                 ScanSnapshot.github_run_id.desc(),
@@ -145,7 +153,7 @@ class Projector:
                     last_present_at=completed_at,
                     last_present_run_id=run.id,
                     watermark_at=completed_at,
-                    watermark_github_run_id=run.github_run_id,
+                    watermark_github_run_id=run_order_number(run),
                 )
                 self.session.add(binding)
                 bindings[finding_id] = binding
@@ -178,7 +186,7 @@ class Projector:
 
     # ------------------------------------------------------------------ incremental
 
-    def _active_bindings(self, finding_id: int, at: datetime | None = None) -> list[FindingScanBinding]:
+    def active_bindings(self, finding_id: int, at: datetime | None = None) -> list[FindingScanBinding]:
         rows = self.session.execute(
             select(FindingScanBinding, ScanSeries.retired_at)
             .join(ScanSeries, ScanSeries.id == FindingScanBinding.series_id)
@@ -190,7 +198,7 @@ class Projector:
         finding = self.session.get(Finding, finding_id)
         if finding is None:
             return
-        bindings = self._active_bindings(finding_id, at)
+        bindings = self.active_bindings(finding_id, at)
         if not bindings:
             return
         if any(b.presence == "present" for b in bindings):
@@ -317,7 +325,7 @@ class Projector:
                 ScanSnapshot.github_run_id,
                 ScanSnapshot.run_attempt,
                 ScanSnapshot.scan_run_id,
-            ).where(ScanSnapshot.series_id == series_id)
+            ).where(ScanSnapshot.series_id == series_id, ScanSnapshot.voided_at.is_(None))
         ).all()
         present_runs = set(
             self.session.scalars(
@@ -387,11 +395,15 @@ class Projector:
         if finding is None:
             return
         new_cycles, states = self.replay_history(finding_id)
-        for binding in self.session.scalars(
-            select(FindingScanBinding).where(FindingScanBinding.finding_id == finding_id)
+        for binding in list(
+            self.session.scalars(
+                select(FindingScanBinding).where(FindingScanBinding.finding_id == finding_id)
+            )
         ):
             st = states.get(binding.series_id)
             if st is None:
+                # No valid presence left in that Series (its only snapshot was voided): it no longer binds.
+                self.session.delete(binding)
                 continue
             binding.presence = st.presence
             binding.first_present_at = st.first_present_at
@@ -402,6 +414,8 @@ class Projector:
             binding.last_absent_at = st.last_absent_at
             binding.watermark_at, binding.watermark_github_run_id = st.watermark[0], st.watermark[1]
         if not new_cycles:
+            if not any(s.presence == "present" or s.cleared_at for s in states.values()):
+                self._withdraw(finding, trigger, stats)
             return
         old_rows = list(
             self.session.scalars(
@@ -420,6 +434,33 @@ class Projector:
             self._extend(finding, old_rows, new_cycles, trigger, stats)
             return
         self._correct(finding, old_rows, new_cycles, trigger, stats)
+
+    def _withdraw(self, finding: Finding, trigger: ScanRun, stats: ProjectionStats) -> None:
+        """No valid presence left anywhere (its only source was voided, Spec 0016): withdraw it from lists and
+        statistics; its rows and history stay."""
+        if finding.withdrawn_at is not None:
+            return
+        previous = finding.state
+        for row in self.session.scalars(
+            select(FindingResponseCycle).where(
+                FindingResponseCycle.finding_id == finding.id,
+                FindingResponseCycle.projection_revision == finding.projection_revision,
+            )
+        ):
+            row.superseded = True
+        finding.projection_revision += 1
+        finding.withdrawn_at = utcnow()
+        self._event(
+            finding,
+            StatusEventKind.PROJECTION_CORRECTED,
+            previous,
+            finding.state,
+            finding.withdrawn_at,
+            trigger.id,
+            details={"withdrawn": True, "trigger_run_id": trigger.id},
+        )
+        stats.corrected += 1
+        stats.transitions.append((finding.id, StatusEventKind.PROJECTION_CORRECTED))
 
     @staticmethod
     def _is_extension(old: list[CycleSpan], new: list[CycleSpan]) -> bool:

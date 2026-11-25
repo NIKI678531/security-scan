@@ -17,7 +17,6 @@ import json
 import logging
 import random
 import sys
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -31,10 +30,13 @@ from sscc.audit import service as audit
 from sscc.config import Environment, get_settings
 from sscc.db import get_sessionmaker
 from sscc.domain import Role
-from sscc.identity.principal import REMINDER_SERVICE, Principal
+from sscc.findings.sla import BusinessCalendar
+from sscc.identity.principal import actor
 from sscc.ingestion.blobstore import get_blob_store
 from sscc.ingestion.pipeline import Pipeline, import_local_run
 from sscc.knowledge import kb
+from sscc.manual import service as manual
+from sscc.manual.parsing import parse_upload
 from sscc.models import Application, Finding, Repository, UserRole, Workflow
 from sscc.models import Environment as EnvModel
 from sscc.ownership.service import set_owners, upsert_person
@@ -45,12 +47,8 @@ log = logging.getLogger("sscc.seed")
 
 PROTOTYPE_DAY = date(2026, 11, 18)
 INSTALLATION_ID = 51_234_567
-ADMIN = Principal(
-    oid="local:niki.li@csopasset.com",
-    name="Niki Li",
-    email="niki.li@csopasset.com",
-    active_role=Role.DASHBOARD_ADMIN,
-    scope_all=True,
+ADMIN = actor(
+    "local:niki.li@csopasset.com", "Niki Li", email="niki.li@csopasset.com", role=Role.DASHBOARD_ADMIN
 )
 
 PEOPLE: dict[str, tuple[str, str]] = {
@@ -857,15 +855,25 @@ class Demo:
             upsert_person(
                 self.session, oid_of(key), name, email, source="local" if key == "niki" else "registry"
             )
-        for key, role in (
-            ("niki", Role.DASHBOARD_ADMIN),
-            ("grace", Role.SECURITY_ADMIN),
-            ("kelvin", Role.IT_HEAD),
+        # Prototype round 11: Grace is an Admin over every Application, Kelvin over selected ones (Spec 0015).
+        for key, role, rule, ids in (
+            ("niki", Role.DASHBOARD_ADMIN, "all", []),
+            ("mandy", Role.DASHBOARD_ADMIN, "all", []),
+            ("grace", Role.ADMIN, "all", []),
+            ("kelvin", Role.ADMIN, "selected", ["datafabric2", "gold-bar"]),
         ):
             if not self.session.scalars(
                 select(UserRole).where(UserRole.person_oid == oid_of(key), UserRole.role == role)
             ).first():
-                self.session.add(UserRole(person_oid=oid_of(key), role=role, granted_by="seed"))
+                self.session.add(
+                    UserRole(
+                        person_oid=oid_of(key),
+                        role=role,
+                        scope_rule=rule,
+                        application_ids=ids,
+                        granted_by="seed",
+                    )
+                )
         self.session.flush()
 
     def applications(self) -> None:
@@ -1035,203 +1043,189 @@ class Demo:
                     self.run(spec, pipe, plan, present)
             log.info("seeded runs for %s", spec.id)
 
-    # ---------------------------------------------------------------- work fields and audit history
-    def work_fields(self, specs: list[FSpec]) -> None:
-        rows = self.session.scalars(select(Finding)).all()
-        by_loc = {
-            (f.application_id, (f.location or "").split(" (")[-1].rstrip(")"), f.rule_id or ""): f
-            for f in rows
-        }
-        for s in specs:
-            if not s.extra:
-                continue
-            target = None
-            for f in rows:
-                if f.application_id != s.app or f.state != "to_do":
-                    continue
-                rid = (f.rule_id or "").lower()
-                if s.rule.lower() not in (rid, rid.rsplit(".", 1)[-1], (f.cve or "").lower()):
-                    continue
-                if s.location.split(":")[0] in (f.location or "") or s.location in (f.location or ""):
-                    target = f
-                    break
-            if target is None:
-                continue
-            owner = next((o for o in target.application.owners), None)
-            actor = Principal(
-                oid=owner.person_oid if owner else ADMIN.oid,
-                name=owner.person.display_name if owner else ADMIN.name,
-                active_role=Role.APPLICATION_OWNER,
+    # ---------------------------------------------------------------- manual uploads (Spec 0016)
+    def manual_uploads(self) -> None:
+        """Client Portal has no GitHub pipeline: a vendor pentest is how it was onboarded; Datafabric2 got a
+        supplementary pentest. The newest Client Portal retest waits as a draft listing what it would close."""
+        app = Application(
+            id="client-portal",
+            name="Client Portal",
+            importance="high",
+            status="active",
+            onboarding_source="manual",
+            notify_emails=["oscar.lam@example.invalid"],
+        )
+        self.session.add(app)
+        self.session.flush()
+        set_owners(self.session, ADMIN, app, [oid_of("oscar")], source="seed")
+        self.session.add(
+            EnvModel(
+                application_id="client-portal",
+                name="UAT",
+                type="uat",
+                base_url="https://client-portal-uat.example.internal",
             )
-            before = {
-                "processing": target.processing,
-                "expected_completion": target.expected_completion,
-                "work_note": target.work_note,
-            }
-            target.processing = bool(s.extra.get("processing"))
-            if s.extra.get("eta"):
-                target.expected_completion = d(s.extra["eta"], self.shift)
-            if s.extra.get("note"):
-                target.work_note = s.extra["note"]
-            with frozen_time(utcnow() - timedelta(hours=random.Random(s.seed).randint(2, 200))):
-                audit.record(
-                    self.session,
-                    actor,
-                    "finding.work_updated",
-                    "finding",
-                    target.id,
-                    application_id=target.application_id,
-                    before=before,
-                    after={"processing": target.processing},
-                    details={
-                        "finding": target.key,
-                        "changes": {
-                            "processing": {"before": before["processing"], "after": target.processing}
-                        },
+        )
+        self.session.flush()
+        grace = actor(oid_of("grace"), PEOPLE["grace"][0], email=PEOPLE["grace"][1], role=Role.ADMIN)
+        cp, df2 = "https://client-portal-uat.example.internal", "https://datafabric2-uat.example.internal"
+        uploads: list[tuple[str, str, str, str, str, bool, list[dict[str, Any]]]] = [
+            (
+                "client-portal",
+                "2026-10-16",
+                "2026-10-20T10:20",
+                "v3.4.0",
+                "acme-client-portal-pentest-2026-10.pdf",
+                True,
+                [
+                    {
+                        "title": "Improper restriction of excessive authentication attempts",
+                        "severity": "medium",
+                        "cwe": "CWE-307",
+                        "endpoint": f"{cp}/api/login",
+                        "http_method": "POST",
+                        "evidence_page": 9,
                     },
+                    {
+                        "title": "Stored cross-site scripting",
+                        "severity": "high",
+                        "cwe": "CWE-79",
+                        "endpoint": f"{cp}/api/messages",
+                        "http_method": "POST",
+                        "evidence_page": 6,
+                    },
+                    {
+                        "title": "Server version disclosed in response headers",
+                        "severity": "low",
+                        "vendor_issue_id": "ACME-INFO-03",
+                        "endpoint": f"{cp}/",
+                        "http_method": "GET",
+                        "evidence_page": 12,
+                    },
+                ],
+            ),
+            (
+                "datafabric2",
+                "2026-11-04",
+                "2026-11-05T09:30",
+                "2026.11.1",
+                "acme-datafabric2-pentest-2026-11.pdf",
+                True,
+                [
+                    {
+                        "title": "Insecure direct object reference",
+                        "severity": "high",
+                        "cwe": "CWE-639",
+                        "endpoint": f"{df2}/api/reports/1042",
+                        "http_method": "GET",
+                        "evidence_page": 8,
+                    },
+                ],
+            ),
+            (
+                "client-portal",
+                "2026-11-07",
+                "2026-11-10T09:05",
+                "v3.5.0",
+                "acme-client-portal-retest-2026-11-07.pdf",
+                True,
+                [
+                    {
+                        "title": "Improper restriction of excessive authentication attempts",
+                        "severity": "medium",
+                        "cwe": "CWE-307",
+                        "endpoint": f"{cp}/api/login",
+                        "http_method": "POST",
+                        "evidence_page": 4,
+                    },
+                    {
+                        "title": "Stored cross-site scripting",
+                        "severity": "high",
+                        "cwe": "CWE-79",
+                        "endpoint": f"{cp}/api/messages",
+                        "http_method": "POST",
+                        "evidence_page": 5,
+                    },
+                ],
+            ),
+            (
+                "client-portal",
+                "2026-11-14",
+                "2026-11-17T15:10",
+                "v3.5.2",
+                "acme-client-portal-retest-2026-11-14.pdf",
+                False,
+                [
+                    {
+                        "title": "Missing anti-clickjacking header",
+                        "severity": "low",
+                        "vendor_issue_id": "10020",
+                        "endpoint": f"{cp}/",
+                        "http_method": "GET",
+                        "evidence_page": 4,
+                    },
+                ],
+            ),
+        ]
+        store, settings = get_blob_store(get_settings()), get_settings()
+        calendar = BusinessCalendar.load(self.session)
+        for app_id, tested, uploaded, version, filename, confirm, rows in uploads:
+            target = self.session.get(Application, app_id)
+            assert target is not None
+            at = datetime.fromisoformat(uploaded).replace(tzinfo=HKT)
+            at = at + timedelta(days=self.shift)
+            if at > utcnow():
+                continue
+            pdf = b"%PDF-1.4\n% SSCC demo report: " + filename.encode() + b"\n%%EOF\n"
+            meta = manual.UploadMeta(
+                app_id, "report", "pentest", d(tested, self.shift), "Acme Security", version, None
+            )
+            with frozen_time(at.astimezone(UTC)):
+                parsed = parse_upload(filename, pdf, method="report", settings=settings)
+                upload = manual.create_upload(
+                    self.session,
+                    grace,
+                    target,
+                    meta,
+                    store=store,
+                    settings=settings,
+                    file=(filename, pdf),
+                    parsed=parsed,
                 )
-        del by_loc
+                for row in rows:
+                    manual.add_item(self.session, grace, upload, row)
+                self.session.flush()
+                self.session.refresh(upload)
+            if not confirm:
+                continue
+            with frozen_time((at + timedelta(minutes=25)).astimezone(UTC)):
+                closing = manual.closing_findings(self.session, upload, list(upload.items))
+                manual.confirm(self.session, grace, upload, [f.id for f in closing], calendar)
+            self.session.flush()
         self.session.commit()
 
-    def audit_history(self) -> None:
-        rng = random.Random(20261118)
-        apps = [a for a in APPS if a.onboarded_at]
-        people = {
-            k: Principal(oid=oid_of(k), name=PEOPLE[k][0], email=PEOPLE[k][1], active_role=r)
-            for k, r in (
-                ("grace", Role.SECURITY_ADMIN),
-                ("kelvin", Role.IT_HEAD),
-                ("niki", Role.DASHBOARD_ADMIN),
-                ("daniel", Role.APPLICATION_OWNER),
-                ("jeremy", Role.APPLICATION_OWNER),
-                ("amy", Role.APPLICATION_OWNER),
-                ("priya", Role.APPLICATION_OWNER),
-            )
-        }
-        findings = self.session.scalars(select(Finding)).all()
-        for back in range(13, -1, -1):
-            day = self.today - timedelta(days=back)
-            weekend = day.weekday() >= 5
-            for _ in range(rng.randint(0, 1) if weekend else rng.randint(3, 6)):
-                at = self.at(day, 9 + rng.randint(0, 8), rng.randint(0, 5) * 10)
-                if at > utcnow():
-                    continue
-                cat = rng.choices(
-                    ["access", "work", "package", "export", "notify", "replay"],
-                    [0.3, 0.3, 0.12, 0.12, 0.1, 0.06],
-                )[0]
-                with frozen_time(at):
-                    self._audit_one(cat, rng, people, apps, findings)
+    def priority_settings(self) -> None:
+        """One Application with its own Priority (ADR 0034 D3): Intelligence Hub treats High as P0."""
+        app = self.session.get(Application, "intelligence-hub")
+        if app is None:
+            return
+        before = {"critical": "P0", "high": "P1", "medium": "P2", "low": "P3"}
+        after = {"critical": "P0", "high": "P0", "medium": "P2", "low": "P3"}
+        app.priority_policy = after
+        self.session.flush()
+        grace = actor(oid_of("grace"), PEOPLE["grace"][0], email=PEOPLE["grace"][1], role=Role.ADMIN)
+        audit.record(
+            self.session,
+            grace,
+            "application.priority_policy_changed",
+            "application",
+            app.id,
+            application_id=app.id,
+            before=before,
+            after=after,
+            details={"before": before, "after": after, "application": app.name},
+        )
         self.session.commit()
-
-    def _audit_one(
-        self,
-        cat: str,
-        rng: random.Random,
-        people: dict[str, Principal],
-        apps: list[AppSpec],
-        findings: Sequence[Finding],
-    ) -> None:
-        if cat == "access":
-            who = people[rng.choice(["grace", "daniel", "amy", "priya", "jeremy", "kelvin"])]
-            if rng.random() < 0.7:
-                audit.record(
-                    self.session, who, "auth.signed_in", "session", None, details={"auth_mode": "entra"}
-                )
-            else:
-                audit.record(
-                    self.session,
-                    people["grace"],
-                    "me.role_switched",
-                    "person",
-                    people["grace"].oid,
-                    details={"from": "it_head", "to": "security_admin"},
-                )
-        elif cat == "work":
-            f = rng.choice(findings)
-            owner = f.application.owners[0] if f.application.owners else None
-            if rng.random() < 0.5 and owner is not None:
-                who = Principal(
-                    oid=owner.person_oid, name=owner.person.display_name, active_role=Role.APPLICATION_OWNER
-                )
-                audit.record(
-                    self.session,
-                    who,
-                    "finding.work_updated",
-                    "finding",
-                    f.id,
-                    application_id=f.application_id,
-                    details={"finding": f.key},
-                )
-            else:
-                p = rng.choice(["P0", "P1", "P2"])
-                audit.record(
-                    self.session,
-                    people["grace"],
-                    "finding.priority_changed",
-                    "finding",
-                    f.id,
-                    application_id=f.application_id,
-                    details={
-                        "finding": f.key,
-                        "changes": {"business_priority": {"before": None, "after": p}},
-                    },
-                )
-        elif cat == "package":
-            spec = rng.choice(apps)
-            owner_key = spec.owners[0]
-            who = Principal(
-                oid=oid_of(owner_key), name=PEOPLE[owner_key][0], active_role=Role.APPLICATION_OWNER
-            )
-            n = rng.randint(1, 6)
-            audit.record(
-                self.session,
-                who,
-                "package.downloaded",
-                "remediation_package",
-                None,
-                application_id=spec.id,
-                details={"findings": n, "application": spec.name},
-            )
-        elif cat == "export":
-            if rng.random() < 0.5:
-                audit.record(
-                    self.session,
-                    people["grace"],
-                    "export.findings",
-                    "export",
-                    None,
-                    details={"rows": rng.randint(20, 90), "format": "csv"},
-                )
-            else:
-                audit.record(
-                    self.session, people["kelvin"], "export.report", "export", None, details={"format": "pdf"}
-                )
-        elif cat == "notify":
-            spec = rng.choice(apps)
-            audit.record(
-                self.session,
-                REMINDER_SERVICE,
-                "notification.sent",
-                "notification",
-                None,
-                application_id=spec.id,
-                details={"event": "sla_due_soon", "subject": f"Due-soon reminder for {spec.name}"},
-            )
-        else:
-            spec = rng.choice(apps)
-            audit.record(
-                self.session,
-                people["niki"],
-                "scan_run.replay_requested",
-                "scan_run",
-                None,
-                application_id=spec.id,
-                details={
-                    "reason": "re-parse after parser update",
-                    "run": f"RUN-{self.run_seq - rng.randint(1, 400)}",
-                },
-            )
 
 
 def seed_demo(session: Session) -> dict[str, int]:
@@ -1246,10 +1240,14 @@ def seed_demo(session: Session) -> dict[str, int]:
     demo.applications()
     specs = build_specs(demo.shift)
     demo.history(specs)
-    demo.work_fields(specs)
-    demo.audit_history()
+    demo.manual_uploads()
+    demo.priority_settings()
     findings = session.scalars(select(Finding)).all()
-    return {"applications": len(APPS), "findings": len(findings), "runs": demo.run_seq - 17_000_000_200}
+    return {
+        "applications": len(APPS) + 1,
+        "findings": len(findings),
+        "runs": demo.run_seq - 17_000_000_200,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

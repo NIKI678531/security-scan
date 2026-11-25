@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from sscc.config import Settings, get_settings
 from sscc.db import get_session
 from sscc.ingestion import queue
-from sscc.models import Repository, WebhookDelivery, Workflow
+from sscc.models import Application, Repository, WebhookDelivery, Workflow
 
 log = logging.getLogger("sscc.webhook")
 router = APIRouter()
@@ -54,10 +54,13 @@ async def github_webhook(
     if x_github_event == "workflow_run" and payload.get("action") == "completed":
         run = payload.get("workflow_run") or {}
         repo = session.scalars(
-            select(Repository).where(
+            select(Repository)
+            .join(Application, Application.id == Repository.application_id)
+            .where(
                 Repository.installation_id == (payload.get("installation") or {}).get("id"),
                 Repository.github_repo_id == (payload.get("repository") or {}).get("id"),
                 Repository.active.is_(True),
+                Application.removed_at.is_(None),  # removed Applications are no longer collected (Spec 0016)
             )
         ).first()
         workflow = None

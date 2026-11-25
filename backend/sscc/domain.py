@@ -11,6 +11,7 @@ class FindingType(StrEnum):
     SECRET = "secret"  # noqa: S105 - finding type name
     DAST = "dast"
     AI_REVIEW = "ai_review"
+    PENTEST = "pentest"  # manual upload of a penetration test (Spec 0016)
 
 
 class Severity(StrEnum):
@@ -50,13 +51,22 @@ class Priority(StrEnum):
     P3 = "P3"
 
 
-SEVERITY_PRIORITY: dict[str, str] = {
-    "critical": "P0",
-    "high": "P1",
-    "medium": "P2",
-    "low": "P3",
-    "info": "P3",
+PRIORITIES: tuple[str, ...] = tuple(p.value for p in Priority)
+# Default Priority per severity (ADR 0034 D3); Info has none. An Application's ``priority_policy`` overrides
+# it.
+DEFAULT_PRIORITY_POLICY: dict[str, str] = {
+    Severity.CRITICAL: Priority.P0,
+    Severity.HIGH: Priority.P1,
+    Severity.MEDIUM: Priority.P2,
+    Severity.LOW: Priority.P3,
 }
+
+
+def priority_of(severity: str, policy: dict[str, str] | None) -> str | None:
+    """A Finding's Priority: its Application's setting for its severity (read-only, never changes SLA)."""
+    if severity not in DEFAULT_PRIORITY_POLICY:
+        return None
+    return (policy or {}).get(severity) or DEFAULT_PRIORITY_POLICY[severity]
 
 
 class StatusEventKind(StrEnum):
@@ -125,43 +135,117 @@ class OnboardingStatus(StrEnum):
 
 
 class Role(StrEnum):
+    """Three roles (ADR 0031 / 0034 D1): who runs the system, who decides, who executes."""
+
     DASHBOARD_ADMIN = "dashboard_admin"
-    IT_HEAD = "it_head"
-    SECURITY_ADMIN = "security_admin"
+    ADMIN = "admin"
     APPLICATION_OWNER = "application_owner"
 
 
-# Order used when a user holds several roles and has not chosen a view yet.
-ROLE_ORDER: tuple[str, ...] = (
-    Role.DASHBOARD_ADMIN,
-    Role.SECURITY_ADMIN,
-    Role.IT_HEAD,
-    Role.APPLICATION_OWNER,
+ROLE_ORDER: tuple[str, ...] = (Role.DASHBOARD_ADMIN, Role.ADMIN, Role.APPLICATION_OWNER)
+# Roles granted in the Admin console; Application Owner comes from application_owners only (ADR 0014).
+GRANTABLE_ROLES: tuple[str, ...] = (Role.DASHBOARD_ADMIN, Role.ADMIN)
+# Retired role codes (ADR 0031 D12): migrated to ``admin``; a leftover grant of these gives nothing.
+LEGACY_ADMIN_ROLES: tuple[str, ...] = ("it_head", "security_admin")
+# Roles whose permissions are data (role_permission_sets) and adjustable per person (ADR 0033 D7).
+CONFIGURABLE_ROLES: tuple[str, ...] = (Role.ADMIN, Role.APPLICATION_OWNER)
+
+
+class ScopeRule(StrEnum):
+    """Admin data scope (ADR 0034 D5): every Application (incl. later ones) or a fixed list."""
+
+    ALL = "all"
+    SELECTED = "selected"
+
+
+class Permission(StrEnum):
+    """Permissions (ADR 0034 D2 minus ADR 0035 D1 / D4). Each applies only inside the holder's data scope."""
+
+    VIEW_OVERVIEW = "view_overview"
+    VIEW_FINDINGS = "view_findings"
+    VIEW_SCAN_RUNS = "view_scan_runs"
+    VIEW_REPORTS = "view_reports"
+    DOWNLOAD_PACKAGE = "download_remediation_package"
+    SET_PRIORITY = "set_priority"
+    SET_APPLICATION_SLA = "set_application_sla"
+    UPLOAD_SCAN_RESULTS = "upload_scan_results"
+    VOID_MANUAL_UPLOAD = "void_manual_upload"
+    REPLAY = "replay"
+    DECIDE_GATE = "decide_security_gate"
+    MAINTAIN_APPLICATION = "maintain_application"
+    MAINTAIN_OWNERS = "maintain_owners"
+    MANAGE_ACCESS = "manage_access"
+
+
+ALL_PERMISSIONS: tuple[str, ...] = tuple(p.value for p in Permission)
+VIEW_PERMISSIONS: tuple[str, ...] = (
+    Permission.VIEW_OVERVIEW,
+    Permission.VIEW_FINDINGS,
+    Permission.VIEW_SCAN_RUNS,
+    Permission.VIEW_REPORTS,
 )
-# Roles granted in the Auth Gateway; Application Owner comes from application_owners only (ADR 0014).
-GRANTABLE_ROLES: tuple[str, ...] = (Role.DASHBOARD_ADMIN, Role.IT_HEAD, Role.SECURITY_ADMIN)
+# Never granted to Admin or Application Owner, by role or per person.
+LOCKED_PERMISSIONS: frozenset[str] = frozenset({Permission.MANAGE_ACCESS})
+# Never granted to the Application Owner role (ADR 0035 D2): Owners have no Admin console.
+OWNER_LOCKED_PERMISSIONS: frozenset[str] = frozenset(
+    {Permission.MAINTAIN_APPLICATION, Permission.MAINTAIN_OWNERS}
+)
+# Permission codes retired by ADR 0035; asking for one is ``unknown_permission``.
+RETIRED_PERMISSIONS: frozenset[str] = frozenset({"update_work_fields", "view_audit"})
+
+DEFAULT_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    Role.ADMIN: (
+        *VIEW_PERMISSIONS,
+        Permission.DOWNLOAD_PACKAGE,
+        Permission.SET_PRIORITY,
+        Permission.SET_APPLICATION_SLA,
+        Permission.UPLOAD_SCAN_RESULTS,
+        Permission.VOID_MANUAL_UPLOAD,
+        Permission.MAINTAIN_APPLICATION,
+        Permission.MAINTAIN_OWNERS,
+    ),
+    Role.APPLICATION_OWNER: (
+        *VIEW_PERMISSIONS,
+        Permission.DOWNLOAD_PACKAGE,
+        Permission.UPLOAD_SCAN_RESULTS,
+        Permission.VOID_MANUAL_UPLOAD,
+    ),
+}
+
+
+def locked_for(role: str) -> frozenset[str]:
+    """Permissions a configurable role can never hold."""
+    return LOCKED_PERMISSIONS | (OWNER_LOCKED_PERMISSIONS if role == Role.APPLICATION_OWNER else frozenset())
 
 
 class Page(StrEnum):
     OVERVIEW = "overview"
     FINDINGS = "findings"
-    APPLICATIONS = "applications"
     REPORTS = "reports"
 
 
-BUSINESS_PAGES: tuple[str, ...] = (Page.OVERVIEW, Page.FINDINGS, Page.APPLICATIONS, Page.REPORTS)
+BUSINESS_PAGES: tuple[str, ...] = (Page.OVERVIEW, Page.FINDINGS, Page.REPORTS)
 
-# Page bundle per role (Spec 0010 + ADR 0027).
-ROLE_PAGES: dict[str, tuple[str, ...]] = {
-    Role.DASHBOARD_ADMIN: (Page.OVERVIEW, Page.FINDINGS, Page.APPLICATIONS, Page.REPORTS),
-    Role.IT_HEAD: (Page.OVERVIEW, Page.FINDINGS, Page.REPORTS),
-    Role.SECURITY_ADMIN: (Page.OVERVIEW, Page.FINDINGS, Page.REPORTS),
-    Role.APPLICATION_OWNER: (Page.APPLICATIONS, Page.REPORTS),
-}
+
+class ConsoleTab(StrEnum):
+    """Admin console tabs (Spec 0015): 人员 / 角色与权限 (manage_access) and 应用 (maintain_*)."""
+
+    PEOPLE = "people"
+    ROLES = "roles"
+    APPLICATIONS = "applications"
+
+
+class Importance(StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+
+
+IMPORTANCE_RANK: dict[str, int] = {Importance.CRITICAL: 0, Importance.HIGH: 1, Importance.MEDIUM: 2}
 
 
 class AuditCategory(StrEnum):
-    """The six event types of the Audit view (page design spec §10.4). Ingestion outcomes are Run records."""
+    """Server-side classification of audit events (no audit page since ADR 0035 D4)."""
 
     ACCESS = "access"
     WORK = "work"
@@ -169,24 +253,23 @@ class AuditCategory(StrEnum):
     EXPORT = "export"
     NOTIFY = "notify"
     REPLAY = "replay"
-    SYSTEM = "system"  # not shown in the Audit view (imports, projections, chain bookkeeping)
-
-
-AUDIT_VIEW_CATEGORIES: tuple[str, ...] = (
-    AuditCategory.ACCESS,
-    AuditCategory.WORK,
-    AuditCategory.PACKAGE,
-    AuditCategory.EXPORT,
-    AuditCategory.NOTIFY,
-    AuditCategory.REPLAY,
-)
+    UPLOAD = "upload"  # 扫描上传 (Spec 0016): manual uploads and adding / removing Applications
+    SYSTEM = "system"  # imports, projections, chain bookkeeping
 
 
 def audit_category(action: str) -> str:
-    """Classify an audit action into one of the Audit view's six types (or ``system``)."""
+    """Classify an audit action (kept for server-side retrieval, ADR 0035 Consequences)."""
+    if action.startswith("scan.manual_") or action in (
+        "application.created",
+        "application.removed",
+        "application.restored",
+        "application.onboarded_manual",
+    ):
+        return AuditCategory.UPLOAD
     if action.startswith(("auth.", "access.", "gateway.")) or action in (
         "application.owners_changed",
         "application.updated",
+        "application.importance_changed",
         "application.onboarding_completed",
         "application.onboarding_reopened",
         "application.registered",
@@ -196,7 +279,7 @@ def audit_category(action: str) -> str:
         return AuditCategory.ACCESS
     if action.startswith("finding.") and action not in ("finding.created", "finding.state_changed"):
         return AuditCategory.WORK
-    if action == "application.sla_policy_changed":
+    if action in ("application.sla_policy_changed", "application.priority_policy_changed"):
         return AuditCategory.WORK
     if action.startswith("package."):
         return AuditCategory.PACKAGE
@@ -218,6 +301,7 @@ class NotificationEvent(StrEnum):
     FINDING_REAPPEARED = "finding_reappeared"
     SLA_DUE_SOON = "sla_due_soon"
     SLA_OVERDUE = "sla_overdue"
+    SLA_ESCALATED = "sla_escalated"  # still overdue after N HK business days → Admins
     FINDING_DONE = "finding_done"
     WORKFLOW_STALE = "workflow_stale"
     MISSING_ARTIFACT = "missing_artifact"

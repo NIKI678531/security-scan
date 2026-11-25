@@ -28,8 +28,9 @@ TYPE_KIND: dict[str, str] = {
     FindingType.AI_REVIEW: "ai",
     FindingType.SECRET: "secret",
     FindingType.DAST: "dast",
+    FindingType.PENTEST: "pentest",
 }
-KINDS = ("dep", "code", "ai", "secret", "config", "dast")
+KINDS = ("dep", "code", "ai", "secret", "config", "dast", "pentest")
 
 ACCEPTANCE: dict[str, str] = {
     "zh-CN": "修复合并并部署后，下一次有效扫描不再报告这个位置，系统会自动把它移到「已完成」，不需要在 SSCC 上传材料。",

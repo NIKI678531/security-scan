@@ -35,11 +35,11 @@ REMOVED = [
 @pytest.mark.parametrize(("method", "url"), REMOVED)
 def test_manual_system_endpoints_are_removed(client: TestClient, method: str, url: str) -> None:
     kwargs = {"json": {}} if method == "post" else {}
-    resp = getattr(client, method)(url, headers=as_user("sec-admin"), **kwargs)
+    resp = getattr(client, method)(url, headers=as_user("admin"), **kwargs)
     assert resp.status_code == 404
 
 
-@pytest.mark.parametrize(("user", "code"), [("dashboard-admin", 200), ("sec-admin", 403), ("df2-owner", 403)])
+@pytest.mark.parametrize(("user", "code"), [("dashboard-admin", 200), ("admin", 403), ("df2-owner", 403)])
 def test_platform_health_is_dashboard_admin_only(client: TestClient, user: str, code: int) -> None:
     assert client.get("/api/system/health", headers=as_user(user)).status_code == code
 

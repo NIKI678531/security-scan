@@ -1,6 +1,6 @@
 """Remediation packages (Spec 0010 §整改包下载, ADR 0023).
 
-One Application per package; Findings selected by the user (To do only). Content is assembled from the
+One Application per package with every current To do Finding of it (ADR 0035 D5). Content is assembled from the
 stored Finding / Observation records: no repository code, no secrets (masked values only), no tokens. The ZIP
 is written to the blob store and its SHA-256 recorded; every download is audited.
 """
@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from sscc.analytics.dataset import AppInfo, Fact
 from sscc.analytics.insights import finding_name, urgency_key
 from sscc.analytics.runs import run_label
+from sscc.domain import priority_of
 from sscc.knowledge import kb
 from sscc.models import Artifact, Observation, ScanRun
 from sscc.reports.csv_safe import csv_cell
@@ -212,7 +213,7 @@ def build(
                 "title": fd.title,
                 "name": finding_name(f, lang),
                 "severity": fd.severity,
-                "priority": fd.business_priority,
+                "priority": priority_of(fd.severity, app.priority_policy),
                 "rule": fd.rule_id,
                 "cve": kb.safe_cve(fd.cve),
                 "location": fd.location,
@@ -249,6 +250,10 @@ def build(
             "record": _redacted(obs.raw_snapshot if obs else {}),
             "evidence": _redacted(obs.evidence if obs else {}),
             "artifact": {"name": artifact.name, "sha256": artifact.sha256} if artifact else None,
+            # Manual uploads (Spec 0016): the confirmed upload and the page of the original report.
+            "manual": {"upload": run_label(run) if run else None, "report_page": obs.evidence_page}
+            if obs is not None and obs.manual_upload_id is not None
+            else None,
             "run": {
                 "id": run_label(run),
                 "dq_status": run.dq_status,

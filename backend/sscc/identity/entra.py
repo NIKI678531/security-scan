@@ -15,10 +15,12 @@ from sscc.config import Settings
 log = logging.getLogger(__name__)
 
 # App roles that may be used instead of (or alongside) group claims; avoids the groups overage problem.
+# Entra app roles → SSCC roles. The former IT Head / Security Admin app roles map to Admin (ADR 0031 D12).
 APP_ROLES: dict[str, str] = {
     "SSCC.DashboardAdmin": "dashboard_admin",
-    "SSCC.ITHead": "it_head",
-    "SSCC.SecurityAdmin": "security_admin",
+    "SSCC.Admin": "admin",
+    "SSCC.ITHead": "admin",
+    "SSCC.SecurityAdmin": "admin",
 }
 
 

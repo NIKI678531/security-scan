@@ -1,8 +1,9 @@
 """Test harness: isolated SQLite DB + blob dir per test, dev-mode auth, a small v2 world.
 
 World: ``datafabric2`` (onboarded, Owner Daniel Chan) and ``gold-bar`` (onboarded, Owner Priya Nair), each
-with CI / UAT / CD workflows; ``research-flow`` (not onboarded, Owner Daniel Chan). Dev personas carry the
-grantable roles (Dashboard Admin, IT Head, Security Admin); Owners come from application_owners.
+with CI / UAT / CD workflows; ``research-flow`` (not onboarded, Owner Daniel Chan). Dev personas: Dashboard
+Admin (Niki Li) and Admin over all Applications (Kelvin Ng) by role; Admin over selected Applications (Grace
+Ho, scope ``gold-bar``) by an Admin console grant; Owners come from application_owners (Spec 0015).
 """
 
 from __future__ import annotations
@@ -65,6 +66,7 @@ WF = {
 ARTIFACT = {"ci": "scan-results", "uat": "dast-results", "cd": "release-results"}
 DF2_OWNER = DEV_PERSONAS["df2-owner"].oid
 GOLD_OWNER = DEV_PERSONAS["gold-owner"].oid
+SELECTED_ADMIN = DEV_PERSONAS["admin-selected"].oid
 
 
 @pytest.fixture(autouse=True)
@@ -130,14 +132,23 @@ def world(session: Session) -> Session:
     _app(session, "datafabric2", "Datafabric2", DF2_REPO_ID, [DF2_OWNER], True)
     _app(session, "gold-bar", "Gold Bar management system", GOLD_REPO_ID, [GOLD_OWNER], True)
     _app(session, "research-flow", "ResearchFlow", None, [DF2_OWNER], False)
+    session.add(
+        UserRole(
+            person_oid=SELECTED_ADMIN,
+            role="admin",
+            scope_rule="selected",
+            application_ids=["gold-bar"],
+            granted_by="test",
+        )
+    )
     ensure_holidays(session)
     session.commit()
     return session
 
 
-def principal(session: Session, key: str, role: str | None = None) -> Principal:
+def principal(session: Session, key: str) -> Principal:
     p = DEV_PERSONAS[key]
-    return build_principal(session, Identity(p.oid, p.name, p.email, frozenset(p.roles), "dev"), role)
+    return build_principal(session, Identity(p.oid, p.name, p.email, frozenset(p.roles), "dev"))
 
 
 def semgrep(*results: tuple[str, str, int, str]) -> dict[str, Any]:
@@ -209,11 +220,8 @@ def client(world: Session) -> Iterator[TestClient]:
         yield c
 
 
-def as_user(key: str, role: str | None = None) -> dict[str, str]:
-    headers = {"X-SSCC-Dev-User": key, "X-SSCC-Request": "1"}
-    if role:
-        headers["X-SSCC-Role"] = role
-    return headers
+def as_user(key: str) -> dict[str, str]:
+    return {"X-SSCC-Dev-User": key, "X-SSCC-Request": "1"}
 
 
 # ---------------------------------------------------------------- password sign-in (ADR 0029 / Spec 0013)

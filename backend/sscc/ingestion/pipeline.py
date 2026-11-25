@@ -56,7 +56,13 @@ def upsert_run(session: Session, repo: Repository, workflow: Workflow, data: dic
         select(ScanRun).where(ScanRun.repository_id == repo.id, ScanRun.github_run_id == data["id"])
     ).first()
     if run is None:
-        run = ScanRun(repository_id=repo.id, workflow_id=workflow.id, github_run_id=data["id"])
+        run = ScanRun(
+            source="github",
+            application_id=repo.application_id,
+            repository_id=repo.id,
+            workflow_id=workflow.id,
+            github_run_id=data["id"],
+        )
         session.add(run)
     run.repository = repo
     run.workflow = workflow
@@ -117,8 +123,9 @@ class Pipeline:
         if self.github is None:
             raise RuntimeError("GitHub client not configured")
         repo = self.session.get(Repository, repository_id)
-        if repo is None or not repo.active or repo.application.status == "retired":
-            return IngestResult("done", note="repository inactive or retired")
+        if repo is None or not repo.active or not repo.application.is_live:
+            # Retired or removed Applications are no longer collected (Spec 0016 删除应用).
+            return IngestResult("done", note="repository inactive, retired or removed")
         data = self.github.get_run(repo.installation_id, repo.org, repo.name, github_run_id)
         workflow = self.session.scalars(
             select(Workflow).where(
@@ -173,7 +180,7 @@ class Pipeline:
         return IngestResult("done")
 
     def _no_artifacts(self, run: ScanRun) -> IngestResult:
-        assert run.gh_completed_at is not None
+        assert run.gh_completed_at is not None and run.workflow is not None
         contract = evaluate_contract(parse_rules(run.workflow.expected_artifacts), [], run.jobs)
         if run.conclusion in SKIPPED_CONCLUSIONS or (run.jobs is not None and contract.nothing_expected):
             self.mark_not_applicable(run, "no scan output expected: producing jobs skipped by the workflow")
@@ -199,7 +206,7 @@ class Pipeline:
             "scan_run.not_applicable",
             "scan_run",
             run.id,
-            application_id=run.repository.application_id,
+            application_id=run.application_id,
             details={"github_run_id": run.github_run_id, "reason": reason},
         )
         telemetry.emit(
@@ -220,6 +227,7 @@ class Pipeline:
         run.dq_messages = [{"code": "artifact.missing", "level": "error", "message": reason, "file": None}]
         run.raw_record_count = None
         run.imported_observation_count = None
+        assert run.repository is not None  # GitHub runs only
         app = run.repository.application
         audit.record(
             self.session,
@@ -235,13 +243,14 @@ class Pipeline:
             "ingest.missing_artifact",
             scan_run_id=run.id,
             application_id=app.id,
-            workflow=run.workflow.name,
+            workflow=run.workflow.name if run.workflow else None,
             code="artifact.missing",
         )
         self.session.commit()
 
     def store_artifact(self, run: ScanRun, artifact: Artifact, data: bytes, sha: str | None = None) -> None:
         sha = sha or hashlib.sha256(data).hexdigest()
+        assert run.repository is not None and run.github_run_id is not None  # GitHub runs only
         key = artifact_key(run.repository.github_repo_id, run.github_run_id, artifact.github_artifact_id, sha)
         artifact.blob_uri = self.blobstore.put(key, data)
         artifact.sha256 = sha
@@ -253,6 +262,7 @@ class Pipeline:
     def process_run(
         self, run: ScanRun, actor: Principal = SYSTEM, replay_reason: str | None = None
     ) -> DQResult:
+        assert run.repository is not None and run.workflow is not None  # GitHub runs only
         app: Application = run.repository.application
         workflow = run.workflow
         artifacts = list(run.artifacts)
@@ -571,13 +581,14 @@ class Pipeline:
         return rows
 
     def _notify_dq(self, run: ScanRun, app: Application, event: NotificationEvent, reason: str) -> None:
+        workflow = run.workflow.name if run.workflow else "-"
         notify.emit(
             self.session,
             event,
             application=app,
             run=run,
             recipients=notify.platform_recipients(app),
-            subject=f"[SSCC] {event.value.replace('_', ' ').title()}: {app.name} / {run.workflow.name} "
+            subject=f"[SSCC] {event.value.replace('_', ' ').title()}: {app.name} / {workflow} "
             f"#{run.run_number or run.github_run_id}",
             body=f"{reason}\n\nRun: {run.html_url or run.github_run_id}\nThe run is quarantined and is NOT "
             "counted as zero findings. See the Scan Runs page for details.",
@@ -593,6 +604,8 @@ def import_local_run(
     artifacts: dict[str, bytes],
 ) -> ScanRun:
     """Offline import (golden samples, UAT dry runs, demo seed) through the same DQ path."""
+    if not repo.application.is_live:
+        raise ValueError(f"application {repo.application_id} is retired or removed; nothing is imported")
     run = upsert_run(pipeline.session, repo, workflow, run_data)
     for idx, (name, blob) in enumerate(sorted(artifacts.items()), start=1):
         sha = hashlib.sha256(blob).hexdigest()

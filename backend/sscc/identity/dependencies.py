@@ -1,9 +1,9 @@
 """FastAPI dependencies that turn a request into a fully-resolved :class:`Principal`.
 
 Identity comes from the auth mode (Entra bearer token, ``password`` session cookie, dev persona header, or
-the anonymous local mode). Roles, page bundle and Application Scope always come from the database
-(Auth Gateway grants, ``application_owners``) and are resolved on every request (Spec 0010). A disabled
-person (ADR 0029 D7) is refused on every request.
+the anonymous local mode). Role assignments, their permissions and data scopes always come from the database
+(Admin console grants, role permission sets, personal adjustments, ``application_owners``) and are resolved on
+every request (Spec 0015). A disabled person (ADR 0029 D7) is refused on every request.
 """
 
 from __future__ import annotations
@@ -16,26 +16,26 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sscc.audit import service as audit
+from sscc.authorization.policy import admin_console, pages
+from sscc.authorization.roles import build_grants
 from sscc.config import AuthMode, Settings, get_settings
 from sscc.db import get_session
-from sscc.domain import GRANTABLE_ROLES, ROLE_ORDER, ROLE_PAGES, Role
+from sscc.domain import Role
 from sscc.identity.dev import DEV_PERSONAS
 from sscc.identity.entra import APP_ROLES, TokenError, validate_bearer_token
 from sscc.identity.principal import Principal
 from sscc.identity.sessions import find_session
 from sscc.models import (
-    Application,
     ApplicationOwner,
     AuthSession,
     LocalCredential,
     Person,
-    UserAccess,
+    PersonPermissionOverride,
     UserRole,
 )
 from sscc.timeutil import utcnow
 
 DEV_USER_HEADER = "X-SSCC-Dev-User"
-ROLE_HEADER = "X-SSCC-Role"
 CSRF_HEADER = "X-SSCC-Request"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -54,75 +54,32 @@ class AccessNotGranted(Exception):
     """A valid identity without any role or page (ADR 0026 D5)."""
 
 
-def owned_application_ids(session: Session, oid: str) -> set[str]:
-    return set(
-        session.scalars(
-            select(ApplicationOwner.application_id)
-            .join(Application, Application.id == ApplicationOwner.application_id)
-            .where(ApplicationOwner.person_oid == oid, Application.status != "retired")
-        ).all()
-    )
-
-
-def granted_roles(session: Session, oid: str) -> set[str]:
-    return {
-        r
-        for r in session.scalars(
-            select(UserRole.role).where(UserRole.person_oid == oid, UserRole.revoked_at.is_(None))
-        ).all()
-        if r in GRANTABLE_ROLES
-    }
-
-
 def effective_roles(
     session: Session, oid: str, idp_roles: frozenset[str] = frozenset()
 ) -> tuple[set[str], set[str]]:
-    roles = set(idp_roles) | granted_roles(session, oid)
-    owned = owned_application_ids(session, oid)
-    if owned:
-        roles.add(Role.APPLICATION_OWNER)
-    return roles, owned
+    """(role codes held, owned Application IDs) - the Admin console list view."""
+    grants, owned, _ = build_grants(session, oid, idp_roles)
+    return {g.role for g in grants}, set(owned)
 
 
-def build_principal(
-    session: Session, ident: Identity, requested_role: str | None, settings: Settings | None = None
-) -> Principal:
-    roles, owned = effective_roles(session, ident.oid, ident.idp_roles)
-    access = session.get(UserAccess, ident.oid)
-    ordered = [r for r in ROLE_ORDER if r in roles]
-    usable = [r for r in ordered if _pages_for(r, access)]
-    if not usable:
-        raise AccessNotGranted(ident.oid)
-    active = requested_role if requested_role in usable else usable[0]
-    pages = _pages_for(active, access)
-    if active == Role.APPLICATION_OWNER:
-        scope_all, scope = False, frozenset(owned)
-    elif active == Role.DASHBOARD_ADMIN or access is None:
-        scope_all, scope = True, frozenset()
-    else:
-        scope_all, scope = access.scope_all, frozenset(access.application_ids or [])
+def build_principal(session: Session, ident: Identity, settings: Settings | None = None) -> Principal:
+    grants, owned, excluded = build_grants(session, ident.oid, ident.idp_roles)
     row = ident.session_row
-    return Principal(
+    principal = Principal(
         oid=ident.oid,
         name=ident.name,
         email=ident.email,
-        roles=frozenset(usable),
-        active_role=active,
-        scope_all=scope_all,
-        scope=scope,
-        owned=frozenset(owned),
-        pages=pages,
+        grants=grants,
+        excluded=excluded,
+        owned=owned,
         auth_mode=ident.auth_mode,
         session_id=row.id if row else None,
         session_expires_at=row.expires_at if row else None,
     )
-
-
-def _pages_for(role: str, access: UserAccess | None) -> tuple[str, ...]:
-    pages = ROLE_PAGES.get(role, ())
-    if access is None or access.pages is None:
-        return pages
-    return tuple(p for p in pages if p in access.pages)
+    # No role, or roles whose permissions open no page and no Admin console tab: not onboarded (ADR 0031 D3).
+    if not grants or not (pages(principal) or admin_console(principal)):
+        raise AccessNotGranted(ident.oid)
+    return principal
 
 
 def touch_person(session: Session, ident: Identity) -> None:
@@ -148,10 +105,11 @@ def touch_person(session: Session, ident: Identity) -> None:
 
 
 def _adopt_gateway_placeholder(session: Session, person: Person) -> None:
-    """A person added in the Auth Gateway (or by ``sscc-auth``) has a placeholder record until the first SSO
-    sign-in with the same e-mail; that sign-in takes over the placeholder's role grants, page / scope access,
-    Application ownership and account status. The match is on ``people.email`` because the placeholder ID is
-    opaque and survives e-mail changes (Spec 0013); its password is dropped (Entra replaces it, D12)."""
+    """A person added in the Admin console (or by ``sscc-auth``) has a placeholder record until the first SSO
+    sign-in with the same e-mail; that sign-in takes over the placeholder's role grants with their scope,
+    personal adjustments, Application ownership and account status. The match is on ``people.email`` because
+    the placeholder ID is opaque and survives e-mail changes (Spec 0013); its password is dropped (Entra
+    replaces it, D12)."""
     if not person.email:
         return
     placeholder = session.scalars(
@@ -175,20 +133,20 @@ def _adopt_gateway_placeholder(session: Session, person: Person) -> None:
         owner.person_oid = person.entra_oid
     for row in session.scalars(select(AuthSession).where(AuthSession.person_oid == old)):
         row.person_oid = person.entra_oid
-    access = session.get(UserAccess, old)
-    if access is not None:
+    for adj in list(
+        session.scalars(select(PersonPermissionOverride).where(PersonPermissionOverride.person_oid == old))
+    ):
         session.add(
-            UserAccess(
+            PersonPermissionOverride(
                 person_oid=person.entra_oid,
-                pages=access.pages,
-                scope_all=access.scope_all,
-                application_ids=access.application_ids,
-                updated_by=access.updated_by,
-                updated_at=access.updated_at,
-                row_version=access.row_version + 1,
+                role=adj.role,
+                permission=adj.permission,
+                granted=adj.granted,
+                updated_by=adj.updated_by,
+                updated_at=adj.updated_at,
             )
         )
-        session.delete(access)
+        session.delete(adj)
     credential = session.get(LocalCredential, old)
     if credential is not None:
         session.delete(credential)
@@ -292,7 +250,7 @@ def get_principal(
     touch_person(session, ident)
     _refuse_disabled(session, ident)
     try:
-        principal = build_principal(session, ident, request.headers.get(ROLE_HEADER), settings)
+        principal = build_principal(session, ident, settings)
     except AccessNotGranted as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "access_not_granted") from exc
     request.state.principal = principal

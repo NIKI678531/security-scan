@@ -1,4 +1,4 @@
-"""Spec 0013 / ADR 0029: Auth Gateway accounts — add with an initial password, set / reset (shown once, never
+"""Spec 0013 / ADR 0029: Admin console accounts — add with an initial password, set / reset (shown once, never
 returned), e-mail and name changes, disable / enable, guards, optimistic locking and the session rules."""
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sscc.domain import Role
+from sscc.domain import ALL_PERMISSIONS, Role
 from sscc.identity.dependencies import Identity, build_principal, get_principal, touch_person
-from sscc.identity.principal import Principal
-from sscc.models import AuditEvent, AuthAttempt, LocalCredential, Person, UserAccess, UserRole
+from sscc.identity.principal import Grant, Principal
+from sscc.models import AuditEvent, AuthAttempt, LocalCredential, Person, UserRole
 from sscc.timeutil import utcnow
 from tests.conftest import CSRF, PASSWORD, as_user, sign_in, with_password
 
@@ -44,16 +44,15 @@ def add(c: TestClient, account: str, password: str | None = INITIAL) -> Any:
     return c.post("/api/gateway/users", json=body, headers=CSRF)
 
 
-def grant(c: TestClient, oid: str, roles: list[str], access_version: int = 0) -> None:
-    body = {
-        "row_version": access_version,
-        "roles": roles,
-        "pages": None,
-        "scope_all": True,
-        "application_ids": [],
-    }
+def grant(c: TestClient, oid: str, roles: list[str]) -> None:
+    version = next(u for u in c.get("/api/gateway/users").json()["users"] if u["oid"] == oid)["row_version"]
+    body = {"row_version": version, "roles": [{"role": r, "scope_rule": "all"} for r in roles]}
     r = c.put(f"/api/gateway/users/{oid}/access", json=body, headers=CSRF)
     assert r.status_code == 200, r.text
+
+
+def role_codes(user: dict[str, Any]) -> list[str]:
+    return [r["role"] for r in user["roles"]]
 
 
 def actions(world: Session, action: str) -> list[AuditEvent]:
@@ -83,7 +82,7 @@ def test_new_user_signs_in_changes_password_and_admin_sees_the_status(
     pw_app: FastAPI, admin: TestClient
 ) -> None:
     oid = add(admin, "kelvin.wong").json()["oid"]
-    grant(admin, oid, ["it_head"])
+    grant(admin, oid, ["admin"])
     with TestClient(pw_app) as kelvin:
         assert sign_in(kelvin, "kelvin.wong", INITIAL).json()["detail"] == "password_change_required"
         assert sign_in(kelvin, "kelvin.wong", INITIAL, NEW).status_code == 204
@@ -96,7 +95,7 @@ def test_reset_ends_sessions_lifts_the_lock_and_forces_a_new_password(
     pw_app: FastAPI, admin: TestClient, world: Session
 ) -> None:
     oid = add(admin, "kelvin.wong").json()["oid"]
-    grant(admin, oid, ["it_head"])
+    grant(admin, oid, ["admin"])
     with TestClient(pw_app) as kelvin:
         assert sign_in(kelvin, "kelvin.wong", INITIAL, NEW).status_code == 204
         for _ in range(5):
@@ -144,7 +143,7 @@ def test_email_change_moves_the_sign_in_and_ends_sessions(
     pw_app: FastAPI, admin: TestClient, world: Session
 ) -> None:
     oid = add(admin, "kelvin.wong").json()["oid"]
-    grant(admin, oid, ["it_head"])
+    grant(admin, oid, ["admin"])
     with TestClient(pw_app) as kelvin:
         assert sign_in(kelvin, "kelvin.wong", INITIAL, NEW).status_code == 204
         user = user_of(admin, "kelvin.wong@csopasset.com")
@@ -187,7 +186,7 @@ def test_disable_keeps_access_and_enable_restores_it(
     pw_app: FastAPI, admin: TestClient, world: Session
 ) -> None:
     oid = add(admin, "kelvin.wong").json()["oid"]
-    grant(admin, oid, ["security_admin"])
+    grant(admin, oid, ["admin"])
     with TestClient(pw_app) as kelvin:
         assert sign_in(kelvin, "kelvin.wong", INITIAL, NEW).status_code == 204
         version = user_of(admin, "kelvin.wong@csopasset.com")["row_version"]
@@ -195,7 +194,7 @@ def test_disable_keeps_access_and_enable_restores_it(
             f"/api/gateway/users/{oid}/status", json={"row_version": version, "enabled": False}, headers=CSRF
         )
         assert r.status_code == 200 and r.json()["status"] == "disabled"
-        assert r.json()["disabled_by"] == "Niki Li" and r.json()["granted_roles"] == ["security_admin"]
+        assert r.json()["disabled_by"] == "Niki Li" and role_codes(r.json()) == ["admin"]
         assert kelvin.get("/api/me").json() == {"detail": "account_disabled"}
         refused = sign_in(kelvin, "kelvin.wong", NEW)
         assert refused.status_code == 403 and refused.json()["detail"] == "account_disabled"
@@ -206,7 +205,7 @@ def test_disable_keeps_access_and_enable_restores_it(
     assert back.status_code == 200 and back.json()["status"] == "active"
     with TestClient(pw_app) as kelvin:
         assert sign_in(kelvin, "kelvin.wong", NEW).status_code == 204
-        assert kelvin.get("/api/me").json()["active_role"] == "security_admin"
+        assert role_codes(kelvin.get("/api/me").json()) == ["admin"]
     assert [e.action for e in actions(world, "access.user_disabled")] == ["access.user_disabled"]
     assert [e.action for e in actions(world, "access.user_enabled")] == ["access.user_enabled"]
 
@@ -223,10 +222,7 @@ def test_admin_guards(pw_app: FastAPI, admin: TestClient, world: Session) -> Non
     outsider = Principal(
         oid="gateway:ops",
         name="Ops",
-        roles=frozenset({Role.DASHBOARD_ADMIN}),
-        active_role=Role.DASHBOARD_ADMIN,
-        scope_all=True,
-        pages=("overview",),
+        grants=(Grant(Role.DASHBOARD_ADMIN, frozenset(ALL_PERMISSIONS), scope_all=True),),
         auth_mode="password",
     )
     pw_app.dependency_overrides[get_principal] = lambda: outsider
@@ -238,13 +234,7 @@ def test_admin_guards(pw_app: FastAPI, admin: TestClient, world: Session) -> Non
                 headers=CSRF,
             )
             assert r.status_code == 422 and r.json()["detail"] == "last_admin"
-            body = {
-                "row_version": 0,
-                "roles": ["it_head"],
-                "pages": None,
-                "scope_all": True,
-                "application_ids": [],
-            }
+            body = {"row_version": me["row_version"], "roles": [{"role": "admin"}]}
             r = ops.put(f"/api/gateway/users/{me['oid']}/access", json=body, headers=CSRF)
             assert r.status_code == 422 and r.json()["detail"] == "last_admin"
     finally:
@@ -268,7 +258,7 @@ def test_second_admin_can_disable_the_first(
 
 
 def test_account_endpoints_are_dashboard_admin_only(client: TestClient) -> None:
-    h = as_user("it-head")
+    h = as_user("admin")
     assert client.get("/api/gateway/users", headers=h).status_code == 403
     assert client.post("/api/gateway/users", json={"account": "a.b"}, headers=h).status_code == 403
     oid = "00000000-0000-4000-8000-00000000a001"
@@ -305,26 +295,21 @@ def test_sso_sign_in_after_an_email_change_binds_by_email(client: TestClient, wo
     h = as_user("dashboard-admin")
     oid = client.post("/api/gateway/users", json={"account": "alice.chan"}, headers=h).json()["oid"]
     body = {
-        "row_version": 0,
-        "roles": ["security_admin"],
-        "pages": None,
-        "scope_all": True,
-        "application_ids": [],
+        "row_version": 1,
+        "roles": [{"role": "admin", "scope_rule": "selected", "application_ids": ["gold-bar"]}],
     }
     assert client.put(f"/api/gateway/users/{oid}/access", json=body, headers=h).status_code == 200
     patch = client.patch(
-        f"/api/gateway/users/{oid}", json={"row_version": 1, "email": "alice.wong"}, headers=h
+        f"/api/gateway/users/{oid}", json={"row_version": 2, "email": "alice.wong"}, headers=h
     )
     assert patch.status_code == 200
     ident = Identity("entra-oid-alice", "Alice Wong", "Alice.Wong@csopasset.com", frozenset(), "entra")
     touch_person(world, ident)
-    assert build_principal(world, ident, None).active_role == "security_admin"
+    taken_over = build_principal(world, ident)
+    assert taken_over.roles == ("admin",) and taken_over.visible_applications() == frozenset({"gold-bar"})
     assert world.get(Person, oid) is None
-    assert (
-        world.scalars(select(UserRole).where(UserRole.person_oid == "entra-oid-alice")).one().role
-        == "security_admin"
-    )
-    assert world.get(UserAccess, "entra-oid-alice") is not None
+    row = world.scalars(select(UserRole).where(UserRole.person_oid == "entra-oid-alice")).one()
+    assert row.role == "admin" and row.scope_rule == "selected" and row.application_ids == ["gold-bar"]
 
 
 def test_gateway_responses_and_audit_never_carry_passwords(admin: TestClient, world: Session) -> None:
@@ -350,7 +335,7 @@ def test_mixed_case_registry_email_can_sign_in(pw_app: FastAPI, admin: TestClien
         "/api/gateway/users/reg-daniel/password", json={"row_version": 0, "password": INITIAL}, headers=CSRF
     )
     assert r.status_code == 200
-    grant(admin, "reg-daniel", ["security_admin"])
+    grant(admin, "reg-daniel", ["admin"])
     with TestClient(pw_app) as daniel:
         assert sign_in(daniel, "daniel.chan", INITIAL).json()["detail"] == "password_change_required"
 

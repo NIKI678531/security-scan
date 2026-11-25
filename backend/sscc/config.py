@@ -43,8 +43,11 @@ class Settings(BaseSettings):
     entra_api_audience: str = ""  # e.g. api://sscc-api or the API app registration client ID
     entra_spa_client_id: str = ""  # surfaced to the SPA via /api/config
     entra_authority_host: str = "https://login.microsoftonline.com"
-    # Entra group object IDs mapped to global roles (comma separated to allow several groups).
+    # Entra group object IDs mapped to roles (comma separated to allow several groups). The former IT Head /
+    # Security Admin groups map to Admin (ADR 0031 D12); their scope is ``all`` unless set in the Admin
+    # console.
     group_dashboard_admin: str = ""
+    group_admin: str = ""
     group_it_head: str = ""
     group_security_admin: str = ""
 
@@ -93,6 +96,12 @@ class Settings(BaseSettings):
     archive_max_ratio: int = 200
     job_max_attempts: int = 6
 
+    # --- Manual upload (Spec 0016) ---
+    upload_max_mb: int = Field(default=50, ge=1, le=500)
+    # AI extraction of PDF / Word reports stays off until PRD §14.2 D8 is approved (threat-model sign-off).
+    pdf_ai_extraction: Literal["off"] = "off"
+    pdf_ai_service: str = ""
+
     # --- Local single-node mode (ADR-0010) ---
     backup_dir: str = "./backups"
     backup_keep: int = 30
@@ -104,6 +113,19 @@ class Settings(BaseSettings):
     security_teams_webhook_url: SecretStr = SecretStr("")
     email_sender: str = ""  # mailbox used with Microsoft Graph sendMail (managed identity)
     sla_due_soon_days: int = 3
+    # Overdue for this many HK business days and still To do: remind the Admins whose scope covers the
+    # Application (Spec 0015 §通知; the Owners are reminded on the overdue day).
+    escalation_step_business_days: int = Field(default=3, ge=1, le=60)
+
+    @field_validator("pdf_ai_extraction", mode="before")
+    @classmethod
+    def _ai_extraction_not_approved(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip().lower() not in ("", "off"):
+            raise ValueError(
+                "SSCC_PDF_AI_EXTRACTION can only be off: AI extraction of PDF / Word reports needs the"
+                " approval of PRD §14.2 D8 and the threat-model sign-off (Spec 0016 ticket 7)"
+            )
+        return "off"
 
     @field_validator("auth_mode", mode="before")
     @classmethod
@@ -135,15 +157,14 @@ class Settings(BaseSettings):
         return self
 
     def role_groups(self) -> dict[str, set[str]]:
-        """Entra group object IDs mapped to the three grantable roles."""
+        """Entra group object IDs mapped to the two grantable roles."""
 
         def split(value: str) -> set[str]:
             return {g.strip() for g in value.split(",") if g.strip()}
 
         return {
             "dashboard_admin": split(self.group_dashboard_admin),
-            "it_head": split(self.group_it_head),
-            "security_admin": split(self.group_security_admin),
+            "admin": split(self.group_admin) | split(self.group_it_head) | split(self.group_security_admin),
         }
 
     @property

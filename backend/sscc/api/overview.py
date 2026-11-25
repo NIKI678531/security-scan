@@ -1,5 +1,6 @@
-"""Overview (Spec 0010 §Overview, Spec 0011 §Overview): KPI band, Application risk trend, Application list,
-AI risk summary, hotspots and run anomalies. No Run health table and no CI / CD / UAT Pipeline status here."""
+"""Overview (Spec 0010 §Overview, Spec 0011 §Overview, Spec 0014): KPI band, Application risk trend,
+Application list (ordered by importance by default), AI risk summary, hotspots and run anomalies. No
+remediation board, no Run health table and no CI / CD / UAT Pipeline status here."""
 
 from __future__ import annotations
 
@@ -18,12 +19,12 @@ from sscc.analytics.runs import anomalies
 from sscc.api.deps import calendar, language, today
 from sscc.authorization.policy import Cap, require_page
 from sscc.db import get_session
-from sscc.domain import DQ_OK
+from sscc.domain import DQ_OK, IMPORTANCE_RANK
 from sscc.findings.query import app_header
 from sscc.findings.sla import BusinessCalendar
 from sscc.identity.dependencies import get_principal
 from sscc.identity.principal import Principal
-from sscc.models import Repository, ScanRun
+from sscc.models import ScanRun
 from sscc.timeutil import HKT, utcnow
 
 router = APIRouter(prefix="/api/overview", tags=["overview"])
@@ -44,8 +45,34 @@ def kpi_block(
     return current
 
 
+APP_SORTS = ("importance", "risk", "todo", "rate", "name")
+
+
+def _app_sort_key(sort: str) -> Any:
+    """Overview Application list order (Spec 0014): importance (default, then risk), risk, most To do, lowest
+    remediation rate, name. Not-onboarded Applications always come last."""
+
+    def key(row: dict[str, Any]) -> tuple[Any, ...]:
+        m = row["metrics"]
+        name = row["name"].lower()
+        if m is None:
+            return (1, name)
+        if sort == "name":
+            return (0, name)
+        if sort == "todo":
+            return (0, -m["to_do"], -row["score"], name)
+        if sort == "rate":
+            rate = m["remediation_rate"]["rate"]
+            return (0, rate if rate is not None else 2.0, -row["score"], name)
+        if sort == "risk":
+            return (0, -row["score"], -m["to_do"], name)
+        return (0, IMPORTANCE_RANK.get(row["importance"], 9), -row["score"], -m["to_do"], name)
+
+    return key
+
+
 def application_rows(
-    ds: data.Dataset, rng: DateRange, cal: BusinessCalendar, day: date
+    ds: data.Dataset, rng: DateRange, cal: BusinessCalendar, day: date, sort: str = "importance"
 ) -> list[dict[str, Any]]:
     rows = []
     for app in ds.apps:
@@ -62,6 +89,12 @@ def application_rows(
             "to_do": k.to_do,
             "done_in_period": k.done,
             "remediation_rate": {"done": k.done, "denominator": k.denominator, "rate": k.rate},
+            "remediation_time_per_owner": {
+                "total_days": k.total_days,
+                "owners": k.owners,
+                "per_owner_days": k.per_owner_days,
+                "done": k.done,
+            },
             "critical": k.by_severity["critical"],
             "high": k.by_severity["high"],
             "medium": k.by_severity["medium"],
@@ -72,6 +105,7 @@ def application_rows(
         row["has_overdue"] = kb_.overdue > 0
         row["score"] = risk_score(base, day)
         rows.append(row)
+    rows.sort(key=_app_sort_key(sort))
     return rows
 
 
@@ -79,6 +113,7 @@ def application_rows(
 def overview(
     flt: PageFilter = Depends(page_filter),
     hs_dim: str = Query("rule"),
+    app_sort: str = Query("importance"),
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
     lang: str = Depends(language),
@@ -88,7 +123,9 @@ def overview(
     require_page(principal, Cap.VIEW_OVERVIEW)
     if hs_dim not in HOTSPOT_DIMS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"hs_dim must be one of {HOTSPOT_DIMS}")
-    ds = data.load(session, principal, flt)
+    if app_sort not in APP_SORTS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"app_sort must be one of {APP_SORTS}")
+    ds = data.load(session, principal, flt, permission=Cap.VIEW_OVERVIEW)
     rng = flt.range(day)
     anoms = anomalies(session, ds.apps)
     now = utcnow()
@@ -96,7 +133,7 @@ def overview(
         "filters": flt.as_dict(),
         "data_updated_at": now,
         "kpis": kpi_block(ds.facts, rng, cal, day, bool(ds.onboarded)),
-        "applications": application_rows(ds, rng, cal, day),
+        "applications": application_rows(ds, rng, cal, day, app_sort),
         "ai_summary": insights.ai_overview(ds, rng, anoms, lang, day, cal, now),
         "hotspots": insights.hotspot_card(ds, hs_dim, lang, day, flt.state),
         "run_anomalies": insights.anomalies_card(anoms, lang),
@@ -131,14 +168,14 @@ def _valid_run_days(
     if not app_ids:
         return set(), set()
     rows = session.execute(
-        select(Repository.application_id, ScanRun.gh_completed_at, ScanRun.dq_status)
-        .join(Repository, Repository.id == ScanRun.repository_id)
-        .where(Repository.application_id.in_(app_ids), ScanRun.gh_completed_at.is_not(None))
+        select(ScanRun.application_id, ScanRun.gh_completed_at, ScanRun.dq_status).where(
+            ScanRun.application_id.in_(app_ids), ScanRun.gh_completed_at.is_not(None)
+        )
     ).all()
     any_days: set[tuple[str, date]] = set()
     ok_days: set[tuple[str, date]] = set()
     for app_id, completed_at, dq_status in rows:
-        if completed_at is None:
+        if completed_at is None or app_id is None:
             continue
         d = completed_at.astimezone(HKT).date()
         any_days.add((app_id, d))
@@ -162,7 +199,7 @@ def risk_series(
     if range_key not in RANGES or metric not in METRICS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid range or metric")
     wanted = {s for s in severities.split(",") if s in ("critical", "high", "medium", "low")}
-    ds = data.load(session, principal, flt)
+    ds = data.load(session, principal, flt, permission=Cap.VIEW_OVERVIEW)
     periods = periods_for(range_key, day)
     ids = [a.id for a in ds.onboarded]
     any_days, ok_days = _valid_run_days(session, ids)

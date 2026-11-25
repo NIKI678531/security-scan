@@ -61,6 +61,12 @@ class PreparedRecord:
     obs: CanonicalObservation
     identity: Identity
     file: FileResult
+    # Manual uploads (Spec 0016): the Asset Scope comes from each record's location, not from the Run.
+    manual: bool = False
+    repository_id: int | None = None
+    environment_id: int | None = None
+    manual_upload_id: int | None = None
+    evidence_page: int | None = None
 
 
 @dataclass
@@ -101,6 +107,7 @@ class Engine:
     def prepare(run: ScanRun, app: Application, files: list[FileResult]) -> PreparedRun:
         records: list[PreparedRecord] = []
         series: set[tuple[str, str, str]] = set()
+        assert run.repository is not None  # GitHub runs only
         repo_id = run.repository.github_repo_id
         for f in files:
             if f.outcome is None:
@@ -170,6 +177,35 @@ class Engine:
                 stats.snapshots += 1
                 self._merge(stats.projection, result)
             self._notify_transitions(app, stats.projection)
+        return stats
+
+    def apply_manual(
+        self,
+        run: ScanRun,
+        app: Application,
+        series: ScanSeries,
+        records: list[PreparedRecord],
+        parse_row: ArtifactParse,
+        observed_at: datetime,
+        snapshot_at: datetime,
+    ) -> ApplyStats:
+        """A confirmed manual upload: every record observed now (SLA from confirmation), then one complete
+        snapshot of its manual series ordered at ``snapshot_at`` (test completion order, Spec 0016)."""
+        stats = ApplyStats()
+        for rec in records:
+            self._apply_one(run, app, rec, parse_row, series, observed_at, False, stats)
+        present = present_finding_ids(self.session, series.id, run.id)
+        result = self.projector.apply_snapshot(
+            series,
+            run,
+            snapshot_at,
+            present,
+            sorted({f.sha256 for f in [r.file for r in records] if f.sha256}),
+            frozenset(stats.created_ids),
+        )
+        stats.snapshots += 1
+        self._merge(stats.projection, result)
+        self._notify_transitions(app, stats.projection)
         return stats
 
     @staticmethod
@@ -293,9 +329,13 @@ class Engine:
                 parameter=obs.parameter,
                 evidence=obs.evidence,
                 raw_snapshot=obs.raw_snapshot,
+                manual_upload_id=rec.manual_upload_id,
+                evidence_page=rec.evidence_page,
                 observed_at=observed_at,
                 is_preliminary=preliminary,
-                environment_id=run.environment_id if obs.finding_type == FindingType.DAST else None,
+                environment_id=rec.environment_id
+                if rec.manual
+                else (run.environment_id if obs.finding_type == FindingType.DAST else None),
             )
         )
         self.session.flush()
@@ -314,8 +354,10 @@ class Engine:
         if finding is None:
             finding = Finding(
                 application_id=app.id,
-                repository_id=run.repository_id,
-                environment_id=run.environment_id if obs.finding_type == FindingType.DAST else None,
+                repository_id=rec.repository_id if rec.manual else run.repository_id,
+                environment_id=rec.environment_id
+                if rec.manual
+                else (run.environment_id if obs.finding_type == FindingType.DAST else None),
                 asset_scope_key=ident.asset_scope_key,
                 fingerprint=ident.fingerprint,
                 canonical_rule=ident.rule[:500],
@@ -339,7 +381,7 @@ class Engine:
                 fixed_version=obs.fixed_version,
                 ecosystem=obs.ecosystem,
                 endpoint=obs.endpoint,
-                pipeline=run.workflow.pipeline,
+                pipeline=run.workflow.pipeline if run.workflow else "manual",
                 severity=severity,
                 state="to_do",
                 cycle_no=1,
@@ -359,7 +401,11 @@ class Engine:
                 "finding",
                 finding.id,
                 application_id=app.id,
-                details={"run": run.github_run_id, "fingerprint": ident.fingerprint, "severity": severity},
+                details={
+                    "run": run.github_run_id if not run.is_manual else run.manual_key,
+                    "fingerprint": ident.fingerprint,
+                    "severity": severity,
+                },
             )
             if severity in (Severity.CRITICAL, Severity.HIGH):
                 notify.notify_finding(
@@ -379,6 +425,7 @@ class Engine:
         stats.touched_findings.add(finding.id)
         stats.updated += 1
         finding.observation_count += 1
+        finding.withdrawn_at = None  # observed again: no longer only from a voided upload
         if observed_at < finding.first_seen_at:
             finding.first_seen_at = observed_at  # historical backfill
         if observed_at >= finding.last_seen_at:

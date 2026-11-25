@@ -18,6 +18,17 @@ class OwnerValidationError(ValueError):
     pass
 
 
+class OwnershipConflict(ValueError):
+    """A per-person ownership change would give an Application a third Owner or none (Spec 0015)."""
+
+    def __init__(self, code: str, app: Application) -> None:
+        super().__init__(code)
+        self.code = code
+        self.application_id = app.id
+        self.application_name = app.name
+        self.owners = [o.person.display_name for o in app.owners]
+
+
 def validate_owner_oids(session: Session, owner_oids: list[str]) -> list[Person]:
     if not MIN_OWNERS <= len(owner_oids) <= MAX_OWNERS:
         raise OwnerValidationError(f"An application needs {MIN_OWNERS} or {MAX_OWNERS} owners")
@@ -92,3 +103,42 @@ def upsert_person(
             person.email = email
     session.flush()
     return person
+
+
+def set_person_ownership(
+    session: Session, actor: Principal, person: Person, application_ids: list[str], *, source: str
+) -> list[str]:
+    """Make ``person`` an Owner of exactly ``application_ids`` (live Applications), writing the same
+    ``application_owners`` data as the per-Application editor. Validates every Application before writing
+    anything: ``owners_full`` / ``owners_empty`` raise :class:`OwnershipConflict`. Returns changed IDs."""
+    wanted = list(dict.fromkeys(application_ids))
+    apps = {
+        a.id: a
+        for a in session.scalars(
+            select(Application).where(Application.status != "retired", Application.removed_at.is_(None))
+        )
+    }
+    if any(a not in apps for a in wanted):
+        raise KeyError("unknown application")
+    current = [a for a in apps.values() if any(o.person_oid == person.entra_oid for o in a.owners)]
+    plan: list[tuple[Application, list[str]]] = []
+    for app in current:
+        if app.id not in wanted:
+            remaining = [o.person_oid for o in app.owners if o.person_oid != person.entra_oid]
+            if len(remaining) < MIN_OWNERS:
+                raise OwnershipConflict("owners_empty", app)
+            plan.append((app, remaining))
+    held = {a.id for a in current}
+    for app_id in wanted:
+        if app_id in held:
+            continue
+        app = apps[app_id]
+        owners = [o.person_oid for o in app.owners]
+        if len(owners) >= MAX_OWNERS:
+            raise OwnershipConflict("owners_full", app)
+        plan.append((app, [*owners, person.entra_oid]))
+    changed: list[str] = []
+    for app, owner_oids in sorted(plan, key=lambda item: item[0].name):
+        if set_owners(session, actor, app, owner_oids, source=source, details={"person": person.entra_oid}):
+            changed.append(app.id)
+    return changed

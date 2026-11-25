@@ -1,6 +1,8 @@
-"""Auth Gateway (Spec 0010 §角色与权限, Spec 0012 「添加用户」, Spec 0013 账号与密码): Dashboard Admin manages
-roles, page bundles, Application Scope and accounts (initial password, e-mail / name, disabled). Application
-Owner comes from application_owners and is shown read-only. No endpoint returns a password or its hash."""
+"""Admin console › 人员 / 角色与权限 (Spec 0015, Spec 0012 「添加用户」, Spec 0013 账号与密码): a Dashboard
+Admin manages accounts (initial password, e-mail / name, disabled), role assignments with their data scope,
+the Applications a person owns (the same application_owners data as the per-Application editor), personal
+permission adjustments and the role defaults. Saved at once, no reason, audited with before / after values. No
+endpoint returns a password or its hash."""
 
 from __future__ import annotations
 
@@ -15,9 +17,25 @@ from sqlalchemy.orm import Session
 
 from sscc.audit import service as audit
 from sscc.authorization.policy import Cap, require
+from sscc.authorization.roles import (
+    Adjustments,
+    active_grants,
+    adjustments_of,
+    normalise_role,
+    owned_application_ids,
+    role_defaults,
+)
 from sscc.config import AuthMode, Settings, get_settings
 from sscc.db import get_session
-from sscc.domain import BUSINESS_PAGES, GRANTABLE_ROLES, ROLE_PAGES, Role
+from sscc.domain import (
+    ALL_PERMISSIONS,
+    CONFIGURABLE_ROLES,
+    GRANTABLE_ROLES,
+    LEGACY_ADMIN_ROLES,
+    Role,
+    ScopeRule,
+    locked_for,
+)
 from sscc.identity.accounts import AccountError, name_from_email, parse_account
 from sscc.identity.credentials import (
     INITIAL,
@@ -29,10 +47,20 @@ from sscc.identity.credentials import (
     revoke_sessions,
     set_password,
 )
-from sscc.identity.dependencies import effective_roles, get_principal
+from sscc.identity.dependencies import get_principal
 from sscc.identity.passwords import check_password
 from sscc.identity.principal import Principal
-from sscc.models import Application, AuthSession, LocalCredential, Person, UserAccess, UserRole
+from sscc.models import (
+    Application,
+    ApplicationOwner,
+    AuthSession,
+    LocalCredential,
+    Person,
+    PersonPermissionOverride,
+    RolePermissionSet,
+    UserRole,
+)
+from sscc.ownership.service import OwnershipConflict, set_person_ownership
 from sscc.timeutil import utcnow
 
 router = APIRouter(prefix="/api/gateway", tags=["gateway"])
@@ -44,12 +72,34 @@ class AddUser(BaseModel):
     password: str | None = Field(default=None, max_length=256)
 
 
-class AccessChange(BaseModel):
-    row_version: int = 0
-    roles: list[str] = Field(max_length=4)
-    pages: list[str] | None = None
-    scope_all: bool = True
+class RoleAssignment(BaseModel):
+    role: str = Field(max_length=30)
+    scope_rule: str = Field(default=ScopeRule.ALL, max_length=20)
     application_ids: list[str] = Field(default_factory=list, max_length=500)
+
+
+class AccessChange(BaseModel):
+    """Roles granted in the Admin console and the Applications this person owns (Spec 0015 · 人员)."""
+
+    row_version: int
+    roles: list[RoleAssignment] = Field(max_length=4)
+    owned_application_ids: list[str] | None = Field(default=None, max_length=500)
+
+
+class Adjustment(BaseModel):
+    role: str = Field(max_length=30)
+    permission: str = Field(max_length=50)
+    granted: bool
+
+
+class PermissionsChange(BaseModel):
+    row_version: int
+    adjustments: list[Adjustment] = Field(max_length=100)
+
+
+class RolePermissions(BaseModel):
+    row_version: int
+    permissions: list[str] = Field(max_length=50)
 
 
 class PasswordSet(BaseModel):
@@ -68,40 +118,58 @@ class StatusChange(BaseModel):
     enabled: bool
 
 
+def _assignments(session: Session, oid: str) -> list[dict[str, Any]]:
+    """Granted roles (Dashboard Admin / Admin) with their data scope, in role order."""
+    out: dict[str, dict[str, Any]] = {}
+    for row in active_grants(session, oid):
+        role = normalise_role(row.role)
+        if role is None or role in out:
+            continue
+        selected = role == Role.ADMIN and row.scope_rule == ScopeRule.SELECTED
+        out[role] = {
+            "role": role,
+            "scope_rule": ScopeRule.SELECTED if selected else ScopeRule.ALL,
+            "application_ids": sorted(row.application_ids or []) if selected else [],
+        }
+    return [out[r] for r in GRANTABLE_ROLES if r in out]
+
+
+def _held_roles(session: Session, oid: str, owned: set[str], adjustments: Adjustments) -> list[str]:
+    """Configurable roles this person holds or once held - the only ones that take personal adjustments."""
+    once = {
+        normalise_role(r) for r in session.scalars(select(UserRole.role).where(UserRole.person_oid == oid))
+    }
+    held: list[str] = [Role.ADMIN] if Role.ADMIN in once else []
+    if owned or Role.APPLICATION_OWNER in adjustments:
+        held.append(Role.APPLICATION_OWNER)
+    return held
+
+
 def _user(
     session: Session,
     person: Person,
     credentials: dict[str, LocalCredential] | None = None,
     last_sign_ins: dict[str, datetime | None] | None = None,
 ) -> dict[str, Any]:
-    """One Auth Gateway row. List callers pass preloaded credentials / last sign-ins (no per-row queries)."""
-    roles, owned = effective_roles(session, person.entra_oid)
-    access = session.get(UserAccess, person.entra_oid)
-    grants = sorted(
-        r
-        for r in session.scalars(
-            select(UserRole.role).where(
-                UserRole.person_oid == person.entra_oid, UserRole.revoked_at.is_(None)
-            )
-        ).all()
-        if r in GRANTABLE_ROLES
-    )
+    """One Admin console row. List callers pass preloaded credentials / last sign-ins (no per-row queries)."""
     oid = person.entra_oid
+    roles = _assignments(session, oid)
+    owned = owned_application_ids(session, oid)
+    adjustments = adjustments_of(session, oid)
+    current = {r["role"] for r in roles} | ({Role.APPLICATION_OWNER} if owned else set())
     cred = credentials.get(oid) if credentials is not None else session.get(LocalCredential, oid)
     last = last_sign_ins.get(oid) if last_sign_ins is not None else last_sign_in(session, oid)
     return {
-        "oid": person.entra_oid,
+        "oid": oid,
         "name": person.display_name,
         "email": person.email,
         "source": person.source,
-        "roles": sorted(roles),
-        "granted_roles": grants,
-        "owned_applications": sorted(owned),
-        "pages": access.pages if access and access.pages is not None else None,
-        "scope_all": access.scope_all if access else True,
-        "application_ids": list(access.application_ids or []) if access else [],
-        "access_row_version": access.row_version if access else 0,
-        "no_role": not roles,
+        "roles": roles,
+        "owned_application_ids": sorted(owned),
+        "adjustments": adjustments,
+        "has_adjustments": any(adjustments.get(r) for r in current),
+        "adjustable_roles": _held_roles(session, oid, owned, adjustments),
+        "no_role": not current,
         "status": "disabled" if person.disabled_at else "active",
         "disabled_at": person.disabled_at,
         "disabled_by": person.disabled_by,
@@ -136,6 +204,11 @@ def _email_taken(session: Session, email: str, other_than: str | None = None) ->
     return session.scalars(stmt).first() is not None
 
 
+def _unprocessable(code: str, **extra: Any) -> HTTPException:
+    """422 with a code; Owner conflicts also name the Application and its current Owners."""
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": code, **extra} if extra else code)
+
+
 def _guard_last_admin(session: Session, settings: Settings, oid: str) -> None:
     """ADR 0029 D14: keep one enabled Dashboard Admin. Only enforced in ``password`` mode, where grants are
     the sole source of the role (Entra app roles / dev personas can hold it elsewhere)."""
@@ -156,9 +229,9 @@ def _ensure_admin_left(session: Session, settings: Settings) -> None:
 
 
 def _claim_version(session: Session, person: Person, expected: int) -> None:
-    """Optimistic lock for account edits (iron rule 6) as one conditional UPDATE: of two concurrent edits on
+    """Optimistic lock for person edits (iron rule 6) as one conditional UPDATE: of two concurrent edits on
     the same version only one matches. ``people.row_version`` is not a ``version_id_col`` because sign-ins
-    refresh ``last_seen_at`` and must not invalidate an open Auth Gateway form."""
+    refresh ``last_seen_at`` and must not invalidate an open Admin console form."""
     result = session.execute(
         update(Person)
         .where(Person.entra_oid == person.entra_oid, Person.row_version == expected)
@@ -166,6 +239,15 @@ def _claim_version(session: Session, person: Person, expected: int) -> None:
     )
     if not isinstance(result, CursorResult) or result.rowcount != 1:
         raise HTTPException(status.HTTP_409_CONFLICT, "row_version_conflict")
+
+
+def _catalogue(session: Session) -> dict[str, Any]:
+    defaults = role_defaults(session)
+    return {
+        "permissions": list(ALL_PERMISSIONS),
+        "role_defaults": {r: sorted(defaults[r]) for r in CONFIGURABLE_ROLES},
+        "locked": {r: sorted(locked_for(r)) for r in CONFIGURABLE_ROLES},
+    }
 
 
 @router.get("/users")
@@ -189,7 +271,9 @@ def list_users(
         .all()
     )
     apps = session.scalars(
-        select(Application).where(Application.status != "retired").order_by(Application.name)
+        select(Application)
+        .where(Application.status != "retired", Application.removed_at.is_(None))
+        .order_by(Application.name)
     ).all()
     return {
         "users": [_user(session, p, credentials, last_sign_ins) for p in people],
@@ -199,12 +283,12 @@ def list_users(
                 "name": a.name,
                 "onboarding_status": a.onboarding_status,
                 "onboarded_at": a.onboarded_at,
+                "owners": [{"oid": o.person_oid, "name": o.person.display_name} for o in a.owners],
             }
             for a in apps
         ],
-        "roles": list(GRANTABLE_ROLES) + [Role.APPLICATION_OWNER],
-        "pages": list(BUSINESS_PAGES),
-        "role_pages": {k: list(v) for k, v in ROLE_PAGES.items()},
+        "roles": [*GRANTABLE_ROLES, Role.APPLICATION_OWNER],
+        **_catalogue(session),
     }
 
 
@@ -367,7 +451,7 @@ def change_status(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    """Disable / enable an account (ADR 0029 D7, D14). Grants, pages, Scope and ownership are kept."""
+    """Disable / enable an account (ADR 0029 D7, D14). Grants, scope, adjustments and ownership are kept."""
     require(principal, Cap.MANAGE_ACCESS)
     person = _person(session, oid)
     if body.row_version != person.row_version:
@@ -392,6 +476,73 @@ def change_status(
     return _user(session, person)
 
 
+# --------------------------------------------------------------------------- roles, scope and ownership
+
+
+def _validated_roles(session: Session, body: AccessChange) -> dict[str, tuple[str, list[str]]]:
+    live = set(
+        session.scalars(
+            select(Application.id).where(Application.status != "retired", Application.removed_at.is_(None))
+        ).all()
+    )
+    out: dict[str, tuple[str, list[str]]] = {}
+    for item in body.roles:
+        if item.role == Role.APPLICATION_OWNER:
+            continue  # derived from owned_application_ids (ADR 0014)
+        if item.role not in GRANTABLE_ROLES:
+            raise _unprocessable("unknown_role")
+        if item.role == Role.DASHBOARD_ADMIN:
+            if item.scope_rule != ScopeRule.ALL:
+                raise _unprocessable("scope_rule_invalid")
+            out[item.role] = (ScopeRule.ALL, [])
+            continue
+        if item.scope_rule not in (ScopeRule.ALL, ScopeRule.SELECTED):
+            raise _unprocessable("scope_rule_invalid")
+        ids = sorted(set(item.application_ids)) if item.scope_rule == ScopeRule.SELECTED else []
+        if item.scope_rule == ScopeRule.SELECTED and not ids:
+            raise _unprocessable("selected_requires_applications")
+        if any(a not in live for a in ids):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown application")
+        out[item.role] = (item.scope_rule, ids)
+    return out
+
+
+def _access_state(session: Session, oid: str) -> dict[str, Any]:
+    return {
+        "roles": _assignments(session, oid),
+        "owned_application_ids": sorted(owned_application_ids(session, oid)),
+    }
+
+
+def _apply_roles(
+    session: Session, principal: Principal, oid: str, wanted: dict[str, tuple[str, list[str]]]
+) -> None:
+    now = utcnow()
+    kept: set[str] = set()
+    for row in active_grants(session, oid):
+        role = normalise_role(row.role)
+        if role is not None and role == row.role and role in wanted and role not in kept:
+            kept.add(role)
+            rule, ids = wanted[role]
+            if (row.scope_rule, sorted(row.application_ids or [])) != (rule, ids):
+                row.scope_rule, row.application_ids = rule, ids
+                row.row_version += 1
+            continue
+        row.revoked_at, row.revoked_by = now, principal.name  # dropped, duplicate or legacy code
+    for role, (rule, ids) in wanted.items():
+        if role not in kept:
+            session.add(
+                UserRole(
+                    person_oid=oid,
+                    role=role,
+                    scope_rule=rule,
+                    application_ids=ids,
+                    granted_by=principal.name,
+                    created_at=now,
+                )
+            )
+
+
 @router.put("/users/{oid}/access")
 def change_access(
     oid: str,
@@ -400,64 +551,224 @@ def change_access(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
+    """Roles with their scope plus the Applications this person owns; saved at once, all-or-nothing."""
     require(principal, Cap.MANAGE_ACCESS)
     person = _person(session, oid)
-    roles = [r for r in dict.fromkeys(body.roles) if r != Role.APPLICATION_OWNER]
-    unknown = [r for r in roles if r not in GRANTABLE_ROLES]
-    if unknown:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown roles: {unknown}")
-    if body.pages is not None and any(p not in BUSINESS_PAGES for p in body.pages):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "unknown page")
-    if oid == principal.oid and Role.DASHBOARD_ADMIN not in roles and Role.DASHBOARD_ADMIN in principal.roles:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "cannot_remove_own_admin_role")
-    if Role.DASHBOARD_ADMIN not in roles:
-        _guard_last_admin(session, settings, oid)
-    known_apps = set(session.scalars(select(Application.id)).all())
-    if any(a not in known_apps for a in body.application_ids):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "unknown application")
-    access = session.get(UserAccess, oid)
-    current_version = access.row_version if access else 0
-    if body.row_version != current_version:
+    if body.row_version != person.row_version:
         raise HTTPException(status.HTTP_409_CONFLICT, "row_version_conflict")
-    keys = ("granted_roles", "pages", "scope_all", "application_ids")
-    before = _user(session, person)
-    now = utcnow()
-    active = list(
-        session.scalars(select(UserRole).where(UserRole.person_oid == oid, UserRole.revoked_at.is_(None)))
-    )
-    for grant in active:
-        if grant.role not in roles:
-            grant.revoked_at, grant.revoked_by = now, principal.name
-    held = {g.role for g in active}
-    for role in roles:
-        if role not in held:
-            session.add(UserRole(person_oid=oid, role=role, granted_by=principal.name, created_at=now))
-    all_pages = set(BUSINESS_PAGES)
-    pages = None if body.pages is None or set(body.pages) == all_pages else sorted(set(body.pages))
-    if access is None:
-        access = UserAccess(person_oid=oid, updated_by=principal.name)
-        session.add(access)
-    access.pages = pages
-    access.scope_all = body.scope_all
-    access.application_ids = [] if body.scope_all else sorted(set(body.application_ids))
-    access.updated_by = principal.name
-    access.updated_at = now
+    wanted = _validated_roles(session, body)
+    if oid == principal.oid and Role.DASHBOARD_ADMIN not in wanted and principal.is_dashboard_admin:
+        raise _unprocessable("cannot_remove_own_admin_role")
+    if Role.DASHBOARD_ADMIN not in wanted:
+        _guard_last_admin(session, settings, oid)
+    before = _access_state(session, oid)
+    _claim_version(session, person, body.row_version)
+    _apply_roles(session, principal, oid, wanted)
+    changed_apps: list[str] = []
+    if body.owned_application_ids is not None:
+        try:
+            changed_apps = set_person_ownership(
+                session, principal, person, body.owned_application_ids, source="admin_console"
+            )
+        except KeyError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown application") from exc
+        except OwnershipConflict as exc:
+            raise _unprocessable(
+                exc.code,
+                application_id=exc.application_id,
+                application_name=exc.application_name,
+                owners=exc.owners,
+            ) from exc
     session.flush()
     _ensure_admin_left(session, settings)
-    after = _user(session, person)
-    audit.record(
-        session,
-        principal,
-        "access.changed",
-        "person",
-        oid,
-        before={k: before[k] for k in keys},
-        after={k: after[k] for k in keys},
-        details={
-            "name": person.display_name,
-            "before": {k: before[k] for k in keys},
-            "after": {k: after[k] for k in keys},
-        },
-    )
+    after = _access_state(session, oid)
+    if after != before:
+        audit.record(
+            session,
+            principal,
+            "access.changed",
+            "person",
+            oid,
+            before=before,
+            after=after,
+            details={
+                "name": person.display_name,
+                "before": before,
+                "after": after,
+                "owners_changed": changed_apps,
+            },
+        )
     session.commit()
-    return after
+    return _user(session, person)
+
+
+# --------------------------------------------------------------------- personal adjustments and role defaults
+
+
+def _check_adjustable(role: str, permission: str) -> None:
+    if role == Role.DASHBOARD_ADMIN:
+        raise _unprocessable("role_locked")
+    if role not in CONFIGURABLE_ROLES:
+        raise _unprocessable("unknown_role")
+    if permission not in ALL_PERMISSIONS:
+        raise _unprocessable("unknown_permission")
+    if permission in locked_for(role):
+        raise _unprocessable("permission_locked")
+
+
+@router.put("/users/{oid}/permissions")
+def change_permissions(
+    oid: str,
+    body: PermissionsChange,
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """Personal adjustments (ADR 0033 D7): the whole set for this person; items equal to the default are
+    dropped."""
+    require(principal, Cap.MANAGE_ACCESS)
+    person = _person(session, oid)
+    if body.row_version != person.row_version:
+        raise HTTPException(status.HTTP_409_CONFLICT, "row_version_conflict")
+    before = adjustments_of(session, oid)
+    held = _held_roles(session, oid, owned_application_ids(session, oid), before)
+    defaults = role_defaults(session)
+    wanted: Adjustments = {}
+    for item in body.adjustments:
+        _check_adjustable(item.role, item.permission)
+        if item.role not in held:
+            raise _unprocessable("role_not_held")
+        if (item.permission in defaults[item.role]) != item.granted:
+            wanted.setdefault(item.role, {})[item.permission] = item.granted
+    _claim_version(session, person, body.row_version)
+    for row in list(
+        session.scalars(select(PersonPermissionOverride).where(PersonPermissionOverride.person_oid == oid))
+    ):
+        session.delete(row)
+    session.flush()
+    now = utcnow()
+    for role, perms in wanted.items():
+        for permission, granted in perms.items():
+            session.add(
+                PersonPermissionOverride(
+                    person_oid=oid,
+                    role=role,
+                    permission=permission,
+                    granted=granted,
+                    updated_by=principal.name,
+                    updated_at=now,
+                )
+            )
+    session.flush()
+    if before != wanted:
+        audit.record(
+            session,
+            principal,
+            "access.person_permissions_changed",
+            "person",
+            oid,
+            before=before,
+            after=wanted,
+            details={"name": person.display_name, "before": before, "after": wanted},
+        )
+    session.commit()
+    return _user(session, person)
+
+
+def _role_holders(session: Session, role: str) -> set[str]:
+    if role == Role.ADMIN:
+        return set(
+            session.scalars(
+                select(UserRole.person_oid).where(
+                    UserRole.revoked_at.is_(None), UserRole.role.in_((Role.ADMIN, *LEGACY_ADMIN_ROLES))
+                )
+            ).all()
+        )
+    return set(
+        session.scalars(
+            select(ApplicationOwner.person_oid)
+            .join(Application, Application.id == ApplicationOwner.application_id)
+            .where(Application.status != "retired", Application.removed_at.is_(None))
+        ).all()
+    )
+
+
+def _role_row(session: Session, role: str) -> dict[str, Any]:
+    if role == Role.DASHBOARD_ADMIN:
+        return {
+            "role": role,
+            "permissions": list(ALL_PERMISSIONS),
+            "locked": list(ALL_PERMISSIONS),
+            "editable": False,
+            "holders": len(active_admin_oids(session)),
+            "adjusted": 0,
+            "row_version": 0,
+        }
+    stored = session.get(RolePermissionSet, role)
+    holders = _role_holders(session, role)
+    adjusted = set(
+        session.scalars(
+            select(PersonPermissionOverride.person_oid).where(PersonPermissionOverride.role == role)
+        ).all()
+    )
+    return {
+        "role": role,
+        "permissions": sorted(role_defaults(session)[role]),
+        "locked": sorted(locked_for(role)),
+        "editable": True,
+        "holders": len(holders),
+        "adjusted": len(adjusted & holders),
+        "row_version": stored.row_version if stored else 0,
+    }
+
+
+@router.get("/roles")
+def list_roles(
+    principal: Principal = Depends(get_principal), session: Session = Depends(get_session)
+) -> dict[str, Any]:
+    require(principal, Cap.MANAGE_ACCESS)
+    roles = [_role_row(session, r) for r in (*GRANTABLE_ROLES, Role.APPLICATION_OWNER)]
+    return {"roles": roles, **_catalogue(session)}
+
+
+@router.put("/roles/{role}/permissions")
+def change_role_permissions(
+    role: str,
+    body: RolePermissions,
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """Role defaults (ADR 0034 D2): saved at once, no reason; personally adjusted items keep their value."""
+    require(principal, Cap.MANAGE_ACCESS)
+    if role == Role.DASHBOARD_ADMIN:
+        raise _unprocessable("role_locked")
+    if role not in CONFIGURABLE_ROLES:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    wanted = sorted(set(body.permissions))
+    for permission in wanted:
+        _check_adjustable(role, permission)
+    stored = session.get(RolePermissionSet, role)
+    if body.row_version != (stored.row_version if stored else 0):
+        raise HTTPException(status.HTTP_409_CONFLICT, "row_version_conflict")
+    before = sorted(role_defaults(session)[role])
+    if stored is None:
+        session.add(
+            RolePermissionSet(role=role, permissions=wanted, updated_by=principal.name, row_version=1)
+        )
+    elif before != wanted:
+        stored.permissions = wanted
+        stored.updated_by = principal.name
+        stored.row_version += 1
+    session.flush()
+    if before != wanted:
+        audit.record(
+            session,
+            principal,
+            "access.role_permissions_changed",
+            "role",
+            role,
+            before=before,
+            after=wanted,
+            details={"role": role, "before": before, "after": wanted},
+        )
+    session.commit()
+    return _role_row(session, role)

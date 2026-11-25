@@ -85,7 +85,7 @@ def record(
         created_at=created_at,
         actor_oid=actor.oid,
         actor_name=actor_name or actor.name,
-        actor_role=actor.active_role,
+        actor_role=actor.primary_role,
         action=action,
         category=audit_category(action),
         target_type=target_type,

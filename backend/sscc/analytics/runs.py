@@ -24,15 +24,29 @@ ANOMALY_ORDER = {"failed": 0, "parse": 1, "incomplete": 2, "stale": 3}
 ANOMALY_WINDOW_DAYS = 14
 
 
+# Manual upload runs (Spec 0016): draft → confirmed (imported) or discarded; a confirmed one may be voided.
+MANUAL_DRAFT, MANUAL_CONFIRMED, MANUAL_DISCARDED, MANUAL_VOIDED = "draft", "imported", "discarded", "voided"
+
+
 def run_label(run: ScanRun) -> str:
+    if run.is_manual:
+        return run.manual_key or f"M-{run.id}"
     return f"RUN-{run.github_run_id}"
 
 
 def counted(run: ScanRun) -> bool:
+    if run.is_manual:
+        return run.ingest_status == MANUAL_CONFIRMED
     return run.dq_status in DQ_OK
 
 
 def stages(run: ScanRun) -> list[str]:
+    if run.is_manual:
+        return {
+            MANUAL_DRAFT: ["ok", "ok", "wait", "na"],
+            MANUAL_VOIDED: ["ok", "ok", "ok", "void"],
+            MANUAL_DISCARDED: ["ok", "ok", "na", "na"],
+        }.get(run.ingest_status, ["ok", "ok", "ok", "ok"])
     dq = run.dq_status
     if (
         run.conclusion in FAILED_CONCLUSIONS
@@ -76,7 +90,7 @@ def error_summary(run: ScanRun) -> str | None:
 
 
 def anomaly_kind(run: ScanRun) -> str | None:
-    if counted(run) or run.dq_status in (DQStatus.NOT_APPLICABLE, DQStatus.PENDING):
+    if run.is_manual or counted(run) or run.dq_status in (DQStatus.NOT_APPLICABLE, DQStatus.PENDING):
         return None
     if run.conclusion in FAILED_CONCLUSIONS and run.dq_status in (DQStatus.MISSING_ARTIFACT,):
         return "failed"
@@ -115,9 +129,33 @@ def latest_runs(session: Session, apps: Iterable[AppInfo]) -> dict[tuple[str, st
         .order_by(ScanRun.gh_created_at.desc(), ScanRun.id.desc())
     )
     for run in rows:
+        if run.workflow_id is None:
+            continue
         key = wf_index[run.workflow_id]
         if key not in out:
             out[key] = run
+    return out
+
+
+def latest_manual_runs(session: Session, app_ids: Iterable[str]) -> dict[str, ScanRun]:
+    """Latest manual upload of each Application that is not a discarded draft (Scan Runs 「手动上传」
+    column)."""
+    ids = list(app_ids)
+    if not ids:
+        return {}
+    out: dict[str, ScanRun] = {}
+    rows = session.scalars(
+        select(ScanRun)
+        .where(
+            ScanRun.source == "manual_upload",
+            ScanRun.application_id.in_(ids),
+            ScanRun.ingest_status != MANUAL_DISCARDED,
+        )
+        .order_by(ScanRun.created_at.desc(), ScanRun.id.desc())
+    )
+    for run in rows:
+        if run.application_id and run.application_id not in out:
+            out[run.application_id] = run
     return out
 
 

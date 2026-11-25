@@ -69,7 +69,11 @@ def todo_findings(session: Session, app_ids: list[str]) -> list[Finding]:
     if not app_ids:
         return []
     return list(
-        session.scalars(select(Finding).where(Finding.application_id.in_(app_ids), Finding.state == "to_do"))
+        session.scalars(
+            select(Finding).where(
+                Finding.application_id.in_(app_ids), Finding.state == "to_do", Finding.withdrawn_at.is_(None)
+            )
+        )
     )
 
 

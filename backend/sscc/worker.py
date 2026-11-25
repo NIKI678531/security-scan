@@ -39,6 +39,7 @@ from sscc.ingestion import queue
 from sscc.ingestion.blobstore import get_blob_store
 from sscc.ingestion.pipeline import Pipeline, import_local_run
 from sscc.models import (
+    Application,
     Finding,
     FindingResponseCycle,
     Job,
@@ -90,7 +91,13 @@ def reconcile(session: Session, settings: Settings, github: GitHubClient | None,
         workflows = session.execute(
             select(Workflow, Repository)
             .join(Repository, Repository.id == Workflow.repository_id)
-            .where(Workflow.active.is_(True), Repository.active.is_(True))
+            .join(Application, Application.id == Repository.application_id)
+            .where(
+                Workflow.active.is_(True),
+                Repository.active.is_(True),
+                Application.status != "retired",
+                Application.removed_at.is_(None),  # removed Applications are no longer collected
+            )
         ).all()
         for wf, repo in workflows:
             for run in github.list_workflow_runs(
@@ -189,7 +196,7 @@ def consistency_check(session: Session, settings: Settings, github: GitHubClient
                 "scan_run.consistency_failed",
                 "scan_run",
                 run.id,
-                application_id=run.repository.application_id,
+                application_id=run.application_id,
                 details={"recount": recount},
             )
     chain = audit.verify_chain(session)
@@ -454,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
                 "scan_run.replay_requested",
                 "scan_run",
                 run.id,
-                application_id=run.repository.application_id,
+                application_id=run.application_id,
                 details={"reason": args.reason},
             )
             session.commit()

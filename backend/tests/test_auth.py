@@ -55,9 +55,13 @@ def test_sign_in_me_and_sign_out(local: TestClient, world: Session) -> None:
     r = sign_in(local, "niki.li")
     assert r.status_code == 204, r.text
     me = local.get("/api/me").json()
-    assert me["email"] == "niki.li@csopasset.com" and me["active_role"] == "dashboard_admin"
-    assert me["pages"] == ["overview", "findings", "applications", "reports"] and me["gateway"] is True
-    assert me["scope"]["all"] is True and me["auth_mode"] == "password"
+    assert me["email"] == "niki.li@csopasset.com" and [r["role"] for r in me["roles"]] == ["dashboard_admin"]
+    assert me["pages"] == ["overview", "findings", "reports"] and me["admin_console"] == [
+        "people",
+        "roles",
+        "applications",
+    ]
+    assert me["permissions"]["view_overview"]["all"] is True and me["auth_mode"] == "password"
     assert local.post("/api/auth/logout", headers=CSRF).status_code == 204
     assert local.get("/api/me").status_code == 401
     assert actions(world)[-2:] == ["auth.signed_in", "auth.signed_out"]
@@ -66,7 +70,7 @@ def test_sign_in_me_and_sign_out(local: TestClient, world: Session) -> None:
 def test_unknown_account_no_password_and_wrong_password_look_the_same(
     local: TestClient, world: Session, pw_settings: Settings
 ) -> None:
-    with_password(world, pw_settings, "no.password@csopasset.com", roles=("it_head",), password=None)
+    with_password(world, pw_settings, "no.password@csopasset.com", roles=("admin",), password=None)
     responses = [
         sign_in(local, "ghost.user"),
         sign_in(local, "no.password"),
@@ -118,8 +122,8 @@ def test_session_expires_after_eight_hours(local: TestClient, world: Session) ->
 
 def test_state_changing_calls_need_the_request_header(local: TestClient) -> None:
     assert sign_in(local, "niki.li").status_code == 204
-    r = local.post("/api/me/active-role", json={"role": "dashboard_admin"})
-    assert r.status_code == 403
+    r = local.post("/api/gateway/users", json={"account": "new.person"})
+    assert r.status_code == 403 and r.json()["detail"] == "missing request header"
 
 
 def test_auth_config_is_public_and_microsoft_disabled(local: TestClient) -> None:
@@ -134,7 +138,7 @@ def test_auth_config_is_public_and_microsoft_disabled(local: TestClient) -> None
 def test_initial_password_must_be_replaced_at_first_sign_in(
     local: TestClient, world: Session, pw_settings: Settings
 ) -> None:
-    kelvin = with_password(world, pw_settings, "kelvin.ng@csopasset.com", roles=("it_head",), kind="initial")
+    kelvin = with_password(world, pw_settings, "kelvin.ng@csopasset.com", roles=("admin",), kind="initial")
     r = sign_in(local, "kelvin.ng")
     assert r.status_code == 403 and r.json()["detail"] == "password_change_required"
     assert pw_settings.session_cookie_name not in local.cookies
@@ -163,7 +167,7 @@ def test_new_password_is_refused_when_no_change_is_due(local: TestClient) -> Non
 def test_initial_password_lapses_after_seven_days(
     local: TestClient, world: Session, pw_settings: Settings
 ) -> None:
-    with_password(world, pw_settings, "kelvin.ng@csopasset.com", roles=("it_head",), kind="initial")
+    with_password(world, pw_settings, "kelvin.ng@csopasset.com", roles=("admin",), kind="initial")
     with frozen_time(utcnow() + timedelta(days=7, seconds=1)):
         r = sign_in(local, "kelvin.ng", new_password=NEW_PASSWORD)
     assert r.status_code == 403 and r.json()["detail"] == "password_expired"
@@ -204,7 +208,7 @@ def test_wrong_current_password_counts_towards_the_lock(local: TestClient) -> No
 def test_disabled_person_cannot_sign_in_and_loses_the_session(
     local: TestClient, world: Session, pw_settings: Settings
 ) -> None:
-    kelvin = with_password(world, pw_settings, "kelvin.ng@csopasset.com", roles=("it_head",))
+    kelvin = with_password(world, pw_settings, "kelvin.ng@csopasset.com", roles=("admin",))
     with TestClient(local.app) as other:
         assert sign_in(other, "kelvin.ng").status_code == 204
         kelvin.disabled_at = utcnow()
@@ -271,7 +275,7 @@ def test_passwords_never_reach_audit_records_or_logs(
     pw_app: FastAPI, world: Session, pw_settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    with_password(world, pw_settings, "kelvin.ng@csopasset.com", roles=("it_head",), kind="initial")
+    with_password(world, pw_settings, "kelvin.ng@csopasset.com", roles=("admin",), kind="initial")
     with TestClient(pw_app) as c:
         sign_in(c, "kelvin.ng", "wrong-guess-123")
         sign_in(c, "kelvin.ng", new_password=NEW_PASSWORD)

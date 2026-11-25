@@ -1,5 +1,6 @@
-"""Page API contracts (Spec 0010 / 0011): Overview without Run health, risk series, Findings groups and
-summary, Applications dashboard totals, Reports, exports and the Audit view."""
+"""Page API contracts (Spec 0010 / 0011 / 0014): Overview without Run health, risk series, Findings groups
+with To do | Done columns and summary, Application Detail, Reports and exports (no audit view, ADR 0035
+D4)."""
 
 from __future__ import annotations
 
@@ -57,7 +58,7 @@ def walk_keys(value: object) -> set[str]:
 
 
 def test_overview_has_no_run_health_or_pipeline_status(client: TestClient, seeded: None) -> None:
-    body = client.get("/api/overview", headers=as_user("sec-admin")).json()
+    body = client.get("/api/overview", headers=as_user("admin")).json()
     keys = walk_keys(body)
     assert not {"run_health", "pipelines", "workflow_health", "run_progress"} & keys
     assert set(body) >= {"kpis", "applications", "ai_summary", "hotspots", "run_anomalies", "data_updated_at"}
@@ -70,7 +71,7 @@ def test_overview_has_no_run_health_or_pipeline_status(client: TestClient, seede
 
 
 def test_custom_period_must_not_start_in_the_future(client: TestClient, seeded: None) -> None:
-    h = as_user("it-head")
+    h = as_user("admin")
     soon = hk_today() + timedelta(days=10)
     future = client.get(f"/api/overview?period=custom&from={soon}&to={soon + timedelta(days=5)}", headers=h)
     assert future.status_code == 422
@@ -82,16 +83,16 @@ def test_custom_period_must_not_start_in_the_future(client: TestClient, seeded: 
 
 
 def test_overview_numbers_follow_the_page_filter(client: TestClient, seeded: None) -> None:
-    body = client.get("/api/overview?application_id=gold-bar", headers=as_user("sec-admin")).json()
+    body = client.get("/api/overview?application_id=gold-bar", headers=as_user("admin")).json()
     assert body["kpis"]["to_do"] == 1
     assert [a["id"] for a in body["applications"]] == ["gold-bar"]
-    none = client.get("/api/overview?application_id=research-flow", headers=as_user("sec-admin")).json()
+    none = client.get("/api/overview?application_id=research-flow", headers=as_user("admin")).json()
     assert none["kpis"] is None  # not onboarded: every number is —, never 0
 
 
 def test_ai_summary_sentences_cite_records_and_follow_language(client: TestClient, seeded: None) -> None:
-    zh = client.get("/api/overview", headers=as_user("sec-admin")).json()["ai_summary"]
-    en = client.get("/api/overview", headers={**as_user("sec-admin"), "Accept-Language": "en"}).json()[
+    zh = client.get("/api/overview", headers=as_user("admin")).json()["ai_summary"]
+    en = client.get("/api/overview", headers={**as_user("admin"), "Accept-Language": "en"}).json()[
         "ai_summary"
     ]
     zh_text = "".join(str(s.get("v", s.get("label", ""))) for s in zh["lead"]["segments"])
@@ -105,11 +106,11 @@ def test_ai_summary_sentences_cite_records_and_follow_language(client: TestClien
 
 
 def test_risk_series_omits_not_onboarded_and_keeps_slots(client: TestClient, seeded: None) -> None:
-    body = client.get("/api/overview/risk-series?range=4w&metric=to_do", headers=as_user("sec-admin")).json()
+    body = client.get("/api/overview/risk-series?range=4w&metric=to_do", headers=as_user("admin")).json()
     ids = [s["application_id"] for s in body["series"]]
     assert "research-flow" not in ids and set(ids) == {"datafabric2", "gold-bar"}
     filtered = client.get(
-        "/api/overview/risk-series?range=4w&application_id=gold-bar", headers=as_user("sec-admin")
+        "/api/overview/risk-series?range=4w&application_id=gold-bar", headers=as_user("admin")
     ).json()
     slot = {s["application_id"]: s["series_slot"] for s in body["series"]}
     assert filtered["series"][0]["series_slot"] == slot["gold-bar"]  # colour does not move when filtering
@@ -118,19 +119,22 @@ def test_risk_series_omits_not_onboarded_and_keeps_slots(client: TestClient, see
 
 
 def test_findings_groups_and_not_onboarded_last(client: TestClient, seeded: None) -> None:
-    body = client.get("/api/findings/groups?state=to_do", headers=as_user("sec-admin")).json()
+    body = client.get("/api/findings/groups?state=to_do", headers=as_user("admin")).json()
     assert [g["application"]["id"] for g in body["groups"]][0] in ("datafabric2", "gold-bar")
     assert [p["id"] for p in body["not_onboarded"]] == ["research-flow"]
     df2 = next(g for g in body["groups"] if g["application"]["id"] == "datafabric2")
     assert df2["application"]["counts"]["to_do"] == 1 and df2["matched"] == 1
-    item = df2["items"][0]
+    assert body["lanes"] == ["todo"] and df2["done"]["total"] == 0
+    item = df2["todo"]["items"][0]
     assert item["name"] == "SQL 语句拼接（注入风险）" and item["title"]  # KB short name, scanner text kept
-    done = client.get("/api/findings/groups?state=done", headers=as_user("sec-admin")).json()
-    assert sum(g["matched"] for g in done["groups"]) == 1
+    assert item["business_priority"] == "P1" and item["explanation"]["fix"]
+    assert df2["ai_line"]["lead"]["segments"] and df2["package_count"] == 1
+    done = client.get("/api/findings/groups?state=done", headers=as_user("admin")).json()
+    assert done["lanes"] == ["done"] and sum(g["matched"] for g in done["groups"]) == 1
 
 
 def test_findings_summary_concentrated_and_blind_spots(client: TestClient, seeded: None) -> None:
-    body = client.get("/api/findings/summary", headers=as_user("sec-admin")).json()
+    body = client.get("/api/findings/summary", headers=as_user("admin")).json()
     cards = body["concentrated"]["cards"]
     assert cards and cards[0]["applications"] == 2 and cards[0]["fix"]
     assert [a["id"] for a in body["blind_spots"]["not_onboarded"]] == ["research-flow"]
@@ -138,37 +142,30 @@ def test_findings_summary_concentrated_and_blind_spots(client: TestClient, seede
 
 def test_finding_detail_explains_in_plain_language(client: TestClient, seeded: None, world: Session) -> None:
     fid = world.scalars(select(Finding.id).where(Finding.location == "src/a.py:3")).one()
-    body = client.get(f"/api/findings/{fid}", headers=as_user("sec-admin")).json()
+    body = client.get(f"/api/findings/{fid}", headers=as_user("admin")).json()
     assert body["explanation"]["source"] == "kb" and body["explanation"]["fix"]
     assert "自动" in body["explanation"]["acceptance"]
     assert [e["kind"] for e in body["lifecycle"]] == ["appeared"]
     assert body["bindings"][0]["presence"] == "present"
 
 
-def test_remediation_dashboard_sums_the_applied_applications(client: TestClient, seeded: None) -> None:
-    both = client.get(
-        "/api/applications/remediation-dashboard?application_id=datafabric2&application_id=gold-bar",
-        headers=as_user("dashboard-admin"),
-    ).json()
-    one = client.get(
-        "/api/applications/remediation-dashboard?application_id=gold-bar", headers=as_user("dashboard-admin")
-    ).json()
-    assert both["kpis"]["to_do"] == 2 and one["kpis"]["to_do"] == 1
-    assert both["kpis"]["due_soon"] is not None
-    assert [s["application"]["id"] for s in both["sections"]] == ["datafabric2", "gold-bar"] or both[
-        "sections"
-    ][0]["onboarded"]
-    everything = client.get(
-        "/api/applications/remediation-dashboard", headers=as_user("dashboard-admin")
-    ).json()
-    assert everything["sections"][-1]["application"]["id"] == "research-flow"
-    board = client.get("/api/applications/datafabric2/remediation-board", headers=as_user("df2-owner")).json()
-    assert len(board["to_do"]) == 1 and len(board["done"]) == 1
-    assert board["to_do"][0]["explanation"]["fix"] and board["ai"]["lead"]["segments"]
+def test_application_detail_has_both_columns_and_no_board_endpoints(client: TestClient, seeded: None) -> None:
+    body = client.get("/api/applications/datafabric2", headers=as_user("df2-owner")).json()
+    assert body["lanes"]["todo"]["total"] == 1 and body["lanes"]["done"]["total"] == 1
+    assert body["package_count"] == 1 and body["permissions"]["package"] is True
+    assert body["permissions"]["owners"] is False and body["permissions"]["configure"] is False
+    assert "opportunities" not in body and body["kpis"]["to_do"] == 1
+    for url in (
+        "/api/applications/remediation-dashboard",
+        "/api/applications/datafabric2/remediation-board",
+        "/api/applications/datafabric2/remediation-lanes/to_do",
+        "/api/applications/datafabric2/risk-summary",
+    ):
+        assert client.get(url, headers=as_user("dashboard-admin")).status_code == 404, url
 
 
 def test_scan_run_groups_show_pipelines_and_anomalies(client: TestClient, seeded: None) -> None:
-    rows = client.get("/api/scan-runs/groups", headers=as_user("sec-admin")).json()["rows"]
+    rows = client.get("/api/scan-runs/groups", headers=as_user("admin")).json()["rows"]
     df2 = next(r for r in rows if r["application"]["id"] == "datafabric2")
     assert df2["pipelines"]["ci"]["status"] == "stale"  # last CI run 8 days ago, cadence 24 h
     assert df2["pipelines"]["uat"]["status"] == "ok" and df2["pipelines"]["uat"]["stages"] == ["ok"] * 4
@@ -178,7 +175,7 @@ def test_scan_run_groups_show_pipelines_and_anomalies(client: TestClient, seeded
 
 
 def test_only_the_latest_run_of_a_pipeline_can_be_stale(client: TestClient, seeded: None) -> None:
-    h = as_user("sec-admin")
+    h = as_user("admin")
     history = client.get("/api/scan-runs?application_id=datafabric2&pipeline=ci", headers=h).json()["items"]
     latest, older = history[0], history[1]
     assert [r["status"] for r in history] == ["ok", "ok"]
@@ -186,8 +183,8 @@ def test_only_the_latest_run_of_a_pipeline_can_be_stale(client: TestClient, seed
     assert client.get(f"/api/scan-runs/{older['id']}", headers=h).json()["status"] == "ok"
 
 
-def test_report_view_export_and_audit(client: TestClient, seeded: None, world: Session) -> None:
-    h = as_user("it-head")
+def test_report_view_and_export_are_audited(client: TestClient, seeded: None, world: Session) -> None:
+    h = as_user("admin")
     rep = client.get("/api/reports", headers=h).json()
     assert rep["current"]["to_do"] == 2 and rep["previous"] is not None
     csv_file = client.get("/api/reports/export?format=csv", headers=h)
@@ -196,16 +193,7 @@ def test_report_view_export_and_audit(client: TestClient, seeded: None, world: S
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
     exported = world.scalars(select(AuditEvent).where(AuditEvent.action == "export.report")).all()
     assert len(exported) == 2 and exported[0].category == "export"
-    audit = client.get("/api/audit-events?days=7", headers=h).json()
-    assert {i["category"] for i in audit["items"]} <= {
-        "access",
-        "work",
-        "package",
-        "export",
-        "notify",
-        "replay",
-    }
-    assert audit["by_category"]["export"] == 2 and len(audit["by_day"]) == 7
+    assert client.get("/api/audit-events?days=7", headers=h).status_code == 404  # written, never shown
 
 
 def test_csv_export_neutralises_formulas(client: TestClient, importer: Importer, world: Session) -> None:
@@ -215,5 +203,5 @@ def test_csv_export_neutralises_formulas(client: TestClient, importer: Importer,
         {"semgrep.sarif": semgrep((RULE_SQL, "=cmd.py", 3, "x"))},
         datetime.now(UTC) - timedelta(days=1),
     )
-    body = client.get("/api/findings/export?state=all", headers=as_user("sec-admin")).text
+    body = client.get("/api/findings/export?state=all", headers=as_user("admin")).text
     assert "=cmd.py" not in body.replace("'=cmd.py", "")

@@ -18,7 +18,7 @@ from sscc.analytics.dataset import AppInfo, Dataset, Fact
 from sscc.analytics.filters import DateRange, PageFilter
 from sscc.analytics.insights import finding_name, urgency_key
 from sscc.analytics.metrics import compute
-from sscc.domain import SEVERITY_WEIGHT
+from sscc.domain import SEVERITY_WEIGHT, priority_of
 from sscc.findings.sla import DEFAULT_SLA_DAYS, BusinessCalendar
 from sscc.knowledge import kb
 from sscc.models import ScanRun
@@ -29,6 +29,9 @@ SCAN_KINDS = ("all", *kb.KINDS)
 PIPELINE_FILTERS = ("all", "ci", "uat", "cd")
 FOUND_WITHIN = ("all", "30", "90", "180")
 SORT_KEYS = ("sev", "due", "found")
+# Card order inside each To do column (Spec 0014): urgency (default), due date, first seen, severity,
+# Priority.
+CARD_SORTS = ("urgency", "due", "found", "severity", "priority")
 
 
 @dataclass
@@ -41,6 +44,7 @@ class ListFilter:
     found_within: str = "all"
     sort: str = "sev"
     direction: int = 1
+    card_sort: str = "urgency"
 
     def active(self) -> bool:
         return (self.sla, self.q, self.preset, self.scan, self.pipeline, self.found_within) != (
@@ -62,6 +66,7 @@ def list_filter(
     found_within: str = Query("all", alias="found"),
     sort: str = Query("sev"),
     direction: str = Query("asc", alias="dir"),
+    card_sort: str = Query("urgency"),
 ) -> ListFilter:
     for value, allowed, name in (
         (sla, SLA_FILTERS, "sla"),
@@ -70,11 +75,20 @@ def list_filter(
         (pipeline, PIPELINE_FILTERS, "wf"),
         (found_within, FOUND_WITHIN, "found"),
         (sort, SORT_KEYS, "sort"),
+        (card_sort, CARD_SORTS, "card_sort"),
     ):
         if value not in allowed:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{name} must be one of {allowed}")
     return ListFilter(
-        sla, q.strip(), preset, scan, pipeline, found_within, sort, -1 if direction == "desc" else 1
+        sla,
+        q.strip(),
+        preset,
+        scan,
+        pipeline,
+        found_within,
+        sort,
+        -1 if direction == "desc" else 1,
+        card_sort,
     )
 
 
@@ -165,7 +179,7 @@ def select_rows(
                 continue
             if lf.sla == "track" and sla not in ("on_track", "none"):
                 continue
-            if lf.preset == "ch" and not (fact.is_todo and f.severity in ("critical", "high")):
+            if lf.preset == "ch" and f.severity not in ("critical", "high"):
                 continue
             if lf.preset == "overdue" and sla != "overdue":
                 continue
@@ -245,9 +259,7 @@ def row_dict(
         }
         if f.status_basis_run_id
         else None,
-        "processing": f.processing,
-        "business_priority": f.business_priority,
-        "expected_completion": f.expected_completion.isoformat() if f.expected_completion else None,
+        "business_priority": priority_of(f.severity, app.priority_policy if app else None),
         "sla_adjusted": sla_policy_dict(app)["adjusted"] if app else False,
         "row_version": f.row_version,
     }
@@ -302,10 +314,16 @@ def app_header(app: AppInfo) -> dict[str, Any]:
         "owners": owners_list(app),
         "onboarding_status": "onboarded" if app.onboarded else "not_onboarded",
         "onboarded_at": app.onboarded_at,
+        "onboarding_source": app.onboarding_source,
         "repository": app.repo,
         "series_slot": app.slot,
         "row_version": app.row_version,
     }
+
+
+def priority_policy_dict(app: AppInfo) -> dict[str, str]:
+    """Effective Priority per severity (ADR 0034 D3); ``adjusted`` when it differs from the default."""
+    return {s: priority_of(s, app.priority_policy) or "" for s in ("critical", "high", "medium", "low")}
 
 
 def iso(value: datetime | date | None) -> str | None:

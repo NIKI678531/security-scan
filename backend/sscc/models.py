@@ -1,11 +1,11 @@
-"""ORM model (v2: Spec 0008 / 0009 / 0010 / 0011 / 0012 / 0013).
+"""ORM model (v2: Spec 0008 / 0009 / 0010 / 0011 / 0012 / 0013 / 0014 / 0015 / 0016).
 
 Rules enforced here and in the services:
 * nothing in the business tables is hard-deleted (retired / revoked flags instead);
 * Observation facts are immutable - only the ``finding_id`` association can move, and every move is
   recorded in ``observation_corrections``;
-* ``audit_events``, ``status_history``, ``priority_changes``, ``security_gate_decisions`` and
-  ``observation_corrections`` are append-only (DB triggers, see migrations);
+* ``audit_events``, ``status_history``, ``priority_changes``, ``security_gate_decisions``,
+  ``observation_corrections`` and ``manual_upload_voids`` are append-only (DB triggers, see migrations);
 * Finding State (``to_do`` / ``done``) is a projection of Scan Series snapshots (Spec 0009) and is only
   written by the projection engine.
 """
@@ -26,6 +26,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -60,6 +61,17 @@ class Application(Base):
     sla_reason: Mapped[str | None] = mapped_column(Text)
     sla_changed_by: Mapped[str | None] = mapped_column(String(200))
     sla_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Priority per severity (ADR 0034 D3): {critical, high, medium, low} → P0..P3; null = default P0 / P1 / P2
+    # / P3. Only labels and orders To do cards; never read by due dates, SLA, KPIs, reports or reminders.
+    priority_policy: Mapped[dict[str, str] | None] = mapped_column(JSON)
+    # Spec 0016: ``manual`` = added in SSCC without a GitHub pipeline (onboarded by its first confirmed
+    # upload); ``github`` = added with a repository to onboard through the Registry (``requested_repository``,
+    # e.g. org/name).
+    onboarding_source: Mapped[str | None] = mapped_column(String(10))
+    requested_repository: Mapped[str | None] = mapped_column(String(200))
+    # Spec 0016 「删除应用」: hidden everywhere and no longer collected; nothing is deleted, restorable.
+    removed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    removed_by: Mapped[str | None] = mapped_column(String(200))
     retired_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = _now_col()
     updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
@@ -78,6 +90,11 @@ class Application(Base):
     @property
     def is_onboarded(self) -> bool:
         return self.onboarding_status == "onboarded"
+
+    @property
+    def is_live(self) -> bool:
+        """Neither retired nor removed: part of scopes, lists, statistics, reminders and collection."""
+        return self.status != "retired" and self.removed_at is None
 
 
 class ApplicationOwner(Base):
@@ -158,17 +175,39 @@ class Workflow(Base):
 
 
 class ScanRun(Base):
+    """A GitHub Actions run, or a confirmed manual upload (``source=manual_upload``, Spec 0016:
+    ``M-000123``)."""
+
     __tablename__ = "scan_runs"
     __table_args__ = (
-        UniqueConstraint("repository_id", "github_run_id", name="uq_run_repo"),
+        # One GitHub run per repository; manual runs have neither and are numbered instead.
+        Index(
+            "uq_run_repo",
+            "repository_id",
+            "github_run_id",
+            unique=True,
+            sqlite_where=text("source = 'github'"),
+            mssql_where=text("source = 'github'"),
+        ),
+        Index(
+            "uq_run_manual_number",
+            "manual_number",
+            unique=True,
+            sqlite_where=text("manual_number IS NOT NULL"),
+            mssql_where=text("manual_number IS NOT NULL"),
+        ),
         Index("ix_run_repo_wf_completed", "repository_id", "workflow_id", "gh_completed_at"),
         Index("ix_run_dq_completed", "dq_status", "gh_completed_at"),
+        Index("ix_run_app_completed", "application_id", "gh_completed_at"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
-    repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id"))
-    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id"))
-    github_run_id: Mapped[int] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(String(20), default="github", server_default="github")
+    application_id: Mapped[str | None] = mapped_column(ForeignKey("applications.id"))
+    manual_number: Mapped[int | None] = mapped_column(Integer)
+    repository_id: Mapped[int | None] = mapped_column(ForeignKey("repositories.id"))
+    workflow_id: Mapped[int | None] = mapped_column(ForeignKey("workflows.id"))
+    github_run_id: Mapped[int | None] = mapped_column(BigInteger)
     run_number: Mapped[int | None] = mapped_column(Integer)
     run_attempt: Mapped[int] = mapped_column(Integer, default=1)
     event: Mapped[str | None] = mapped_column(String(50))
@@ -198,10 +237,18 @@ class ScanRun(Base):
     created_at: Mapped[datetime] = _now_col()
     updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
 
-    repository: Mapped[Repository] = relationship()
-    workflow: Mapped[Workflow] = relationship()
+    repository: Mapped[Repository | None] = relationship()
+    workflow: Mapped[Workflow | None] = relationship()
     environment: Mapped[Environment | None] = relationship()
     artifacts: Mapped[list[Artifact]] = relationship(back_populates="scan_run", order_by="Artifact.id")
+
+    @property
+    def is_manual(self) -> bool:
+        return self.source == "manual_upload"
+
+    @property
+    def manual_key(self) -> str | None:
+        return f"M-{self.manual_number:06d}" if self.manual_number is not None else None
 
 
 class Artifact(Base):
@@ -256,7 +303,11 @@ class ArtifactParse(Base):
 
 
 class ScanSeries(Base):
-    """A group of scans that keeps producing comparable presence snapshots for one asset scope."""
+    """A group of scans that keeps producing comparable presence snapshots for one asset scope.
+
+    Manual detection series (Spec 0016): key ``manual|{application}|{test_type}``, no workflow, no single
+    Asset Scope (``asset_scope_key = "manual"``) and no expected cadence (never Stale).
+    """
 
     __tablename__ = "scan_series"
     __table_args__ = (UniqueConstraint("series_key", name="uq_scan_series_key"),)
@@ -265,7 +316,9 @@ class ScanSeries(Base):
     series_key: Mapped[str] = mapped_column(String(400))
     application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
     asset_scope_key: Mapped[str] = mapped_column(String(200))
-    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id"))
+    workflow_id: Mapped[int | None] = mapped_column(ForeignKey("workflows.id"))
+    source: Mapped[str] = mapped_column(String(10), default="github", server_default="github")
+    test_type: Mapped[str | None] = mapped_column(String(20))
     scanner: Mapped[str] = mapped_column(String(50))
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id"))
     retired_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -291,6 +344,117 @@ class ScanSnapshot(Base):
     artifact_lineage: Mapped[list[str]] = mapped_column(JSON, default=list)  # source artifact sha256s
     present_count: Mapped[int] = mapped_column(Integer, default=0)
     accepted_at: Mapped[datetime] = _now_col()
+    # A voided manual upload's snapshot no longer counts (Spec 0016 作废); the row is kept.
+    voided_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+# --------------------------------------------------------------------------- manual uploads (Spec 0016)
+
+
+class ManualUpload(Base):
+    """One manual upload: a draft until confirmed (then it owns a manual Scan Run), discarded or voided."""
+
+    __tablename__ = "manual_uploads"
+    __table_args__ = (Index("ix_manual_upload_app_status", "application_id", "status"),)
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
+    scan_run_id: Mapped[int | None] = mapped_column(ForeignKey("scan_runs.id"))
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"))
+    method: Mapped[str] = mapped_column(String(20))  # file | report | manual_entry
+    test_type: Mapped[str] = mapped_column(String(20))  # pentest | sast | dast | sca | secret | other
+    tool_vendor: Mapped[str | None] = mapped_column(String(200))
+    test_completed_on: Mapped[date] = mapped_column(Date)
+    version_ref: Mapped[str | None] = mapped_column(String(200))
+    notes: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft|confirmed|discarded|voided
+    parse_status: Mapped[str] = mapped_column(String(30), default="parsed")  # parsed|unrecognised|failed
+    parse_messages: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    raw_record_count: Mapped[int | None] = mapped_column(Integer)
+    closing_finding_ids: Mapped[list[int]] = mapped_column(JSON, default=list)  # as confirmed
+    created_finding_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    uploaded_by_oid: Mapped[str] = mapped_column(String(80))
+    uploaded_by: Mapped[str] = mapped_column(String(200))
+    uploaded_at: Mapped[datetime] = _now_col()
+    confirmed_by: Mapped[str | None] = mapped_column(String(200))
+    confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    voided_by: Mapped[str | None] = mapped_column(String(200))
+    voided_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    void_reason: Mapped[str | None] = mapped_column(Text)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    files: Mapped[list[ManualUploadFile]] = relationship(order_by="ManualUploadFile.id")
+    items: Mapped[list[ManualDraftItem]] = relationship(order_by="ManualDraftItem.seq")
+
+    __mapper_args__ = {"version_id_col": row_version}
+
+
+class ManualUploadFile(Base):
+    """An uploaded original (SARIF / JSON, PDF, .docx) kept as evidence by SHA-256; downloaded as
+    attachment."""
+
+    __tablename__ = "manual_upload_files"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("manual_uploads.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    sha256: Mapped[str] = mapped_column(String(64))
+    blob_uri: Mapped[str] = mapped_column(String(1000))
+    size: Mapped[int] = mapped_column(BigInteger)
+    content_type: Mapped[str] = mapped_column(String(20))  # sarif_json | pdf | docx
+    purpose: Mapped[str] = mapped_column(String(10), default="source")  # source | evidence
+    created_at: Mapped[datetime] = _now_col()
+
+
+class ManualDraftItem(Base):
+    """One row of a pending draft (or of a manual entry); only ``included`` rows are confirmed."""
+
+    __tablename__ = "manual_draft_items"
+    __table_args__ = (UniqueConstraint("upload_id", "seq", name="uq_draft_item_seq"),)
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("manual_uploads.id"))
+    seq: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(500))
+    severity: Mapped[str] = mapped_column(String(10))
+    finding_type: Mapped[str | None] = mapped_column(String(20))  # parsed rows keep their scanner's type
+    scanner: Mapped[str | None] = mapped_column(String(50))
+    cve: Mapped[str | None] = mapped_column(String(50))
+    cwe: Mapped[str | None] = mapped_column(String(50))
+    vendor_issue_id: Mapped[str | None] = mapped_column(String(100))
+    rule_id: Mapped[str | None] = mapped_column(String(255))
+    endpoint: Mapped[str | None] = mapped_column(String(1000))
+    http_method: Mapped[str | None] = mapped_column(String(10))
+    parameter: Mapped[str | None] = mapped_column(String(255))
+    file_path: Mapped[str | None] = mapped_column(String(1000))
+    symbol: Mapped[str | None] = mapped_column(String(500))
+    line: Mapped[int | None] = mapped_column(Integer)
+    package_name: Mapped[str | None] = mapped_column(String(300))
+    package_version: Mapped[str | None] = mapped_column(String(100))
+    fixed_version: Mapped[str | None] = mapped_column(String(200))
+    ecosystem: Mapped[str | None] = mapped_column(String(50))
+    secret_hmac: Mapped[str | None] = mapped_column(String(64))
+    semantic_signature: Mapped[str | None] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    recommendation: Mapped[str | None] = mapped_column(Text)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    evidence_page: Mapped[int | None] = mapped_column(Integer)
+    extracted_by: Mapped[str] = mapped_column(String(60))  # parser:<name>@<ver> | ai:<service> | user
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    included: Mapped[bool] = mapped_column(Boolean, default=True)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+
+class ManualUploadVoid(Base):
+    """Append-only record of voiding a confirmed upload (Spec 0016 作废上传)."""
+
+    __tablename__ = "manual_upload_voids"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("manual_uploads.id"), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    voided_by: Mapped[str] = mapped_column(String(200))
+    voided_at: Mapped[datetime] = _now_col()
+    affected_findings: Mapped[int] = mapped_column(Integer, default=0)
 
 
 # --------------------------------------------------------------------------- findings
@@ -345,11 +509,11 @@ class Finding(Base):
     observation_count: Mapped[int] = mapped_column(Integer, default=0)
     # --- SLA (PRD §10.3 + ADR 0024 D13): HKT calendar date of the current cycle's deadline
     due_date: Mapped[date | None] = mapped_column(Date)
-    # --- manual work fields (never lifecycle)
-    business_priority: Mapped[str | None] = mapped_column(String(4))  # P0..P3
-    expected_completion: Mapped[date | None] = mapped_column(Date)
-    work_note: Mapped[str | None] = mapped_column(Text)
-    processing: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Priority is derived from the Application's priority_policy (ADR 0034 D3) and there are no manual work
+    # fields (ADR 0035 D1): nothing on a Finding is edited by a person. Set when every Observation came from a
+    # voided manual upload (Spec 0016 「来源已作废」): withdrawn from lists, statistics and reminders, kept
+    # for its detail page and audit.
+    withdrawn_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = _now_col()
     updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -415,6 +579,8 @@ class Observation(Base):
     parameter: Mapped[str | None] = mapped_column(String(255))
     evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # masked, never plaintext secrets
     raw_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # sanitised original fields
+    manual_upload_id: Mapped[int | None] = mapped_column(ForeignKey("manual_uploads.id"))
+    evidence_page: Mapped[int | None] = mapped_column(Integer)  # page of the original PDF / Word report
     observed_at: Mapped[datetime] = mapped_column(UTCDateTime())
     is_preliminary: Mapped[bool] = mapped_column(Boolean, default=False)
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id"))
@@ -526,6 +692,8 @@ class StatusHistory(Base):
 
 
 class PriorityChange(Base):
+    """Historic per-Finding Priority edits (before ADR 0034 D3); kept read-only, no longer written."""
+
     __tablename__ = "priority_changes"
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True)
@@ -606,8 +774,7 @@ class Person(Base):
 
     ``entra_oid`` is the stable, opaque principal ID: the Entra object ID, ``local:<email>`` for early test
     accounts, or ``gateway:<id>`` for a user added in the Auth Gateway / ``sscc-auth`` before any SSO sign-in.
-    After an e-mail change (Spec 0013) it no longer matches the e-mail; look people up by ``email``.
-    """
+    After an e-mail change (Spec 0013) it no longer matches the e-mail; look people up by ``email``."""
 
     __tablename__ = "people"
 
@@ -642,7 +809,10 @@ class LocalCredential(Base):
 
 
 class UserRole(Base):
-    """Global role grants made in the Auth Gateway (Dashboard Admin / IT Head / Security Admin)."""
+    """Role grants made in the Admin console (Dashboard Admin / Admin) with their data scope (Spec 0015).
+
+    One active row per person × role (``revoked_at`` null). Dashboard Admin is always ``all``; an Admin is
+    ``all`` (every Application, including ones added later) or ``selected`` (``application_ids``)."""
 
     __tablename__ = "user_roles"
     __table_args__ = (Index("ix_user_role_active", "person_oid", "role", "revoked_at"),)
@@ -650,26 +820,38 @@ class UserRole(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     person_oid: Mapped[str] = mapped_column(ForeignKey("people.entra_oid"), index=True)
     role: Mapped[str] = mapped_column(String(30))
+    scope_rule: Mapped[str] = mapped_column(String(10), default="all", server_default="all")
+    application_ids: Mapped[list[str] | None] = mapped_column(JSON, default=list)
     granted_by: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = _now_col()
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     revoked_by: Mapped[str | None] = mapped_column(String(200))
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
-class UserAccess(Base):
-    """Page bundle and Application Scope of a user (Spec 0010 Auth Gateway). Absent row = role defaults."""
+class RolePermissionSet(Base):
+    """Permissions of a configurable role (ADR 0034 D2). Absent row = the code default."""
 
-    __tablename__ = "user_access"
+    __tablename__ = "role_permission_sets"
 
-    person_oid: Mapped[str] = mapped_column(ForeignKey("people.entra_oid"), primary_key=True)
-    pages: Mapped[list[str] | None] = mapped_column(JSON)  # null = every page of the user's roles
-    scope_all: Mapped[bool] = mapped_column(Boolean, default=True)
-    application_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    role: Mapped[str] = mapped_column(String(30), primary_key=True)  # admin | application_owner
+    permissions: Mapped[list[str]] = mapped_column(JSON, default=list)
     updated_by: Mapped[str] = mapped_column(String(200))
     updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
-    __mapper_args__ = {"version_id_col": row_version}
+
+class PersonPermissionOverride(Base):
+    """Personal adjustment (ADR 0033 D7): grant / revoke one permission for one person × role."""
+
+    __tablename__ = "person_permission_overrides"
+
+    person_oid: Mapped[str] = mapped_column(ForeignKey("people.entra_oid"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(30), primary_key=True)
+    permission: Mapped[str] = mapped_column(String(50), primary_key=True)
+    granted: Mapped[bool] = mapped_column(Boolean)
+    updated_by: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = _now_col()
 
 
 class AuthSession(Base):

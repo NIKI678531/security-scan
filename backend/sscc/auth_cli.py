@@ -6,6 +6,10 @@
         break-glass administrator). --generate prints a generated password once instead of prompting.
     sscc-auth purge-passwords [--yes]
         After switching to SSCC_AUTH_MODE=entra: deletes every stored password hash.
+    sscc-auth migrate-roles --dry-run | --apply
+        Spec 0015: IT Head / Security Admin → Admin with their former scope, default role permissions,
+        retired personal adjustments removed. Prints the migration report (JSON); the Alembic migration
+        runs the same logic.
 
 Passwords are never logged; every change is audited as ``system:cli``.
 """
@@ -14,12 +18,14 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import sys
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from sscc.audit import service as audit
+from sscc.authorization.migration import migrate_roles
 from sscc.config import AuthMode, Settings, get_settings
 from sscc.db import get_sessionmaker
 from sscc.domain import Role
@@ -33,11 +39,11 @@ from sscc.identity.credentials import (
 )
 from sscc.identity.dependencies import person_for_email
 from sscc.identity.passwords import GENERATED_LENGTH, generate_password, password_rule
-from sscc.identity.principal import Principal
+from sscc.identity.principal import system_principal
 from sscc.models import LocalCredential, Person, UserRole
 from sscc.timeutil import utcnow
 
-CLI = Principal(oid="system:cli", name="sscc-auth", active_role="system", scope_all=True, auth_mode="system")
+CLI = system_principal("system:cli", "sscc-auth")
 
 
 def _fail(message: str) -> int:
@@ -127,7 +133,7 @@ def set_password_command(
         print(f"initial password (shown once): {password}")
     if person.disabled_at is not None:
         print(
-            f"warning: {email} is disabled; enable it in the Auth Gateway (or use --grant-admin)",
+            f"warning: {email} is disabled; enable it in the Admin console (or use --grant-admin)",
             file=sys.stderr,
         )
     return 0
@@ -184,6 +190,17 @@ def purge_command(session: Session, settings: Settings, *, yes: bool) -> int:
     return 0
 
 
+def migrate_roles_command(session: Session, *, apply: bool) -> int:
+    report = migrate_roles(session.connection(), apply=apply, now=utcnow())
+    if apply:
+        audit.record(session, CLI, "access.roles_migrated", "user_roles", None, details=report)
+        session.commit()
+    else:
+        session.rollback()
+    print(json.dumps({"applied": apply, **report}, ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None, settings: Settings | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sscc-auth")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -194,6 +211,10 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     setter.add_argument("--generate", action="store_true")
     purge = sub.add_parser("purge-passwords")
     purge.add_argument("--yes", action="store_true")
+    migrate = sub.add_parser("migrate-roles")
+    mode = migrate.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     settings = settings or get_settings()
     with get_sessionmaker()() as session:
@@ -206,6 +227,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
                 grant_admin=args.grant_admin,
                 generate=args.generate,
             )
+        if args.command == "migrate-roles":
+            return migrate_roles_command(session, apply=args.apply)
         return purge_command(session, settings, yes=args.yes)
 
 

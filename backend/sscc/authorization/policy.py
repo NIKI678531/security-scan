@@ -1,97 +1,54 @@
-"""Server-side authorization (Spec 0010, ADR 0022 / 0023 / 0027, docs/rbac-matrix.md). The UI only mirrors it.
+"""Server-side authorization (Spec 0015, ADR 0031 / 0034 / 0035, docs/rbac-matrix.md). The UI only mirrors it.
 
-* The active role decides the capabilities and the page bundle; the Application Scope decides which records
-  exist for the caller. Records outside the scope are reported as 404, never 403, so IDs cannot be probed.
-* No role can write Finding To do / Done.
+Every check is per (permission × Application). An object whose Application is outside every view scope of the
+caller does not exist for them (404, so IDs cannot be probed); visible but missing the permission is 403.
+Pages derive from the view permissions; nobody can write Finding To do / Done.
 """
 
 from __future__ import annotations
 
-from enum import StrEnum
-
 from fastapi import HTTPException, status
 
-from sscc.domain import Page, Role
+from sscc.domain import ConsoleTab, Page, Permission
 from sscc.identity.principal import Principal
 
-
-class Cap(StrEnum):
-    VIEW_OVERVIEW = "view_overview"
-    VIEW_FINDINGS = "view_findings"
-    VIEW_APPLICATIONS = "view_applications"
-    VIEW_REPORTS = "view_reports"
-    VIEW_AUDIT = "view_audit"
-    SET_PRIORITY = "set_priority"
-    UPDATE_WORK_FIELDS = "update_work_fields"
-    DOWNLOAD_PACKAGE = "download_remediation_package"
-    REPLAY = "replay"
-    DECIDE_GATE = "decide_security_gate"
-    MAINTAIN_APPLICATION = "maintain_application"
-    SET_APPLICATION_SLA = "set_application_sla"
-    MANAGE_ACCESS = "manage_access"
-    EXPORT = "export"
-
-
-_MANAGEMENT = {
-    Cap.VIEW_OVERVIEW,
-    Cap.VIEW_FINDINGS,
-    Cap.VIEW_REPORTS,
-    Cap.VIEW_AUDIT,
-    Cap.SET_PRIORITY,
-    Cap.UPDATE_WORK_FIELDS,
-    Cap.SET_APPLICATION_SLA,
-    Cap.EXPORT,
-}
-
-ROLE_CAPS: dict[str, frozenset[Cap]] = {
-    Role.DASHBOARD_ADMIN: frozenset(Cap),
-    Role.IT_HEAD: frozenset(_MANAGEMENT),
-    Role.SECURITY_ADMIN: frozenset(_MANAGEMENT),
-    Role.APPLICATION_OWNER: frozenset(
-        {
-            Cap.VIEW_APPLICATIONS,
-            Cap.VIEW_REPORTS,
-            Cap.VIEW_AUDIT,
-            Cap.UPDATE_WORK_FIELDS,
-            Cap.DOWNLOAD_PACKAGE,
-            Cap.EXPORT,
-        }
-    ),
-}
-
-# A capability that belongs to a page also needs that page in the user's page bundle.
-CAP_PAGE: dict[Cap, str] = {
-    Cap.VIEW_OVERVIEW: Page.OVERVIEW,
-    Cap.VIEW_FINDINGS: Page.FINDINGS,
-    Cap.VIEW_APPLICATIONS: Page.APPLICATIONS,
-    Cap.DOWNLOAD_PACKAGE: Page.APPLICATIONS,
-    Cap.VIEW_REPORTS: Page.REPORTS,
-    Cap.VIEW_AUDIT: Page.REPORTS,
-}
-
-
-def capabilities(principal: Principal) -> list[str]:
-    caps = ROLE_CAPS.get(principal.active_role or "", frozenset())
-    return sorted(c.value for c in caps if CAP_PAGE.get(c) is None or CAP_PAGE[c] in principal.pages)
-
-
-def visible_application_ids(principal: Principal) -> set[str] | None:
-    """``None`` means every Application."""
-    return None if principal.scope_all else set(principal.scope)
-
-
-def can_view_application(principal: Principal, application_id: str) -> bool:
-    return principal.sees(application_id)
+Cap = Permission
 
 
 def can(principal: Principal, cap: Cap, application_id: str | None = None) -> bool:
-    caps = ROLE_CAPS.get(principal.active_role or "", frozenset())
-    if cap not in caps:
-        return False
-    page = CAP_PAGE.get(cap)
-    if page is not None and page not in principal.pages:
-        return False
-    return application_id is None or principal.sees(application_id)
+    return principal.can(cap, application_id)
+
+
+def visible_application_ids(principal: Principal, cap: Cap | None = None) -> frozenset[str] | None:
+    """``None`` means every live Application. Without ``cap``: the union of the view scopes."""
+    return principal.applications_for(cap) if cap is not None else principal.visible_applications()
+
+
+def pages(principal: Principal) -> list[str]:
+    out: list[str] = []
+    if can(principal, Cap.VIEW_OVERVIEW):
+        out.append(Page.OVERVIEW)
+    if can(principal, Cap.VIEW_FINDINGS) or can(principal, Cap.VIEW_SCAN_RUNS):
+        out.append(Page.FINDINGS)
+    if can(principal, Cap.VIEW_REPORTS):
+        out.append(Page.REPORTS)
+    return out
+
+
+def home(principal: Principal) -> str | None:
+    available = pages(principal)
+    return available[0] if available else None
+
+
+def admin_console(principal: Principal) -> list[str]:
+    """Visible Admin console tabs. Owner-only people get none: the two maintain permissions never reach
+    them."""
+    tabs: list[str] = []
+    if can(principal, Cap.MANAGE_ACCESS):
+        tabs += [ConsoleTab.PEOPLE, ConsoleTab.ROLES]
+    if can(principal, Cap.MAINTAIN_APPLICATION) or can(principal, Cap.MAINTAIN_OWNERS):
+        tabs.append(ConsoleTab.APPLICATIONS)
+    return tabs
 
 
 def not_found() -> HTTPException:
@@ -103,31 +60,26 @@ def forbidden(message: str = "not permitted") -> HTTPException:
 
 
 def require_view(principal: Principal, application_id: str) -> None:
+    """Object access: the Application must be inside some view scope (detail pages, ADR 0031 D6)."""
     if not principal.sees(application_id):
         raise not_found()
 
 
 def require(principal: Principal, cap: Cap, application_id: str | None = None) -> None:
-    """Out-of-scope object → 404; in scope but missing the capability → 403."""
+    """Out-of-scope object → 404; in scope but missing the permission → 403."""
     if application_id is not None and not principal.sees(application_id):
         raise not_found()
     if not can(principal, cap, application_id):
-        raise forbidden(f"missing capability: {cap.value}")
+        raise forbidden(f"missing permission: {cap.value}")
 
 
-def require_page(principal: Principal, cap: Cap) -> None:
-    """Page-level APIs: a page the active role cannot open does not exist for the caller (404)."""
-    if not can(principal, cap):
+def require_page(principal: Principal, *caps: Cap) -> None:
+    """Page-level APIs: a page none of whose view permissions are held does not exist for the caller (404)."""
+    if not any(can(principal, cap) for cap in caps):
         raise not_found()
 
 
-def can_open_finding(principal: Principal, application_id: str) -> bool:
-    """Finding / Run detail: Findings page, or an Owner coming from Applications (Spec 0010)."""
-    if not principal.sees(application_id):
-        return False
-    return can(principal, Cap.VIEW_FINDINGS) or can(principal, Cap.VIEW_APPLICATIONS)
-
-
-def require_finding_view(principal: Principal, application_id: str) -> None:
-    if not can_open_finding(principal, application_id):
-        raise not_found()
+def require_any(principal: Principal, *caps: Cap) -> None:
+    """Non-page APIs (Admin console data): holding none of the permissions anywhere is 403."""
+    if not any(can(principal, cap) for cap in caps):
+        raise forbidden(f"missing permission: {'|'.join(c.value for c in caps)}")
