@@ -82,7 +82,8 @@ def display_location(obs: CanonicalObservation) -> str | None:
         version = f"@{obs.package_version}" if obs.package_version else ""
         manifest = f" ({obs.manifest_path})" if obs.manifest_path else ""
         return f"{obs.package_name}{version}{manifest}"[:1000]
-    if obs.finding_type == FindingType.DAST:
+    # Endpoint before path, as in the manual identity (Spec 0016): the shown location is the matched one.
+    if obs.endpoint:  # DAST, and manual pentest items reported against a URL
         param = f" [{obs.parameter}]" if obs.parameter else ""
         return f"{obs.http_method or 'GET'} {obs.endpoint}{param}".strip()[:1000]
     if obs.file_path:

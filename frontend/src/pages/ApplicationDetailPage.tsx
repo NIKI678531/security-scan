@@ -1,25 +1,28 @@
-// Application Detail (Spec 0010): one always-open board section, KPIs, facts, opportunities and run history;
-// Dashboard Admin configures name, importance, Owners, notifications and scan cadence (audited, row_version).
+// Application Detail (ADR 0030, Spec 0014): opened from the Overview list, Findings groups and summaries with the trail
+// 安全问题 › 应用. KPIs, the same To do | Done columns as its Findings group (always open, with 「下载整改包」), facts and
+// run history. Upload, Owners and configuration appear by permission on this Application.
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { ApiError } from "../api/client";
 import { useAppDetail, usePatchApp } from "../api/hooks";
-import type { AppDetail, AppHeader, BoardCard } from "../api/types";
-import { PIPELINES } from "../api/types";
+import type { AppDetail, Importance } from "../api/types";
+import { IMPORTANCES, PIPELINES } from "../api/types";
+import { useMeRequired } from "../auth/context";
 import { Icon } from "../components/Icon";
-import { NarrativeProvider } from "../components/Narrative";
 import { Modal } from "../components/Overlays";
 import { useToast } from "../components/toast";
 import { EmptyState, Fact, PageHead } from "../components/ui";
 import { useI18n, type MessageKey } from "../i18n";
 import { fmtDate, fmtDateTime, fmtPct } from "../lib/format";
+import { useRunName } from "../lib/labels";
+import { can } from "../lib/permissions";
 import { NotFoundBody } from "./FindingDetailPage";
-import { BoardCardView, type BoardFilter } from "./applications/Board";
-import { OpportunitiesCard, PackageModal } from "./applications/Parts";
-import { allSevs } from "./applications/boardState";
-import { OwnerModal } from "./findings/Modals";
+import { PackageButton } from "./findings/Groups";
+import { AiLineView, AppLanes } from "./findings/Lanes";
+import { OwnerModal, PackageModal } from "./findings/Modals";
 import { RunStatusTag, Stages } from "./findings/RunsCard";
+import { UploadModal } from "./findings/Upload";
 
 function cadence(t: (k: MessageKey) => string, hours: number | null): string {
   const h = hours ?? 24;
@@ -36,37 +39,65 @@ export default function ApplicationDetailPage() {
 
 function Body({ a }: { a: AppDetail }) {
   const { t, lang } = useI18n();
+  const me = useMeRequired();
+  const runName = useRunName();
   const [configure, setConfigure] = useState(false);
   const [owners, setOwners] = useState(false);
-  const [filter, setFilter] = useState<BoardFilter>({ sevs: allSevs(true), overdue: false });
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [todoOpen, setTodoOpen] = useState(false);
-  const [pkg, setPkg] = useState<{ app: AppHeader; cards: BoardCard[] } | null>(null);
+  const [upload, setUpload] = useState(false);
+  const [pkg, setPkg] = useState(false);
   const onboarded = a.onboarding_status === "onboarded";
-  const actions = a.permissions.configure ? (
+  const actions = (
     <>
-      <button className="btn" type="button" onClick={() => setOwners(true)}>
-        <Icon name="users" />
-        {t("ad.owners")}
-      </button>
-      <button className="btn" type="button" onClick={() => setConfigure(true)}>
-        {t("ad.configure")}
-      </button>
+      {a.permissions.upload ? (
+        <button className="btn" type="button" onClick={() => setUpload(true)}>
+          <Icon name="upload" />
+          {t("up.open")}
+        </button>
+      ) : null}
+      {a.permissions.owners ? (
+        <button className="btn" type="button" onClick={() => setOwners(true)}>
+          <Icon name="users" />
+          {t("ad.owners")}
+        </button>
+      ) : null}
+      {a.permissions.configure ? (
+        <button className="btn" type="button" onClick={() => setConfigure(true)}>
+          {t("ad.configure")}
+        </button>
+      ) : null}
     </>
-  ) : null;
-  const crumbs = [{ label: t("page.applications"), to: "/applications" }, { label: a.name }];
+  );
+  const crumbs = [
+    can(me, "view_findings") ? { label: t("page.findings"), to: "/findings" } : { label: t("page.overview"), to: "/" },
+    { label: a.name },
+  ];
+  const source = a.sources.github && a.sources.manual ? "ad.src.both" : a.sources.github ? "ad.src.github" : a.sources.manual ? "ad.src.manual" : null;
   const facts = (
     <section className="card" aria-labelledby="afTitle">
       <div className="card__head">
         <h2 id="afTitle">{t("ad.facts")}</h2>
       </div>
       <dl className="facts">
-        <Fact label={t("ad.importance")}>{t(`imp.${a.importance as "critical" | "high" | "medium"}`)}</Fact>
+        <Fact label={t("ad.importance")}>{t(`imp.${a.importance as Importance}`)}</Fact>
         <Fact label={t("ad.owners")}>{a.owners.map((o) => o.name).join(", ") || "—"}</Fact>
-        <Fact label={t("ad.repo")}>
-          <span className="mono">{a.repository ?? "—"}</span>
+        <Fact label={t("ad.repo")}>{a.repository ? <span className="mono">{a.repository}</span> : "—"}</Fact>
+        <Fact label={t("ad.onboarded")}>
+          {onboarded ? (
+            <>
+              {fmtDate(a.onboarded_at, lang)}
+              {a.onboarding_source === "manual" ? (
+                <>
+                  {" "}
+                  <span className="tag tag--manual">{t("al.manual")}</span>
+                </>
+              ) : null}
+            </>
+          ) : (
+            <span className="tag">{t("ad.notOnboarded")}</span>
+          )}
         </Fact>
-        <Fact label={t("ad.onboarded")}>{onboarded ? fmtDate(a.onboarded_at, lang) : <span className="tag">{t("ad.notOnboarded")}</span>}</Fact>
+        <Fact label={t("ad.source")}>{source ? t(source) : "—"}</Fact>
+        <Fact label={t("ad.notify")}>{a.notify_emails.join(", ") || "—"}</Fact>
         {onboarded
           ? PIPELINES.map((p) => {
               const wf = a.workflows[p];
@@ -80,8 +111,16 @@ function Body({ a }: { a: AppDetail }) {
       </dl>
     </section>
   );
+  const modals = (
+    <>
+      {configure ? <ConfigureModal app={a} onClose={() => setConfigure(false)} /> : null}
+      {owners ? <OwnerModal app={a} onClose={() => setOwners(false)} /> : null}
+      {upload ? <UploadModal appId={a.id} onClose={() => setUpload(false)} /> : null}
+      {pkg ? <PackageModal app={a} count={a.package_count} onClose={() => setPkg(false)} /> : null}
+    </>
+  );
 
-  if (!onboarded)
+  if (!onboarded || !a.lanes)
     return (
       <div className="page">
         <PageHead title={a.name} crumbs={crumbs} actions={actions} />
@@ -89,117 +128,100 @@ function Body({ a }: { a: AppDetail }) {
         <section className="card">
           <EmptyState title={t("board.pending")} icon="plug" />
         </section>
-        {configure ? <ConfigureModal app={a} onClose={() => setConfigure(false)} /> : null}
-        {owners ? <OwnerModal app={a} onClose={() => setOwners(false)} /> : null}
+        {modals}
       </div>
     );
 
   const k = a.kpis;
   return (
-    <NarrativeProvider value={{ openApp: () => undefined, drill: () => undefined }}>
-      <div className="page">
-        <PageHead title={a.name} crumbs={crumbs} actions={actions} />
-        <BoardCardView
-          sections={[{ application: a, onboarded: true, counts: a.metrics ? { to_do: a.metrics.to_do, overdue: a.metrics.overdue, done_in_period: a.metrics.done_in_period } : null, score: 0 }]}
-          sevCounts={{ critical: a.metrics?.critical ?? 0, high: a.metrics?.high ?? 0, medium: a.metrics?.medium ?? 0, low: a.metrics?.low ?? 0 }}
-          fixed
-          params={{}}
-          state="all"
-          filter={filter}
-          onFilter={setFilter}
-          selected={selected}
-          onSelect={(ids, on) =>
-            setSelected((s) => {
-              const next = new Set(s);
-              ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
-              return next;
-            })
-          }
-          onPackage={(app, cards) => (a.permissions.package ? setPkg({ app, cards }) : undefined)}
-          open={{ [a.id]: true }}
-          onOpen={() => undefined}
-          todoOpen={{ [a.id]: todoOpen }}
-          onTodoOpen={(_, on) => setTodoOpen(on)}
-          scopedPeriod={false}
-        />
-        <section className="card kpis kpis--4" aria-label="KPI">
-          {[
-            { label: t("kpi.todo"), value: k ? k.to_do : "—" },
-            { label: t("kpi.done"), value: k ? k.done_in_period : "—" },
-            { label: t("kpi.overdue"), value: k ? k.overdue : "—" },
-            { label: t("kpi.rate"), value: k ? fmtPct(k.remediation_rate.rate) : "—", foot: k ? `${k.remediation_rate.done} / ${k.remediation_rate.denominator}` : "", title: t("kpi.rateTitle") },
-          ].map((c) => (
-            <div className="kpi" key={c.label} title={c.title}>
-              <span className="kpi__label">{c.label}</span>
-              <span className="kpi__value">{c.value}</span>
-              <span className="kpi__foot">{c.foot ? <span className="num">{c.foot}</span> : null}</span>
-            </div>
-          ))}
-        </section>
-        <div className="grid-2">
-          {facts}
-          <OpportunitiesCard items={a.opportunities} />
+    <div className="page">
+      <PageHead title={a.name} crumbs={crumbs} actions={actions} />
+      <section className="card kpis kpis--4" aria-label="KPI">
+        {[
+          { label: t("kpi.todo"), value: k ? k.to_do : "—" },
+          { label: t("kpi.done"), value: k ? k.done_in_period : "—" },
+          { label: t("kpi.overdue"), value: k ? k.overdue : "—" },
+          {
+            label: t("kpi.rate"),
+            value: k ? fmtPct(k.remediation_rate.rate) : "—",
+            foot: k ? `${k.remediation_rate.done} / ${k.remediation_rate.denominator}` : "",
+            title: t("kpi.rateTitle"),
+          },
+        ].map((c) => (
+          <div className="kpi" key={c.label} title={c.title}>
+            <span className="kpi__label">{c.label}</span>
+            <span className="kpi__value">{c.value}</span>
+            <span className="kpi__foot">{c.foot ? <span className="num">{c.foot}</span> : null}</span>
+          </div>
+        ))}
+      </section>
+      <section className="card agroup" aria-labelledby="alnTitle">
+        <div className="card__head">
+          <h2 id="alnTitle">{t("ad.lanes")}</h2>
+          <PackageButton app={a} count={a.package_count} permitted={a.permissions.package} onPackage={() => setPkg(true)} />
         </div>
-        <section className="card" aria-labelledby="ahTitle">
-          <div className="card__head">
-            <h2 id="ahTitle">{t("ad.history")}</h2>
+        <div className="agroup__lanes">
+          <AiLineView line={a.ai_line} />
+          <AppLanes
+            appId={a.id}
+            appName={a.name}
+            todo={a.lanes.todo}
+            done={a.lanes.done}
+            lanes={["todo", "done"]}
+            params={null}
+            cardSort="urgency"
+            emptyTodo="board.emptyTodo"
+            emptyDone="board.emptyDone"
+          />
+        </div>
+      </section>
+      {facts}
+      <section className="card" aria-labelledby="ahTitle">
+        <div className="card__head">
+          <h2 id="ahTitle">{t("ad.history")}</h2>
+        </div>
+        <div className="card__body card__body--flush">
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{t("rd.id")}</th>
+                  <th>{t("rd.wf")}</th>
+                  <th>{t("rd.time")}</th>
+                  <th>{t("rd.stages")}</th>
+                  <th>{t("rd.dq")}</th>
+                  <th className="r">{t("rd.counts")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {a.history.map((r) => {
+                  const n = r.manual ? (r.manual.status === "confirmed" ? (r.results ?? "—") : "—") : r.counted ? (r.results ?? "—") : t("sr.notCounted");
+                  return (
+                    <tr key={r.id}>
+                      <td>
+                        <Link className="mono" to={`/findings/runs/${r.id}`}>
+                          {r.label}
+                        </Link>
+                      </td>
+                      <td>{runName(r)}</td>
+                      <td className="num muted">{fmtDateTime(r.manual ? (r.manual.confirmed_at ?? r.manual.uploaded_at) : r.completed_at, lang)}</td>
+                      <td>
+                        <Stages stages={r.stages} />
+                      </td>
+                      <td>
+                        <RunStatusTag run={r} />
+                      </td>
+                      <td className="r num">{n}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-          <div className="card__body card__body--flush">
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t("rd.id")}</th>
-                    <th>{t("rd.wf")}</th>
-                    <th>{t("rd.time")}</th>
-                    <th>{t("rd.stages")}</th>
-                    <th>{t("rd.dq")}</th>
-                    <th className="r">{t("rd.counts")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {a.history.map((r) => {
-                    const counted = r.results !== null;
-                    return (
-                      <tr key={r.id}>
-                        <td>
-                          <Link className="mono" to={`/findings/runs/${r.id}`}>
-                            {r.label}
-                          </Link>
-                        </td>
-                        <td>{`${r.pipeline.toUpperCase()} · ${r.workflow}`}</td>
-                        <td className="num muted">{fmtDateTime(r.completed_at, lang)}</td>
-                        <td>
-                          <Stages stages={r.stages} />
-                        </td>
-                        <td>
-                          <RunStatusTag run={{ status: r.conclusion === "failure" && !counted ? "failed" : "ok", counted, dq_status: r.dq_status }} />
-                        </td>
-                        <td className="r num">{counted ? r.results : t("sr.notCounted")}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-      </div>
-      {configure ? <ConfigureModal app={a} onClose={() => setConfigure(false)} /> : null}
-      {owners ? <OwnerModal app={a} onClose={() => setOwners(false)} /> : null}
-      {pkg ? (
-        <PackageModal
-          app={pkg.app}
-          items={pkg.cards}
-          filters={{ source: "application_detail" }}
-          onClose={() => setPkg(null)}
-          onDone={() => {
-            setSelected(new Set());
-            setPkg(null);
-          }}
-        />
-      ) : null}
-    </NarrativeProvider>
+        </div>
+      </section>
+      {modals}
+    </div>
   );
 }
 
@@ -257,7 +279,7 @@ function ConfigureModal({ app, onClose }: { app: AppDetail; onClose: () => void 
       <div className="field">
         <label htmlFor="cfImp">{t("ad.importance")}</label>
         <select className="select" id="cfImp" value={importance} onChange={(e) => setImportance(e.target.value)}>
-          {(["critical", "high", "medium"] as const).map((x) => (
+          {IMPORTANCES.map((x) => (
             <option key={x} value={x}>
               {t(`imp.${x}`)}
             </option>
@@ -271,7 +293,15 @@ function ConfigureModal({ app, onClose }: { app: AppDetail; onClose: () => void 
       {Object.keys(cad).map((p) => (
         <div className="field" key={p}>
           <label htmlFor={`cfCad-${p}`}>{t("cfg.cadence", { p: p.toUpperCase() })}</label>
-          <input className="input input--num" type="number" min={1} max={1440} id={`cfCad-${p}`} value={cad[p]} onChange={(e) => setCad((c) => ({ ...c, [p]: e.target.value }))} />
+          <input
+            className="input input--num"
+            type="number"
+            min={1}
+            max={1440}
+            id={`cfCad-${p}`}
+            value={cad[p]}
+            onChange={(e) => setCad((c) => ({ ...c, [p]: e.target.value }))}
+          />
         </div>
       ))}
       {error ? (

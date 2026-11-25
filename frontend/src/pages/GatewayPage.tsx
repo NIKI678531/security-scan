@@ -1,40 +1,33 @@
-// Auth Gateway (Spec 0010 §角色与权限, Spec 0012 「添加用户」, Spec 0013 账号与密码): Dashboard Admin grants roles,
-// page bundles and Application Scope, previews the change and applies it (audited), and manages accounts — initial
-// password (shown once), e-mail / name, disabled. Application Owner comes from the Application's Owners and is shown
-// read-only. A password is never readable here: only its status (ADR 0029 D2).
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+// 管理后台 (Spec 0015, ADR 0031 / 0033 / 0035; Spec 0012 「添加用户」, Spec 0013 账号与密码): 人员 — accounts, roles,
+// Admin data scope, owned Applications and personal adjustments, saved at once and audited; 应用 — Applications in the
+// viewer's maintain scope; 角色与权限 — each role's permission set. Tabs follow /api/me (an Admin with
+// maintain_application / maintain_owners sees only 应用). A password is never readable here: only its status (ADR 0029 D2).
+import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { ApiError } from "../api/client";
-import { useGateway, useGatewayAccess, useGatewayAccount, useGatewayAdd, useGatewayPassword, useGatewayStatus } from "../api/hooks";
-import type { GatewayUser, PageKey, Role } from "../api/types";
+import { useGateway, useGatewayAccount, useGatewayAdd, useGatewayPassword, useGatewayStatus } from "../api/hooks";
+import type { ConsoleTab, GatewayUser } from "../api/types";
 import { useAuth, useMeRequired } from "../auth/context";
 import { Icon } from "../components/Icon";
 import { Modal } from "../components/Overlays";
 import { PasswordField } from "../components/PasswordField";
 import { SecretReveal } from "../components/SecretReveal";
 import { useToast } from "../components/toast";
-import { DataUpdated, Fact, PageHead } from "../components/ui";
-import { useI18n } from "../i18n";
-import { fmtDate, fmtDateTime, initials } from "../lib/format";
-import { roleKey } from "../lib/labels";
+import { Fact, PageHead, Seg } from "../components/ui";
+import { useI18n, type MessageKey } from "../i18n";
+import { fmtDateTime, initials } from "../lib/format";
 import { accountErrorKey } from "../lib/account";
 import { clientRule, DEFAULT_MIN_LENGTH, generatePassword, isPasswordRule, ruleText } from "../lib/password";
+import { AccessEditor } from "./console/Access";
+import { AppsTab } from "./console/Apps";
+import { RolesTab } from "./console/Roles";
 
 const DOMAIN = "csopasset.com";
+const TAB_ORDER: ConsoleTab[] = ["people", "applications", "roles"];
+const TAB_LABEL = { people: "gw.tab.people", applications: "gw.tab.apps", roles: "gw.tab.roles" } as const;
 
-interface Draft {
-  roles: Role[];
-  pages: PageKey[];
-  scopeAll: boolean;
-  apps: string[];
-}
-
-type Dialog = "add" | "review" | "edit" | "status" | "password" | null;
-
-function draftOf(u: GatewayUser, allPages: PageKey[]): Draft {
-  return { roles: [...u.granted_roles], pages: u.pages ?? allPages, scopeAll: u.scope_all, apps: [...u.application_ids] };
-}
+type Dialog = "add" | "edit" | "status" | "password" | null;
 
 function nameFromEmail(email: string): string {
   return email
@@ -46,6 +39,50 @@ function nameFromEmail(email: string): string {
 }
 
 export default function GatewayPage() {
+  const { t } = useI18n();
+  const me = useMeRequired();
+  const [params, setParams] = useSearchParams();
+  const tabs = TAB_ORDER.filter((x) => me.admin_console.includes(x));
+  const asked = params.get("tab");
+  const tab = tabs.find((x) => x === asked) ?? tabs[0] ?? "applications";
+  const setTab = (next: ConsoleTab) => {
+    const p = new URLSearchParams(params);
+    if (next === tabs[0]) p.delete("tab");
+    else p.set("tab", next);
+    setParams(p);
+  };
+  return (
+    <div className="page">
+      <PageHead
+        title={t("gw.title")}
+        actions={
+          <>
+            {tabs.length > 1 ? (
+              <Seg<ConsoleTab> label={t("gw.title")} size="lg" value={tab} onChange={setTab} options={tabs.map((x) => ({ value: x, label: t(TAB_LABEL[x]) }))} />
+            ) : null}
+            <Link className="btn" to="/">
+              <Icon name="back" />
+              {t("gw.back")}
+            </Link>
+          </>
+        }
+      />
+      {tab === "people" ? <PeopleTab /> : tab === "roles" ? <RolesTab /> : <AppsTab />}
+    </div>
+  );
+}
+
+function roleSummary(t: (key: MessageKey, vars?: Record<string, string | number>) => string, lang: string, u: GatewayUser): string {
+  const [lp, rp] = lang === "zh-CN" ? ["（", "）"] : [" (", ")"];
+  const parts: string[] = [];
+  if (u.roles.some((r) => r.role === "dashboard_admin")) parts.push(t("role.dashboard_admin"));
+  const admin = u.roles.find((r) => r.role === "admin");
+  if (admin) parts.push(`${t("role.admin")}${lp}${t(`scope.${admin.scope_rule}`)}${rp}`);
+  if (u.owned_application_ids.length) parts.push(t("role.owner"));
+  return parts.join(" + ") || t("gw.noRole");
+}
+
+function PeopleTab() {
   const { t, lang } = useI18n();
   const me = useMeRequired();
   const { config } = useAuth();
@@ -55,41 +92,17 @@ export default function GatewayPage() {
   const data = gateway.data;
   const [selectedOid, setSelectedOid] = useState<string | null>(null);
   const user = data?.users.find((u) => u.oid === selectedOid) ?? data?.users[0] ?? null;
-  const allPages = useMemo(() => data?.pages ?? (["overview", "findings", "applications", "reports"] as PageKey[]), [data]);
-  const [draft, setDraft] = useState<Draft | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const passwords = config?.mode !== "entra";
   const minLength = config?.password_min_length ?? DEFAULT_MIN_LENGTH;
-  useEffect(() => {
-    if (user) setDraft(draftOf(user, allPages));
-  }, [user, allPages]);
 
-  if (!data || !user || !draft)
-    return (
-      <div className="page">
-        <PageHead title={t("gw.title")} />
-      </div>
-    );
+  if (!data || !user) return <div className="gateway" aria-busy="true" />;
 
-  const toggle = <T extends string>(list: T[], value: T, on: boolean): T[] => (on ? [...list.filter((x) => x !== value), value] : list.filter((x) => x !== value));
-  const appName = (id: string) => data.applications.find((a) => a.id === id)?.name ?? id;
   const self = user.oid === me.oid;
   const close = () => setDialog(null);
 
   return (
-    <div className="page">
-      <PageHead
-        title={t("gw.title")}
-        actions={
-          <>
-            <DataUpdated at={new Date(gateway.dataUpdatedAt || Date.now()).toISOString()} />
-            <Link className="btn" to="/">
-              <Icon name="back" />
-              {t("gw.back")}
-            </Link>
-          </>
-        }
-      />
+    <>
       <div className="gateway">
         <section className="card" aria-labelledby="guTitle">
           <div className="card__head">
@@ -118,6 +131,7 @@ export default function GatewayPage() {
                 {passwords && u.password_status === "none" ? <span className="tag">{t("gw.tag.noPassword")}</span> : null}
                 {passwords && u.password_status === "initial_expired" ? <span className="tag tag--warn">{t("gw.tag.expired")}</span> : null}
                 {u.no_role ? <span className="tag">{t("gw.noRole")}</span> : null}
+                {u.has_adjustments ? <span className="tag tag--adj">{t("gw.tag.adj")}</span> : null}
               </span>
             </button>
           ))}
@@ -125,78 +139,12 @@ export default function GatewayPage() {
         <section className="card" aria-labelledby="geTitle">
           <div className="card__head">
             <h2 id="geTitle">{user.name}</h2>
-            <span className="card__meta">{user.email}</span>
+            <span className="card__meta">{roleSummary(t, lang, user)}</span>
           </div>
           <AccountSection user={user} self={self} passwords={passwords} onOpen={setDialog} />
-          <form
-            className="form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setDialog("review");
-            }}
-          >
-            <div className="field">
-              <span className="field__label">{t("gw.roles")}</span>
-              <div className="checks">
-                {(["dashboard_admin", "it_head", "security_admin"] as const).map((r) => (
-                  <label className="check-row" key={r}>
-                    <input className="checkbox" type="checkbox" checked={draft.roles.includes(r)} onChange={(e) => setDraft({ ...draft, roles: toggle(draft.roles, r, e.target.checked) })} />
-                    <span className="scope-name">{t(`role.${roleKey(r)}`)}</span>
-                  </label>
-                ))}
-                <label className="check-row">
-                  <input className="checkbox" type="checkbox" checked={user.owned_applications.length > 0} disabled />
-                  <span className="scope-name">{t("role.owner")}</span>
-                  <span className="scope-meta">{user.owned_applications.length ? user.owned_applications.map(appName).join(", ") : t("gw.ownerHint")}</span>
-                </label>
-              </div>
-            </div>
-            <div className="field">
-              <span className="field__label">{t("gw.pages")}</span>
-              <div className="checks">
-                {allPages.map((p) => (
-                  <label className="check-row" key={p}>
-                    <input className="checkbox" type="checkbox" checked={draft.pages.includes(p)} onChange={(e) => setDraft({ ...draft, pages: toggle(draft.pages, p, e.target.checked) })} />
-                    <span className="scope-name">{t(`nav.${p}`)}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <div className="field">
-              <span className="field__label">{t("gw.scope")}</span>
-              <div className="checks">
-                <label className="check-row">
-                  <input className="checkbox" type="checkbox" checked={draft.scopeAll} onChange={(e) => setDraft({ ...draft, scopeAll: e.target.checked })} />
-                  <span className="scope-name">{t("gw.scopeAll")}</span>
-                </label>
-                {data.applications.map((a) => (
-                  <label className="check-row" key={a.id}>
-                    <input className="checkbox" type="checkbox" disabled={draft.scopeAll} checked={draft.scopeAll || draft.apps.includes(a.id)} onChange={(e) => setDraft({ ...draft, apps: toggle(draft.apps, a.id, e.target.checked) })} />
-                    <span className="scope-name">{a.name}</span>
-                    <span className="scope-meta">{a.onboarding_status === "onboarded" ? t("gw.onb", { d: fmtDate(a.onboarded_at, lang) }) : t("gw.notOnb")}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <button className="btn btn--primary" type="submit">
-              {t("gw.review")}
-            </button>
-          </form>
+          <AccessEditor user={user} data={data} self={self} />
         </section>
       </div>
-      {dialog === "review" ? (
-        <ReviewModal
-          user={user}
-          draft={draft}
-          allPages={allPages}
-          appName={appName}
-          onClose={close}
-          onApplied={() => {
-            close();
-            toast(t("gw.applied"), t("gw.appliedSub"));
-          }}
-        />
-      ) : null}
       {dialog === "add" ? (
         <AddUserModal
           passwords={passwords}
@@ -230,7 +178,7 @@ export default function GatewayPage() {
         />
       ) : null}
       {dialog === "password" ? <PasswordModal user={user} minLength={minLength} onClose={close} /> : null}
-    </div>
+    </>
   );
 }
 
@@ -277,85 +225,6 @@ function AccountSection({ user, self, passwords, onOpen }: { user: GatewayUser; 
         <Fact label={t("gw.lastSignIn")}>{when(user.last_sign_in_at)}</Fact>
       </dl>
     </div>
-  );
-}
-
-function ReviewModal({
-  user,
-  draft,
-  allPages,
-  appName,
-  onClose,
-  onApplied,
-}: {
-  user: GatewayUser;
-  draft: Draft;
-  allPages: PageKey[];
-  appName: (id: string) => string;
-  onClose: () => void;
-  onApplied: () => void;
-}) {
-  const { t } = useI18n();
-  const save = useGatewayAccess(user.oid);
-  const [error, setError] = useState<string | null>(null);
-  const sep = ", ";
-  const roles = (list: Role[]) => list.map((r) => t(`role.${roleKey(r)}`)).join(sep) || "—";
-  const pages = (list: PageKey[] | null) => (list ?? allPages).map((p) => t(`nav.${p}`)).join(sep) || "—";
-  const scope = (all: boolean, ids: string[]) => (all ? t("gw.scopeAll") : ids.map(appName).join(sep) || "—");
-
-  async function apply() {
-    setError(null);
-    try {
-      await save.mutateAsync({
-        row_version: user.access_row_version,
-        roles: draft.roles,
-        pages: draft.pages.length === allPages.length ? null : draft.pages,
-        scope_all: draft.scopeAll,
-        application_ids: draft.scopeAll ? [] : draft.apps,
-      });
-      onApplied();
-    } catch (e) {
-      setError(
-        e instanceof ApiError && e.status === 409
-          ? t("own.conflict")
-          : e instanceof ApiError && e.detail === "cannot_remove_own_admin_role"
-            ? t("gw.selfAdmin")
-            : e instanceof ApiError && e.detail === "last_admin"
-              ? t("gw.e.lastAdmin")
-              : e instanceof Error
-                ? e.message
-                : String(e),
-      );
-    }
-  }
-
-  return (
-    <Modal
-      title={t("gw.reviewTitle")}
-      sub={user.name}
-      onClose={onClose}
-      foot={
-        <>
-          <button className="btn" type="button" onClick={onClose}>
-            {t("back")}
-          </button>
-          <button className="btn btn--primary" type="button" disabled={save.isPending} onClick={() => void apply()}>
-            {t("gw.apply")}
-          </button>
-        </>
-      }
-    >
-      <dl className="facts facts--flat">
-        <Fact label={t("gw.roles")}>{`${roles(user.granted_roles)} → ${roles(draft.roles)}`}</Fact>
-        <Fact label={t("gw.pages")}>{`${pages(user.pages)} → ${pages(draft.pages)}`}</Fact>
-        <Fact label={t("gw.scope")}>{`${scope(user.scope_all, user.application_ids)} → ${scope(draft.scopeAll, draft.apps)}`}</Fact>
-      </dl>
-      {error ? (
-        <span className="field__error" role="alert">
-          {error}
-        </span>
-      ) : null}
-    </Modal>
   );
 }
 

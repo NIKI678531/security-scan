@@ -26,7 +26,7 @@ from sscc.models import ScanRun
 PRESETS = ("all", "ch", "overdue", "due", "done")
 SLA_FILTERS = ("all", "overdue", "due", "track")
 SCAN_KINDS = ("all", *kb.KINDS)
-PIPELINE_FILTERS = ("all", "ci", "uat", "cd")
+PIPELINE_FILTERS = ("all", "ci", "uat", "cd", "manual")
 FOUND_WITHIN = ("all", "30", "90", "180")
 SORT_KEYS = ("sev", "due", "found")
 # Card order inside each To do column (Spec 0014): urgency (default), due date, first seen, severity,

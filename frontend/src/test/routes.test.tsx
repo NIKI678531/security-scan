@@ -12,37 +12,59 @@ import { auth, me, mutation, pendingQuery } from "./fixtures";
 vi.mock("../api/hooks", () => {
   const q = () => pendingQuery();
   const m = () => mutation();
+  const queries = [
+    "useAuthConfig",
+    "useMe",
+    "useScope",
+    "useOverview",
+    "useRiskSeries",
+    "useFindingGroups",
+    "useLane",
+    "useFindingsSummary",
+    "useFinding",
+    "useRunGroups",
+    "useManualRuns",
+    "useRun",
+    "useAppDetail",
+    "useConsoleApps",
+    "useRemovedApps",
+    "usePeople",
+    "useReports",
+    "useGateway",
+    "useRoles",
+    "useSlaPreview",
+    "useDraft",
+  ];
+  const mutations = [
+    "usePutOwners",
+    "usePutSla",
+    "usePutPriority",
+    "useCreatePackage",
+    "useReplay",
+    "useGate",
+    "usePatchApp",
+    "useCreateApp",
+    "useRemoveApp",
+    "useRestoreApp",
+    "useCreateUpload",
+    "useClosingPreview",
+    "useEditDraftItem",
+    "useConfirmUpload",
+    "useDiscardUpload",
+    "useVoidUpload",
+    "useGatewayAdd",
+    "useGatewayAccess",
+    "useGatewayPermissions",
+    "useRolePermissions",
+    "useGatewayPassword",
+    "useGatewayAccount",
+    "useGatewayStatus",
+    "useChangePassword",
+  ];
   return {
-    useAuthConfig: q,
-    useMe: q,
-    useScope: q,
-    useOverview: q,
-    useRiskSeries: q,
-    useFindingGroups: q,
-    useFindingList: q,
-    useFindingsSummary: q,
-    useFinding: q,
-    useRunGroups: q,
-    useRun: q,
-    useRunHistory: q,
-    useDashboard: q,
-    useBoard: q,
-    useAppDetail: q,
-    usePeople: q,
-    useReports: q,
-    useAuditEvents: q,
-    useGateway: q,
-    useSlaPreview: q,
-    usePatchFinding: m,
-    useBulkUpdate: m,
-    usePutOwners: m,
-    usePutSla: m,
-    useCreatePackage: m,
-    useReplay: m,
-    useGate: m,
-    usePatchApp: m,
-    useGatewayAdd: m,
-    useGatewayAccess: m,
+    ...Object.fromEntries(queries.map((name) => [name, q])),
+    ...Object.fromEntries(mutations.map((name) => [name, m])),
+    useRefreshAll: () => vi.fn(),
   };
 });
 
@@ -67,6 +89,7 @@ function renderAt(path: string, user: Me | null) {
 }
 
 const where = () => screen.getByTestId("where").textContent;
+const navLinks = async () => within(await screen.findByRole("navigation", { name: "打开导航" })).getAllByRole("link").map((a) => a.textContent);
 
 describe("sign-in gate (Spec 0012)", () => {
   it("sends a signed-out visitor to /login and remembers the address", async () => {
@@ -75,29 +98,37 @@ describe("sign-in gate (Spec 0012)", () => {
   });
 });
 
-describe("role navigation (Spec 0010 / ADR 0022)", () => {
-  it("Dashboard Admin sees the four pages and the Auth Gateway", async () => {
+describe("pages from view permissions (Spec 0015, ADR 0030)", () => {
+  it("Dashboard Admin has the three pages and the Admin console", async () => {
     renderAt("/", me("dashboard_admin"));
-    const nav = await screen.findByRole("navigation", { name: "打开导航" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["总览", "安全问题", "应用", "报告与审计"]);
-    expect(screen.getByRole("link", { name: /权限门户/ })).toBeInTheDocument();
+    expect(await navLinks()).toEqual(["总览", "安全问题", "报告"]);
+    expect(screen.getByRole("link", { name: /管理后台/ })).toBeInTheDocument();
   });
 
-  it("Application Owner lands on Applications and only has Applications and Reports", async () => {
+  it("Admin reaches the Admin console for its Applications tab", async () => {
+    renderAt("/", me("admin"));
+    expect(await navLinks()).toEqual(["总览", "安全问题", "报告"]);
+    expect(screen.getByRole("link", { name: /管理后台/ })).toBeInTheDocument();
+  });
+
+  it("Application Owner has the same pages for their own Applications and no Admin console", async () => {
     renderAt("/", me("application_owner"));
-    await waitFor(() => expect(where()).toBe("/applications"));
-    const nav = await screen.findByRole("navigation", { name: "打开导航" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["应用", "报告与审计"]);
-    expect(screen.queryByRole("link", { name: /权限门户/ })).toBeNull();
+    expect(await navLinks()).toEqual(["总览", "安全问题", "报告"]);
+    expect(screen.queryByRole("link", { name: /管理后台/ })).toBeNull();
   });
 
-  it("a page outside the role bundle goes home instead of rendering", async () => {
-    renderAt("/findings", me("application_owner"));
-    await waitFor(() => expect(where()).toBe("/applications"));
+  it("a page whose view permission was taken away goes home instead of rendering", async () => {
+    renderAt("/findings", me("application_owner", { pages: ["reports"], home: "reports" }));
+    await waitFor(() => expect(where()).toBe("/reports"));
   });
 
-  it("the Auth Gateway is for Dashboard Admin only", async () => {
-    renderAt("/gateway", me("it_head"));
-    await waitFor(() => expect(where()).toBe("/"));
+  it("the Admin console does not exist without a console tab", async () => {
+    renderAt("/gateway", me("application_owner"));
+    expect(await screen.findByRole("heading", { name: "未找到" })).toBeInTheDocument();
+  });
+
+  it("the former Applications page opens Findings with the same Application filter", async () => {
+    renderAt("/applications?application_id=datafabric2", me("dashboard_admin"));
+    await waitFor(() => expect(where()).toBe("/findings?application_id=datafabric2"));
   });
 });

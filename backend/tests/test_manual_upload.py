@@ -348,6 +348,19 @@ def test_unrecognised_reports_are_kept_as_evidence(client: TestClient, world: Se
     archive = zipfile.ZipFile(io.BytesIO(client.get(pkg["download_url"], headers=DA).content))
     evidence = json.loads(archive.read(f"report-evidence/{f.key}.json"))
     assert evidence["manual"] == {"upload": draft["run_label"], "report_page": 4}
+    # Finding Detail names the manual source, the stored report and its page, and lists the upload's run.
+    detail = client.get(f"/api/findings/{f.id}", headers=DA).json()
+    assert detail["manual"] == {
+        "upload_id": draft["id"],
+        "run_id": draft["scan_run_id"],
+        "run_label": draft["run_label"],
+        "test_type": "pentest",
+        "tool_vendor": None,
+        "file": "acme.pdf",
+        "page": 4,
+    }
+    assert [r["label"] for r in detail["related_runs"]] == [draft["run_label"]]
+    assert detail["bindings"][0]["source"] == "manual"
 
 
 def test_ai_extraction_cannot_be_switched_on() -> None:
@@ -380,8 +393,12 @@ def test_void_withdraws_and_reopens(client: TestClient, world: Session) -> None:
         f"/api/scan-runs/{run_id}/void", json={"row_version": 99, "reason": " "}, headers=DA
     )
     assert no_reason.status_code == 422 and no_reason.json()["detail"] == "reason_required"
+    version = client.get(f"/api/scan-runs/{run_id}", headers=DA).json()["manual"]["row_version"]
     world.expire_all()
-    version = world.scalars(select(ManualUpload).where(ManualUpload.scan_run_id == run_id)).one().row_version
+    assert (
+        version
+        == world.scalars(select(ManualUpload).where(ManualUpload.scan_run_id == run_id)).one().row_version
+    )
     r = client.post(
         f"/api/scan-runs/{run_id}/void",
         json={"row_version": version, "reason": "wrong report"},
@@ -476,12 +493,42 @@ def test_new_manual_application_onboards_with_its_first_upload(client: TestClien
     assert confirm(client, draft, "admin-selected").status_code == 200
     app = client.get("/api/applications/client-portal", headers=DA).json()
     assert app["onboarding_status"] == "onboarded" and app["sources"] == {"github": False, "manual": True}
+    assert app["history"][0]["manual"]["status"] == "confirmed"  # the run history names manual uploads
     rows = client.get("/api/scan-runs/groups", headers=DA).json()["rows"]
     cp = next(r for r in rows if r["application"]["id"] == "client-portal")
     assert cp["manual_only"] is True and cp["anomalies"] == [] and cp["manual"]["label"] == draft["run_label"]
     created = world.scalars(select(AuditEvent).where(AuditEvent.action == "application.created")).one()
     assert created.details["added_to_selected_scope_of"] and created.category == "upload"
     assert world.scalars(select(AuditEvent).where(AuditEvent.action == "application.onboarded_manual")).one()
+
+
+def test_manual_findings_show_where_they_are(client: TestClient, world: Session) -> None:
+    """Cards, detail and packages show the location typed for a manual item: endpoint with method, or
+    path:line."""
+    both = entry("Open redirect", endpoint=f"{DF2_UAT}/go", file_path="src/go.py")  # identity uses the URL
+    items = [*PENTEST[:1], entry("Hard-coded key", file_path="src/keys.py", line=7), both]
+    assert confirm(client, create(client, items=items)).status_code == 200
+    locations = {f.title: f.location for f in findings(world)}
+    assert locations == {
+        "Stored cross-site scripting": f"POST {DF2_UAT}/api/messages",
+        "Hard-coded key": "src/keys.py:7",
+        "Open redirect": f"GET {DF2_UAT}/go",
+    }
+
+
+def test_registry_application_waits_for_onboarding(client: TestClient, world: Session) -> None:
+    """An Application with a GitHub repository is onboarded by a Dashboard Admin (ADR 0025), not by an upload
+    (ADR 0032 D10); until then its Findings stay out of every list, so the run shows no count for them
+    either."""
+    app = world.get(Application, "gold-bar")
+    assert app is not None
+    app.onboarding_status = "not_onboarded"
+    world.commit()
+    draft = create(client, app="gold-bar", items=[entry("XSS", file_path="src/x.py")])
+    assert confirm(client, draft).status_code == 200
+    assert client.get("/api/applications/gold-bar", headers=DA).json()["onboarding_status"] == "not_onboarded"
+    run = client.get(f"/api/scan-runs/{draft['scan_run_id']}", headers=DA).json()
+    assert run["related_findings"] == [] and run["related_total"] == 0
 
 
 def test_removed_application_disappears_and_can_be_restored(
@@ -495,6 +542,9 @@ def test_removed_application_disappears_and_can_be_restored(
     )
     world.expire_all()
     version = world.get(Application, "gold-bar").row_version  # type: ignore[union-attr]
+    # The 「删除应用」 confirmation names what stays: every Finding and how many are still To do.
+    detail = client.get("/api/applications/gold-bar", headers=DA).json()
+    assert detail["finding_counts"] == {"total": 1, "to_do": 1}
     assert (
         client.post(
             "/api/applications/gold-bar/remove", json={"row_version": version}, headers=as_user("gold-owner")

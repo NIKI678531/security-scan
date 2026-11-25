@@ -95,6 +95,7 @@ def manual_info(upload: ManualUpload | None) -> dict[str, Any] | None:
         "voided_by": upload.voided_by,
         "voided_at": upload.voided_at,
         "void_reason": upload.void_reason,
+        "row_version": upload.row_version,
     }
 
 
@@ -140,7 +141,7 @@ def series_label(session: Session, series: ScanSeries) -> dict[str, Any]:
     }
 
 
-def _uploads(session: Session, runs: list[ScanRun]) -> dict[int, ManualUpload]:
+def uploads_by_run(session: Session, runs: list[ScanRun]) -> dict[int, ManualUpload]:
     ids = [r.id for r in runs if r.is_manual]
     if not ids:
         return {}
@@ -159,7 +160,7 @@ def run_groups(
     ds = data.load(session, principal, PageFilter(), permission=Cap.VIEW_SCAN_RUNS)
     latest = latest_runs(session, ds.onboarded)
     manual = latest_manual_runs(session, [a.id for a in ds.apps])
-    uploads = _uploads(session, list(manual.values()))
+    uploads = uploads_by_run(session, list(manual.values()))
     anoms = anomalies(session, ds.apps)
     rows = []
     for app in ds.apps:
@@ -237,7 +238,7 @@ def run_history(
     if excluded:
         stmt = stmt.where(or_(ScanRun.application_id.is_(None), ScanRun.application_id.not_in(excluded)))
     runs = list(session.scalars(stmt.limit(limit)))
-    uploads = _uploads(session, runs)
+    uploads = uploads_by_run(session, runs)
     return {
         "items": [
             {**run_summary(run, upload=uploads.get(run.id)), "application_id": application_of(run)}
@@ -257,22 +258,19 @@ def _load_run(session: Session, principal: Principal, run_id: int) -> ScanRun:
 def _related(
     session: Session, finding_ids: list[int], facts: dict[int, data.Fact], lang: str
 ) -> list[dict[str, Any]]:
-    out = []
-    for fid in finding_ids[:50]:
-        fact = facts.get(fid)
-        if fact is None:
-            continue
-        out.append(
-            {
-                "id": fact.id,
-                "key": fact.finding.key,
-                "name": finding_name(fact, lang),
-                "severity": fact.severity,
-                "state": fact.finding.state,
-                "location": fact.finding.location,
-            }
-        )
-    return out
+    """The first 50 visible Findings of the run (filtered before the cut, like ``related_total``)."""
+    visible = [facts[fid] for fid in finding_ids if fid in facts][:50]
+    return [
+        {
+            "id": fact.id,
+            "key": fact.finding.key,
+            "name": finding_name(fact, lang),
+            "severity": fact.severity,
+            "state": fact.finding.state,
+            "location": fact.finding.location,
+        }
+        for fact in visible
+    ]
 
 
 def _manual_detail(
@@ -313,7 +311,7 @@ def _manual_detail(
         else None,
         "draft_count": len(upload.items) if upload and upload.status == "draft" else None,
         "related_findings": _related(session, observed, facts, lang),
-        "related_total": len(observed),
+        "related_total": sum(1 for fid in observed if fid in facts),
         "closed_findings": [{"id": fid, "key": keys.get(fid, f"F-{fid:06d}")} for fid in closed],
         "withdrawn": withdrawn_by(session, upload) if upload and upload.status == "voided" else 0,
         "permissions": {
@@ -409,7 +407,7 @@ def run_detail(
             "counted": counted(run),
         },
         "related_findings": _related(session, [f for f in finding_ids if f is not None], facts, lang),
-        "related_total": len(finding_ids),
+        "related_total": sum(1 for fid in finding_ids if fid in facts),
         "gate_decisions": [
             {"decision": g.decision, "reason": g.reason, "actor": g.actor_name, "at": g.created_at}
             for g in gates

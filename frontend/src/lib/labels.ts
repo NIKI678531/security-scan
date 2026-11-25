@@ -1,5 +1,5 @@
 // Label helpers shared by pages: role dictionary keys, severity / DQ labels, rule short names, SLA policy text.
-import type { AnySeverity, Role, SlaPolicy } from "../api/types";
+import type { AnySeverity, Role, RunSummary, SlaPolicy } from "../api/types";
 import { SEVERITIES } from "../api/types";
 import { useI18n, type MessageKey } from "../i18n";
 import { fmtDate } from "./format";
@@ -14,9 +14,9 @@ const DQ_KEYS: Record<string, MessageKey> = {
   not_applicable: "dq.not_applicable",
 };
 
-/** Dictionary keys of the four roles (prototype: role.admin / ithead / secadmin / owner). */
-export function roleKey(role: Role): "admin" | "ithead" | "secadmin" | "owner" {
-  return role === "dashboard_admin" ? "admin" : role === "it_head" ? "ithead" : role === "security_admin" ? "secadmin" : "owner";
+/** Dictionary keys of the three roles (prototype: role.dashboard_admin / admin / owner). */
+export function roleKey(role: Role): "dashboard_admin" | "admin" | "owner" {
+  return role === "application_owner" ? "owner" : role;
 }
 
 export function useSevLabel(): (sev: AnySeverity) => string {
@@ -43,4 +43,13 @@ export function useSlaText(): (p: SlaPolicy) => string {
     p.adjusted
       ? `${SEVERITIES.map((s) => `${sevLabel(s)} ${p.days[s]}`).join(" / ")} ${t("sla.unit")}${p.clock_start ? ` · ${t("sla.from", { d: fmtDate(p.clock_start, lang) })}` : ""}`
       : t("sla.default");
+}
+
+/** 「手动上传 · 渗透测试 · Acme」 for manual runs, 「CI · workflow」 for GitHub ones. */
+export function useRunName(): (run: RunSummary) => string {
+  const { t } = useI18n();
+  return (run) =>
+    run.manual
+      ? [t("src.manual"), t(`up.t.${run.manual.test_type}`), run.manual.tool_vendor].filter(Boolean).join(" · ")
+      : `${(run.pipeline ?? "").toUpperCase()} · ${run.workflow ?? ""}`;
 }

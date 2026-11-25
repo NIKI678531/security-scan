@@ -1,5 +1,6 @@
 // Page filter band (ADR 0024 D14): time, Application, Owner, severity, state - the same five fields on every
-// business page, each page with its own values. The Applications page picks several Applications (draft + 「应用」).
+// business page, each page with its own values and options from that page's data scope. Overview and Findings pick
+// several Applications (draft + 「应用」, Spec 0014).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useScope } from "../api/hooks";
@@ -33,6 +34,7 @@ function Field({ id, label, value, options, onChange }: { id: string; label: str
 
 export function PageFilters({
   multi = false,
+  scopePage,
   value,
   onChange,
   extraField,
@@ -40,6 +42,7 @@ export function PageFilters({
   idPrefix = "pf",
 }: {
   multi?: boolean;
+  scopePage?: "overview" | "findings" | "reports";
   value: PageFilterState;
   onChange: (next: PageFilterState) => void;
   extraField?: ReactNode;
@@ -48,7 +51,7 @@ export function PageFilters({
 }) {
   const { t } = useI18n();
   const sevLabel = useSevLabel();
-  const scope = useScope();
+  const scope = useScope(scopePage);
   const apps = scope.data?.applications ?? [];
   const owners = scope.data?.owners ?? [];
   const set = (patch: Partial<PageFilterState>) => onChange({ ...value, ...patch });

@@ -1,19 +1,19 @@
-// Application shell (prototype .shell): sidebar with brand, role-specific navigation, view switch for
-// multi-role users, language switch, Auth Gateway link, signed-in user; topbar + drawer below 1024px.
+// Application shell (prototype .shell): sidebar with brand, navigation from the view permissions (Spec 0015),
+// language switch, Admin console link (Dashboard Admin / Admin only), signed-in user; topbar + drawer below 1024px.
 import { useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 
-import type { PageKey, Role } from "../api/types";
+import type { PageKey } from "../api/types";
 import csopLogo from "../assets/csop-logo.png";
 import csopMark from "../assets/csop-mark.png";
 import { useAuth, useMeRequired } from "../auth/context";
 import { useI18n, type Lang } from "../i18n";
 import { pageHref } from "../lib/filters";
 import { roleKey } from "../lib/labels";
+import { primaryRole } from "../lib/permissions";
 import { Icon } from "./Icon";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 import { TipLayer } from "./Overlays";
-import { useToast } from "./toast";
 import { Avatar } from "./ui";
 
 const COLLAPSE_KEY = "sscc-sidebar-collapsed";
@@ -43,10 +43,9 @@ export function LangSeg() {
   );
 }
 
-function currentPage(pathname: string, ownerView: boolean): PageKey | "gateway" | null {
+function currentPage(pathname: string): PageKey | "gateway" | null {
   if (pathname === "/") return "overview";
-  if (pathname.startsWith("/findings")) return ownerView ? "applications" : "findings";
-  if (pathname.startsWith("/applications")) return "applications";
+  if (pathname.startsWith("/findings") || pathname.startsWith("/applications")) return "findings";
   if (pathname.startsWith("/reports")) return "reports";
   if (pathname.startsWith("/gateway")) return "gateway";
   return null;
@@ -55,10 +54,8 @@ function currentPage(pathname: string, ownerView: boolean): PageKey | "gateway" 
 export function Shell() {
   const { t } = useI18n();
   const me = useMeRequired();
-  const { config, switchRole, signOut } = useAuth();
+  const { config, signOut } = useAuth();
   const [changingPassword, setChangingPassword] = useState(false);
-  const toast = useToast();
-  const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [menu, setMenu] = useState(false);
@@ -71,12 +68,13 @@ export function Shell() {
   }, []);
   useEffect(() => setMenu(false), [location.pathname]);
   useEffect(() => {
-    const page = currentPage(location.pathname, me.active_role === "application_owner");
+    const page = currentPage(location.pathname);
     document.title = `SSCC — ${page === "gateway" ? t("gw.title") : page ? t(`page.${page}`) : t("nf.title")}`;
-  }, [location.pathname, me.active_role, t]);
+  }, [location.pathname, t]);
 
   const isCollapsed = collapsed && wide;
-  const active = currentPage(location.pathname, me.active_role === "application_owner");
+  const active = currentPage(location.pathname);
+  const role = primaryRole(me);
   const toggleCollapse = () => {
     const next = !collapsed;
     setCollapsed(next);
@@ -128,33 +126,12 @@ export function Shell() {
           </nav>
           <div className="sidebar__foot">
             <section className="context">
-              {me.roles.length > 1 ? (
-                <label className="context__row">
-                  <span className="context__label">{t("ctx.viewAs")}</span>
-                  <select
-                    className="select"
-                    value={me.active_role}
-                    onChange={async (e) => {
-                      const role = e.target.value as Role;
-                      await switchRole(role);
-                      toast(t("toast.view", { role: t(`role.${roleKey(role)}`) }), t("toast.viewSub"));
-                      navigate(role === "application_owner" ? "/applications" : "/");
-                    }}
-                  >
-                    {me.roles.map((r) => (
-                      <option key={r} value={r}>
-                        {t(`role.${roleKey(r)}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
               <div className="context__row">
                 <span className="context__label">{t("ctx.lang")}</span>
                 <LangSeg />
               </div>
             </section>
-            {me.gateway ? (
+            {me.admin_console.length ? (
               <Link className="gateway-link" to="/gateway" aria-label={t("gateway.open")} data-tip={isCollapsed ? t("gateway.open") : undefined} aria-current={active === "gateway" ? "page" : undefined}>
                 <Icon name="lock" />
                 <span>{t("gateway.open")}</span>
@@ -164,7 +141,7 @@ export function Shell() {
               <Avatar name={me.name} />
               <span className="whoami__text">
                 <strong>{me.name}</strong>
-                <span>{me.email ?? t(`role.${roleKey(me.active_role)}`)}</span>
+                <span>{me.email ?? (role ? t(`role.${roleKey(role)}`) : "")}</span>
               </span>
               {config?.mode === "password" ? (
                 <button className="icon-btn" type="button" aria-label={t("pw.change")} data-tip={t("pw.change")} onClick={() => setChangingPassword(true)}>

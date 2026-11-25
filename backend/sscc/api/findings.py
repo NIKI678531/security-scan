@@ -20,9 +20,9 @@ from sqlalchemy.orm import Session
 from sscc.analytics import dataset as data
 from sscc.analytics import insights
 from sscc.analytics.filters import PageFilter, page_filter
-from sscc.analytics.runs import anomalies, run_label
+from sscc.analytics.runs import anomalies, run_label, run_time
 from sscc.api.deps import calendar, language, today
-from sscc.api.scan_runs import run_summary, series_label
+from sscc.api.scan_runs import run_summary, series_label, uploads_by_run
 from sscc.audit import service as audit
 from sscc.authorization.policy import Cap, can, not_found, require_page, require_view
 from sscc.db import get_session
@@ -48,6 +48,7 @@ from sscc.knowledge import kb
 from sscc.models import (
     Finding,
     FindingScanBinding,
+    ManualUpload,
     Observation,
     ScanRun,
     ScanSeries,
@@ -346,7 +347,7 @@ def finding_detail(
         .where(FindingScanBinding.finding_id == f.id)
     ).all()
     wf_ids = [s.workflow_id for _, s in bindings if s.workflow_id is not None]
-    related = (
+    github_runs = (
         session.scalars(
             select(ScanRun)
             .where(ScanRun.workflow_id.in_(wf_ids))
@@ -356,6 +357,21 @@ def finding_detail(
         if wf_ids
         else []
     )
+    # Manual series have no workflow: their runs are the confirmed uploads that reported this Finding.
+    manual_runs = session.scalars(
+        select(ScanRun)
+        .where(
+            ScanRun.id.in_(
+                select(Observation.scan_run_id).where(
+                    Observation.finding_id == f.id, Observation.manual_upload_id.is_not(None)
+                )
+            )
+        )
+        .order_by(ScanRun.created_at.desc())
+        .limit(6)
+    ).all()
+    related = sorted({*github_runs, *manual_runs}, key=run_time, reverse=True)[:6]
+    uploads = uploads_by_run(session, related)
     basis = session.get(ScanRun, f.status_basis_run_id) if f.status_basis_run_id else None
     return {
         "id": f.id,
@@ -451,6 +467,28 @@ def finding_detail(
             }
             for b, s in bindings
         ],
-        "related_runs": [run_summary(r) for r in related],
+        "related_runs": [run_summary(r, upload=uploads.get(r.id)) for r in related],
+        "manual": _manual_source(session, latest),
         "generated_at": utcnow().astimezone(HKT),
+    }
+
+
+def _manual_source(session: Session, latest: Observation | None) -> dict[str, Any] | None:
+    """The upload behind the latest observation of a manually reported Finding (Spec 0016): test type, vendor,
+    the stored original and the report page the item was taken from."""
+    if latest is None or latest.manual_upload_id is None:
+        return None
+    upload = session.get(ManualUpload, latest.manual_upload_id)
+    if upload is None:
+        return None
+    run = session.get(ScanRun, upload.scan_run_id) if upload.scan_run_id else None
+    source = next((x for x in upload.files if x.purpose == "source"), None)
+    return {
+        "upload_id": upload.id,
+        "run_id": upload.scan_run_id,
+        "run_label": run_label(run) if run else None,
+        "test_type": upload.test_type,
+        "tool_vendor": upload.tool_vendor,
+        "file": source.filename if source else None,
+        "page": latest.evidence_page,
     }

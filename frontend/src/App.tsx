@@ -1,7 +1,8 @@
-// Routes (Spec 0010 / 0011 / 0012). Every page needs a session; pages outside the active role's bundle go
-// home; detail pages rely on the server's 404 for out-of-scope objects.
+// Routes (Spec 0010 / 0011 / 0012 / 0014 / 0015). Every page needs a session; pages come from the view
+// permissions in /api/me; detail pages rely on the server's 404 for out-of-scope objects. The former
+// Applications page lands on Findings with the same Application filter.
 import { lazy, Suspense, type ReactNode } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 
 import type { PageKey } from "./api/types";
 import { useAuth } from "./auth/context";
@@ -13,7 +14,6 @@ const OverviewPage = lazy(() => import("./pages/OverviewPage"));
 const FindingsPage = lazy(() => import("./pages/FindingsPage"));
 const FindingDetailPage = lazy(() => import("./pages/FindingDetailPage"));
 const RunDetailPage = lazy(() => import("./pages/RunDetailPage"));
-const ApplicationsPage = lazy(() => import("./pages/ApplicationsPage"));
 const ApplicationDetailPage = lazy(() => import("./pages/ApplicationDetailPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
 const GatewayPage = lazy(() => import("./pages/GatewayPage"));
@@ -40,22 +40,39 @@ function RequireSession({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function homePath(home: PageKey | null): string {
+  return !home || home === "overview" ? "/" : `/${home}`;
+}
+
 function RequirePage({ page, children }: { page: PageKey; children: ReactNode }) {
   const { me } = useAuth();
-  if (me && !me.pages.includes(page)) return <Navigate to={me.home === "applications" ? "/applications" : "/"} replace />;
+  if (me && !me.pages.includes(page)) return me.pages.length ? <Navigate to={homePath(me.home)} replace /> : <NotFoundPage />;
   return <>{children}</>;
 }
 
 function Home() {
   const { me } = useAuth();
-  if (me && !me.pages.includes("overview")) return <Navigate to="/applications" replace />;
+  if (me && !me.pages.includes("overview")) {
+    if (me.pages.length) return <Navigate to={homePath(me.home)} replace />;
+    if (me.admin_console.length) return <Navigate to="/gateway" replace />;
+  }
   return <OverviewPage />;
 }
 
-function RequireGateway({ children }: { children: ReactNode }) {
+/** Admin console: Dashboard Admin and Admin only; without any tab it does not exist (404 page). */
+function RequireConsole({ children }: { children: ReactNode }) {
   const { me } = useAuth();
-  if (me && !me.gateway) return <Navigate to="/" replace />;
+  if (me && !me.admin_console.length) return <NotFoundPage />;
   return <>{children}</>;
+}
+
+/** /applications?application_id=… → /findings with the same Application filter (Spec 0014). */
+function ApplicationsRedirect() {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams();
+  params.getAll("application_id").forEach((id) => next.append("application_id", id));
+  const qs = next.toString();
+  return <Navigate to={qs ? `/findings?${qs}` : "/findings"} replace />;
 }
 
 export function App() {
@@ -82,22 +99,8 @@ export function App() {
           />
           <Route path="findings/runs/:id" element={<RunDetailPage />} />
           <Route path="findings/:id" element={<FindingDetailPage />} />
-          <Route
-            path="applications"
-            element={
-              <RequirePage page="applications">
-                <ApplicationsPage />
-              </RequirePage>
-            }
-          />
-          <Route
-            path="applications/:id"
-            element={
-              <RequirePage page="applications">
-                <ApplicationDetailPage />
-              </RequirePage>
-            }
-          />
+          <Route path="applications" element={<ApplicationsRedirect />} />
+          <Route path="applications/:id" element={<ApplicationDetailPage />} />
           <Route
             path="reports"
             element={
@@ -109,9 +112,9 @@ export function App() {
           <Route
             path="gateway"
             element={
-              <RequireGateway>
+              <RequireConsole>
                 <GatewayPage />
-              </RequireGateway>
+              </RequireConsole>
             }
           />
           <Route path="*" element={<NotFoundPage />} />

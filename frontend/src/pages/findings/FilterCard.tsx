@@ -1,5 +1,6 @@
-// Findings filter card (Spec 0011 round 5): row 1 = page band + SLA state; row 2 = search, quick views, clear,
-// more filters, bulk SLA; 「更多筛选」 adds scan type, workflow and discovered.
+// Findings filter card (Spec 0011 round 5, Spec 0014): row 1 = page band (Application multi-select) + SLA state;
+// row 2 = search, quick views, clear, more filters, bulk Priority and bulk SLA; 「更多筛选」 adds scan type, workflow
+// and discovered. A quick view also picks the columns: overdue / due soon → To do, recently Done → Done.
 import { useEffect, useState } from "react";
 
 import { Icon } from "../../components/Icon";
@@ -8,24 +9,31 @@ import { useI18n } from "../../i18n";
 import { filterDefaults, listActive, type ListFilterState, type PageFilterState } from "../../lib/filters";
 
 const PRESETS = ["all", "ch", "overdue", "due", "done"] as const;
-const KINDS = ["dep", "code", "ai", "secret", "config", "dast"] as const;
+const KINDS = ["dep", "code", "ai", "secret", "config", "dast", "pentest"] as const;
 
 export function FindingsFilterCard({
   filter,
   list,
   onFilter,
   onList,
+  onBoth,
   onClear,
   canBulkSla,
   onBulkSla,
+  canBulkPriority,
+  onBulkPriority,
 }: {
   filter: PageFilterState;
   list: ListFilterState;
   onFilter: (next: PageFilterState) => void;
   onList: (next: ListFilterState) => void;
+  /** Band and list together in one URL update (two separate updates would each start from the old URL). */
+  onBoth: (filter: PageFilterState, list: ListFilterState) => void;
   onClear: () => void;
   canBulkSla: boolean;
   onBulkSla: () => void;
+  canBulkPriority: boolean;
+  onBulkPriority: () => void;
 }) {
   const { t } = useI18n();
   const [more, setMore] = useState(list.scan !== "all" || list.wf !== "all" || list.found !== "all");
@@ -76,10 +84,9 @@ export function FindingsFilterCard({
                 className="chip"
                 type="button"
                 aria-pressed={list.preset === p}
-                onClick={() => {
-                  onList({ ...list, preset: p, sla: "all" });
-                  onFilter({ ...filter, state: p === "done" ? "done" : "to_do" });
-                }}
+                onClick={() =>
+                  onBoth({ ...filter, state: p === "done" ? "done" : p === "overdue" || p === "due" ? "to_do" : "all" }, { ...list, preset: p, sla: "all" })
+                }
               >
                 {t(`preset.${p}`)}
               </button>
@@ -94,6 +101,12 @@ export function FindingsFilterCard({
             {t("ff.more")}
             {moreCount ? <span className="fbar__badge">{moreCount}</span> : null}
           </button>
+          {canBulkPriority ? (
+            <button className="btn" type="button" onClick={onBulkPriority}>
+              <Icon name="prio" />
+              {t("prb.open")}
+            </button>
+          ) : null}
           {canBulkSla ? (
             <button className="btn" type="button" onClick={onBulkSla}>
               <Icon name="clock" />
@@ -110,6 +123,7 @@ export function FindingsFilterCard({
             ["ci", "CI"],
             ["uat", "UAT"],
             ["cd", "CD"],
+            ["manual", t("src.manual")],
           ])}
           {sel("ffDate", "found", t("ff.date"), [
             ["all", t("ff.d.all")],
@@ -124,11 +138,10 @@ export function FindingsFilterCard({
 
   return (
     <PageFilters
+      multi
+      scopePage="findings"
       value={filter}
-      onChange={(next) => {
-        onFilter(next);
-        if (list.preset !== "all") onList({ ...list, preset: "all" });
-      }}
+      onChange={(next) => (list.preset !== "all" ? onBoth(next, { ...list, preset: "all" }) : onFilter(next))}
       extraField={field}
       extraRows={rows}
     />

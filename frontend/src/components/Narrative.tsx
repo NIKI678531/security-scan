@@ -8,6 +8,8 @@ import type { Citation, Segment, Sentence } from "../api/types";
 export interface NarrativeActions {
   openApp: (id: string) => void;
   drill: (segment: Extract<Segment, { t: "query" }>) => void;
+  /** Where Finding Detail links come from (its breadcrumb goes back there). */
+  from?: string;
 }
 
 const NarrativeContext = createContext<NarrativeActions>({ openApp: () => undefined, drill: () => undefined });
@@ -35,7 +37,7 @@ function SegmentView({ seg }: { seg: Segment }) {
       );
     case "finding":
       return (
-        <Link className="mono" to={`/findings/${seg.id}`}>
+        <Link className="mono" to={`/findings/${seg.id}`} state={actions.from ? { from: actions.from } : undefined}>
           {seg.label}
         </Link>
       );
@@ -73,7 +75,7 @@ export function Cites({ citations }: { citations: Citation[] }) {
         const key = `${c.type}:${c.id}`;
         if (c.type === "finding")
           return (
-            <Link key={key} className="cite" to={`/findings/${c.id}`} data-tip={c.tip ?? c.label}>
+            <Link key={key} className="cite" to={`/findings/${c.id}`} state={actions.from ? { from: actions.from } : undefined} data-tip={c.tip ?? c.label}>
               {c.label}
             </Link>
           );

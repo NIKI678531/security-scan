@@ -1,5 +1,5 @@
-// Thin fetch wrapper. Every request carries the UI language (narrative text), the active role (multi-role
-// users, Spec 0010) and, for state-changing calls, the same-origin request header the API requires.
+// Thin fetch wrapper. Every request carries the UI language (narrative text) and, for state-changing calls, the
+// same-origin request header the API requires. Errors keep the API's code (string or {code, ...} detail).
 import { activeLang } from "../i18n";
 
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number>;
@@ -19,7 +19,7 @@ export function setUnauthorizedHandler(handler: ((detail: string) => void) | nul
 }
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
-type JsonObject = { [key: string]: Json };
+export type JsonObject = { [key: string]: Json };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -64,8 +64,15 @@ export function describeDetail(body: Json, fallback: string): string {
     const detail = body.detail;
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail)) return detail.map(issueText).join("; ");
+    if (isObject(detail) && typeof detail.code === "string") return detail.code;
   }
   return fallback;
+}
+
+/** Extra fields of a structured error detail (e.g. owners_full: application_name, owners). */
+export function detailFields(error: ApiError): JsonObject {
+  const detail = error.body?.detail;
+  return detail !== undefined && detail !== null && isObject(detail) ? detail : {};
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -106,6 +113,12 @@ async function sendJson<T>(method: string, path: string, body?: object): Promise
 }
 
 export const apiPost = <T>(path: string, body?: object) => sendJson<T>("POST", path, body);
+
+/** Multipart upload (manual scan results, Spec 0016); the browser sets the boundary header. */
+export async function apiPostForm<T>(path: string, form: FormData): Promise<T> {
+  const response = await request(path, { method: "POST", body: form });
+  return (await response.json()) as T;
+}
 export const apiPatch = <T>(path: string, body?: object) => sendJson<T>("PATCH", path, body);
 export const apiPut = <T>(path: string, body?: object) => sendJson<T>("PUT", path, body);
 

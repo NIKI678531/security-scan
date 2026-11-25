@@ -1,19 +1,18 @@
-// Findings grouped by Application (Spec 0011 §Findings): header counts, Owner chips (editable by Dashboard
-// Admin), read-only 「SLA 已调整」, anomaly tags, and the first rows with 「显示其余 n 个」 in place.
-import { useState } from "react";
+// Findings grouped by Application (Spec 0014): header counts, Owner chips (editable with maintain_owners),
+// read-only 「SLA 已调整」, anomaly tags, 「下载整改包（n）」 for the whole Application, then the AI line and the
+// To do | Done columns. Not onboarded Applications are listed last without numbers and can take a manual upload.
 import { Link } from "react-router-dom";
 
 import type { QueryParams } from "../../api/client";
-import { useFindingList } from "../../api/hooks";
-import type { AppHeader, FindingGroup, FindingRow, SlaPolicy } from "../../api/types";
+import type { AppHeader, FindingGroup, FindingGroups, GroupPermissions, Lane, SlaPolicy } from "../../api/types";
 import { SEVERITIES } from "../../api/types";
 import { Icon } from "../../components/Icon";
-import { OwnerChips, Ring, RuleCell, SevBadge, SlaTag, Spill, StateTag } from "../../components/ui";
+import { OwnerChips, Ring, Spill } from "../../components/ui";
 import { useI18n } from "../../i18n";
+import type { CardSort } from "../../lib/filters";
 import { fmtDate, fmtDateTime } from "../../lib/format";
 import { useSlaText } from "../../lib/labels";
-
-const GROUP_ROWS = 5;
+import { AiLineView, AppLanes } from "./Lanes";
 
 export function SlaAdjustedTag({ policy }: { policy: SlaPolicy }) {
   const { t, lang } = useI18n();
@@ -29,61 +28,20 @@ export function SlaAdjustedTag({ policy }: { policy: SlaPolicy }) {
   );
 }
 
-function SortHead({ label, value, sort, dir, onSort }: { label: string; value: string; sort: string; dir: string; onSort: (key: string) => void }) {
-  const on = sort === value;
-  return (
-    <button className="sort" type="button" aria-pressed={on} onClick={() => onSort(value)}>
-      {label}
-      {on ? <Icon name={dir === "asc" ? "down" : "up"} /> : null}
-    </button>
-  );
+export interface GroupActions {
+  onOwners: (app: AppHeader) => void;
+  onPackage: (app: AppHeader, count: number) => void;
+  onUpload: (appId: string) => void;
 }
 
-function RowView({ f, checked, onCheck }: { f: FindingRow; checked: boolean; onCheck: (on: boolean) => void }) {
-  const { t, lang } = useI18n();
-  const left =
-    f.sla_state === "done" ? "—" : f.sla_state === "overdue" || f.sla_state === "due_soon" ? <SlaTag sla={f.sla_state} overdueDays={f.overdue_days} daysLeft={f.days_left} /> : <span className="num">{f.days_left ?? "—"}</span>;
+export function PackageButton({ app, count, permitted, onPackage }: { app: AppHeader; count: number; permitted: boolean; onPackage: GroupActions["onPackage"] }) {
+  const { t } = useI18n();
+  if (!permitted || !count) return null;
   return (
-    <tr>
-      <td>
-        <input className="checkbox" type="checkbox" checked={checked} aria-label={t("board.select", { id: f.key })} onChange={(e) => onCheck(e.target.checked)} />
-      </td>
-      <td>
-        <div className="ftitle">
-          <Link className="link" to={`/findings/${f.id}`} title={f.title}>
-            {f.name}
-          </Link>
-          <span>
-            {f.key}
-            {f.processing && f.state === "to_do" ? ` · ${t("lbl.processing")}` : ""}
-          </span>
-        </div>
-      </td>
-      <td>
-        <RuleCell cve={f.cve} rule={f.rule_id} />
-      </td>
-      <td>
-        <SevBadge sev={f.severity} />
-      </td>
-      <td>
-        <StateTag state={f.state} />
-      </td>
-      <td className="num muted">{fmtDate(f.first_seen_at, lang)}</td>
-      <td className="num muted">
-        {f.state === "done" ? "—" : fmtDate(f.due_date, lang)}
-        {f.sla_adjusted && f.state === "to_do" ? <span className="due-mark" title={t("sla.adjusted")}>*</span> : null}
-      </td>
-      <td>{left}</td>
-      <td>
-        {f.source_run ? (
-          <Link className="mono" to={`/findings/runs/${f.source_run.id}`}>
-            {f.source_run.label}
-          </Link>
-        ) : (
-          "—"
-        )}
-      </td>
-    </tr>
+    <button className="btn btn--sm" type="button" title={t("board.pkgTitle")} onClick={() => onPackage(app, count)}>
+      <Icon name="package" />
+      {t("board.packageN", { n: count })}
+    </button>
   );
 }
 
@@ -92,34 +50,23 @@ export function GroupCard({
   open,
   onToggle,
   filtered,
-  selected,
-  onSelect,
-  sort,
-  dir,
-  onSort,
-  listParams,
-  onEditOwners,
+  lanes,
+  params,
+  cardSort,
+  actions,
 }: {
   group: FindingGroup;
   open: boolean;
   onToggle: () => void;
   filtered: boolean;
-  selected: ReadonlyMap<number, number>;
-  onSelect: (rows: FindingRow[], on: boolean) => void;
-  sort: string;
-  dir: string;
-  onSort: (key: string) => void;
-  listParams: QueryParams;
-  onEditOwners: ((app: AppHeader) => void) | null;
+  lanes: Lane[];
+  params: QueryParams;
+  cardSort: CardSort;
+  actions: GroupActions;
 }) {
   const { t, lang } = useI18n();
-  const [more, setMore] = useState(false);
   const a = group.application;
   const c = a.counts;
-  const rest = useFindingList({ ...listParams, application_id: [a.id], limit: 500 }, open && more && group.matched > group.items.length);
-  const items = more && rest.data ? rest.data.items : group.items.slice(0, GROUP_ROWS);
-  const allRows = rest.data?.items ?? group.items;
-  const allOn = allRows.length > 0 && allRows.every((f) => selected.has(f.id));
   const meta: JSX.Element[] = [];
   if (c.overdue)
     meta.push(
@@ -132,7 +79,7 @@ export function GroupCard({
   if (filtered)
     meta.push(
       <span className="match" key="match">
-        {t("grp.match", { m: group.matched, n: group.total })}
+        {t("grp.match", { m: group.matched, n: group.todo.total + group.done.total })}
       </span>,
     );
 
@@ -147,13 +94,16 @@ export function GroupCard({
                 <span className="agroup__name">{a.name}</span>
               </button>
             </h3>
-            <OwnerChips owners={a.owners} onEdit={onEditOwners ? () => onEditOwners(a) : undefined} editLabel={t("own.edit", { app: a.name })} />
+            <OwnerChips owners={a.owners} onEdit={group.permissions.owners ? () => actions.onOwners(a) : undefined} editLabel={t("own.edit", { app: a.name })} />
             <SlaAdjustedTag policy={a.sla_policy} />
             {a.anomalies.map((x) => (
               <span key={`${x.pipeline}-${x.kind}`} className={`tag${x.kind === "stale" ? "" : x.kind === "incomplete" ? " tag--warn" : " tag--bad"}`}>
                 {x.pipeline.toUpperCase()} · {t(`an.k.${x.kind}`)}
               </span>
             ))}
+            <Link className="link agroup__link" to={`/applications/${encodeURIComponent(a.id)}`}>
+              {t("grp.appDetail")}
+            </Link>
           </div>
           <div className="agroup__stats">
             {SEVERITIES.map((s) => (
@@ -171,64 +121,39 @@ export function GroupCard({
             ) : null}
           </div>
         </div>
-        <div className="agroup__rings">
-          <Ring kind="todo" n={c.to_do} />
-          <Ring kind="done" n={c.done_in_period} />
+        <div className="agroup__side">
+          <PackageButton app={a} count={group.package_count} permitted={group.permissions.package} onPackage={actions.onPackage} />
+          <div className="agroup__rings">
+            <Ring kind="todo" n={c.to_do} />
+            <Ring kind="done" n={c.done_in_period} />
+          </div>
         </div>
       </div>
       {open ? (
         <div className="agroup__body" id={`grpb-${a.id}`}>
-          {group.matched ? (
-            <>
-              <div className="table-wrap">
-                <table className="table table--findings">
-                  <thead>
-                    <tr>
-                      <th>
-                        <input className="checkbox" type="checkbox" checked={allOn} aria-label={t("grp.selectAll", { app: a.name })} onChange={(e) => onSelect(allRows, e.target.checked)} />
-                      </th>
-                      <th>{t("th.title")}</th>
-                      <th>{t("th.rule")}</th>
-                      <th>
-                        <SortHead label={t("th.sev")} value="sev" sort={sort} dir={dir} onSort={onSort} />
-                      </th>
-                      <th>{t("th.state")}</th>
-                      <th>
-                        <SortHead label={t("th.found")} value="found" sort={sort} dir={dir} onSort={onSort} />
-                      </th>
-                      <th>
-                        <SortHead label={t("th.due")} value="due" sort={sort} dir={dir} onSort={onSort} />
-                      </th>
-                      <th>{t("th.left")}</th>
-                      <th>{t("th.run")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((f) => (
-                      <RowView key={f.id} f={f} checked={selected.has(f.id)} onCheck={(on) => onSelect([f], on)} />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {group.matched > GROUP_ROWS ? (
-                <div className="agroup__more">
-                  <button className="btn btn--sm" type="button" onClick={() => setMore((m) => !m)} aria-busy={more && rest.isFetching}>
-                    {more ? t("grp.less") : t("grp.more", { n: group.matched - GROUP_ROWS })}
-                  </button>
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <div className="agroup__empty">{t(filtered ? "list.empty" : "grp.empty")}</div>
-          )}
+          <div className="agroup__lanes">
+            <AiLineView line={group.ai_line} />
+            <AppLanes
+              appId={a.id}
+              appName={a.name}
+              todo={group.todo}
+              done={group.done}
+              lanes={lanes}
+              params={params}
+              cardSort={cardSort}
+              emptyTodo={filtered ? "board.emptyFilter" : "board.emptyTodo"}
+              emptyDone="board.emptyDonePeriod"
+            />
+          </div>
         </div>
       ) : null}
     </section>
   );
 }
 
-/** Not onboarded (ADR 0025): listed so "no data" never reads as 0; numbers are —, Owners can still be set. */
-export function PendingGroup({ app, onEditOwners }: { app: AppHeader; onEditOwners: ((app: AppHeader) => void) | null }) {
+/** Not onboarded (ADR 0025): listed so "no data" never reads as 0; numbers are —, Owners can still be set and a
+ * manual upload onboards an Application without pipelines (Spec 0016). */
+export function PendingGroup({ app, permissions, actions }: { app: FindingGroups["not_onboarded"][number]; permissions: GroupPermissions; actions: GroupActions }) {
   const { t } = useI18n();
   return (
     <section className="card agroup agroup--pending" id={`grp-${app.id}`} aria-label={app.name}>
@@ -242,7 +167,7 @@ export function PendingGroup({ app, onEditOwners }: { app: AppHeader; onEditOwne
               </span>
             </h3>
             <span className="tag">{t("al.pending")}</span>
-            <OwnerChips owners={app.owners} onEdit={onEditOwners ? () => onEditOwners(app) : undefined} editLabel={t("own.edit", { app: app.name })} />
+            <OwnerChips owners={app.owners} onEdit={permissions.owners ? () => actions.onOwners(app) : undefined} editLabel={t("own.edit", { app: app.name })} />
           </div>
           <div className="agroup__stats">
             {SEVERITIES.map((s) => (
@@ -251,9 +176,17 @@ export function PendingGroup({ app, onEditOwners }: { app: AppHeader; onEditOwne
             <span className="agroup__meta">{t("grp.onboardedAt", { d: "—" })}</span>
           </div>
         </div>
-        <div className="agroup__rings">
-          <Ring kind="todo" n={null} />
-          <Ring kind="done" n={null} />
+        <div className="agroup__side">
+          {permissions.upload ? (
+            <button className="btn btn--sm" type="button" onClick={() => actions.onUpload(app.id)}>
+              <Icon name="upload" />
+              {t("up.open")}
+            </button>
+          ) : null}
+          <div className="agroup__rings">
+            <Ring kind="todo" n={null} />
+            <Ring kind="done" n={null} />
+          </div>
         </div>
       </div>
     </section>

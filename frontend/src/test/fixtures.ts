@@ -1,32 +1,59 @@
 // Shared builders for component and route tests. Hooks are mocked per test file; these only shape the data.
 import { vi } from "vitest";
 
-import type { AppCounts, FindingGroup, FindingRow, Me, PageKey, Role, SlaPolicy } from "../api/types";
+import type { AppCounts, ConsoleTab, FindingGroup, LaneCard, Me, PageKey, Permission, Role, RoleAssignment, SlaPolicy } from "../api/types";
 import type { AuthValue } from "../auth/context";
 
 export const pendingQuery = () => ({ data: undefined, isPending: true, isError: false, isFetching: true, error: null, dataUpdatedAt: 0, refetch: vi.fn() });
 
 export const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false, error: null, reset: vi.fn() });
 
-const PAGES: Record<Role, PageKey[]> = {
-  dashboard_admin: ["overview", "findings", "applications", "reports"],
-  it_head: ["overview", "findings", "reports"],
-  security_admin: ["overview", "findings", "reports"],
-  application_owner: ["applications", "reports"],
+const VIEW: Permission[] = ["view_overview", "view_findings", "view_scan_runs", "view_reports"];
+
+/** Role defaults as seeded (ADR 0033 D5, ADR 0035): Admin without replay / gate / manage_access; Owner works only
+ * on their own Applications. */
+const PERMISSIONS: Record<Role, Permission[]> = {
+  dashboard_admin: [
+    ...VIEW,
+    "download_remediation_package",
+    "set_priority",
+    "set_application_sla",
+    "upload_scan_results",
+    "void_manual_upload",
+    "replay",
+    "decide_security_gate",
+    "maintain_application",
+    "maintain_owners",
+    "manage_access",
+  ],
+  admin: [...VIEW, "download_remediation_package", "set_priority", "set_application_sla", "upload_scan_results", "void_manual_upload", "maintain_application", "maintain_owners"],
+  application_owner: [...VIEW, "download_remediation_package", "upload_scan_results", "void_manual_upload"],
+};
+
+const CONSOLE: Record<Role, ConsoleTab[]> = {
+  dashboard_admin: ["people", "roles", "applications"],
+  admin: ["applications"],
+  application_owner: [],
 };
 
 export function me(role: Role, extra: Partial<Me> = {}): Me {
+  const owned = role === "application_owner" ? ["datafabric2"] : [];
+  const assignment: RoleAssignment = {
+    role,
+    scope_rule: role === "application_owner" ? "owned" : "all",
+    application_ids: owned,
+    derived: role === "application_owner",
+  };
+  const pages: PageKey[] = ["overview", "findings", "reports"];
   return {
     oid: `oid-${role}`,
     name: "Niki Li",
     email: "niki.li@csopasset.com",
-    roles: [role],
-    active_role: role,
-    pages: PAGES[role],
-    home: role === "application_owner" ? "applications" : "overview",
-    gateway: role === "dashboard_admin",
-    capabilities: [],
-    scope: { all: role !== "application_owner", application_ids: role === "application_owner" ? ["datafabric2"] : [] },
+    roles: [assignment],
+    permissions: Object.fromEntries(PERMISSIONS[role].map((p) => [p, { all: role !== "application_owner", application_ids: owned }])),
+    pages,
+    home: "overview",
+    admin_console: CONSOLE[role],
     applications: [],
     auth_mode: "password",
     session_expires_at: null,
@@ -41,7 +68,6 @@ export function auth(user: Me | null, extra: Partial<AuthValue> = {}): AuthValue
     loading: false,
     signedOut: user === null,
     unavailable: null,
-    switchRole: vi.fn(),
     signOut: vi.fn(),
     refresh: vi.fn(),
     ...extra,
@@ -73,42 +99,32 @@ const COUNTS: AppCounts = {
   score: 10,
 };
 
-export function findingRow(extra: Partial<FindingRow> = {}): FindingRow {
+export function laneCard(extra: Partial<LaneCard> = {}): LaneCard {
   return {
     id: 13,
     key: "F-000013",
-    title: "pillow: buffer overflow",
     name: "Pillow 图像库缓冲区溢出",
-    explained: true,
-    application: { id: "datafabric2", name: "Datafabric2" },
-    owners: ["Daniel Chan"],
-    rule_id: "CVE-2024-28219",
-    cve: "CVE-2024-28219",
-    kind: "dep",
-    finding_type: "dependency",
-    pipeline: "ci",
-    scanner: "trivy",
+    title: "pillow: buffer overflow",
     severity: "critical",
+    business_priority: "P0",
+    cve: "CVE-2024-28219",
+    rule_id: "CVE-2024-28219",
+    kind: "dep",
     state: "to_do",
     sla_state: "overdue",
     days_left: null,
     overdue_days: 74,
-    first_seen_at: "2026-09-05T01:00:00Z",
-    response_started_at: "2026-09-05T01:00:00Z",
-    done_at: null,
     due_date: "2026-09-07",
+    explanation: { summary: "图像库存在缓冲区溢出。", risk: null, fix: "升级到 10.3.0。", source: "kb" },
     location: "requirements.txt",
-    source_run: { id: 267, label: "RUN-17000000267" },
-    processing: false,
-    business_priority: null,
-    expected_completion: null,
-    sla_adjusted: false,
-    row_version: 1,
+    scanner: "trivy",
+    run: { id: 267, label: "RUN-17000000267" },
+    done_at: null,
     ...extra,
   };
 }
 
-export function findingGroup(items: FindingRow[] = [findingRow()]): FindingGroup {
+export function findingGroup(todo: LaneCard[] = [laneCard()], done: LaneCard[] = []): FindingGroup {
   return {
     application: {
       id: "datafabric2",
@@ -117,15 +133,22 @@ export function findingGroup(items: FindingRow[] = [findingRow()]): FindingGroup
       owners: [{ oid: "oid-daniel", name: "Daniel Chan", email: null }],
       onboarding_status: "onboarded",
       onboarded_at: "2026-03-04",
+      onboarding_source: "github",
       repository: "csop-ai/datafabric2",
       series_slot: 0,
       row_version: 1,
       counts: COUNTS,
       anomalies: [{ pipeline: "uat", kind: "incomplete" }],
       sla_policy: POLICY,
+      priority_policy: { critical: "P0", high: "P1", medium: "P2", low: "P3" },
     },
-    matched: items.length,
-    total: items.length,
-    items,
+    matched: todo.length + done.length,
+    todo: { items: todo, total: todo.length },
+    done: { items: done, total: done.length },
+    ai_line: { lead: null, more: [] },
+    permissions: { package: true, owners: false, upload: true, sla: true, priority: true },
+    package_count: todo.length,
   };
 }
+
+export const SLA_POLICY = POLICY;

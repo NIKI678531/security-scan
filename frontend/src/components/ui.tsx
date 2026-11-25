@@ -59,11 +59,6 @@ export function SlaTag({ sla, overdueDays, daysLeft }: { sla: SlaState; overdueD
   return null;
 }
 
-export function ProcTag({ processing, state }: { processing: boolean; state: FindingState }) {
-  const { t } = useI18n();
-  return processing && state === "to_do" ? <span className="tag">{t("lbl.processing")}</span> : null;
-}
-
 /** CVE links go to NVD in a new window; anything not shaped like a CVE is plain text. */
 export function CveLink({ cve }: { cve: string }) {
   const { t } = useI18n();

@@ -2,21 +2,52 @@
 
 export type Severity = "critical" | "high" | "medium" | "low";
 export type AnySeverity = Severity | "info";
-export type Role = "dashboard_admin" | "it_head" | "security_admin" | "application_owner";
-export type PageKey = "overview" | "findings" | "applications" | "reports";
+/** Three roles (ADR 0031 / 0034): Dashboard Admin, Admin and the derived Application Owner. */
+export type Role = "dashboard_admin" | "admin" | "application_owner";
+export type PageKey = "overview" | "findings" | "reports";
+export type ConsoleTab = "people" | "roles" | "applications";
+export type Permission =
+  | "view_overview"
+  | "view_findings"
+  | "view_scan_runs"
+  | "view_reports"
+  | "download_remediation_package"
+  | "set_priority"
+  | "set_application_sla"
+  | "upload_scan_results"
+  | "void_manual_upload"
+  | "replay"
+  | "decide_security_gate"
+  | "maintain_application"
+  | "maintain_owners"
+  | "manage_access";
 export type Pipeline = "ci" | "uat" | "cd";
 export type FindingState = "to_do" | "done";
 export type SlaState = "done" | "overdue" | "due_soon" | "on_track" | "none";
-export type Kind = "dep" | "code" | "ai" | "secret" | "config" | "dast";
-export type StageState = "ok" | "fail" | "warn" | "na";
+export type Kind = "dep" | "code" | "ai" | "secret" | "config" | "dast" | "pentest";
+export type StageState = "ok" | "fail" | "warn" | "na" | "wait" | "void";
 export type AnomalyKind = "failed" | "parse" | "incomplete" | "stale";
 export type PipelineStatus = "ok" | "failed" | "not_counted" | "stale" | "none";
-export type AuditCategory = "access" | "work" | "package" | "export" | "notify" | "replay";
 export type OnboardingStatus = "onboarded" | "not_onboarded";
+export type Importance = "critical" | "high" | "medium";
+export type Priority = "P0" | "P1" | "P2" | "P3";
+export type Lane = "todo" | "done";
+export type TestType = "pentest" | "sast" | "dast" | "sca" | "secret" | "other";
+export type UploadMethod = "file" | "report" | "manual_entry";
 
 export const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
 export const LEAD_SEVERITIES: Severity[] = ["critical", "high", "medium"];
 export const PIPELINES: Pipeline[] = ["ci", "uat", "cd"];
+export const PRIORITIES: Priority[] = ["P0", "P1", "P2", "P3"];
+export const IMPORTANCES: Importance[] = ["critical", "high", "medium"];
+export const TEST_TYPES: TestType[] = ["pentest", "sast", "dast", "sca", "secret", "other"];
+/** Permission groups of the Admin console tables (prototype round 11). */
+export const PERMISSION_GROUPS: Array<{ group: "view" | "work" | "upload" | "manage"; items: Permission[] }> = [
+  { group: "view", items: ["view_overview", "view_findings", "view_scan_runs", "view_reports"] },
+  { group: "work", items: ["download_remediation_package", "set_priority", "set_application_sla"] },
+  { group: "upload", items: ["upload_scan_results", "void_manual_upload"] },
+  { group: "manage", items: ["replay", "decide_security_gate", "maintain_application", "maintain_owners", "manage_access"] },
+];
 
 export interface AuthConfig {
   mode: "entra" | "password" | "none";
@@ -35,17 +66,28 @@ export interface ScopeApp {
   onboarded_at: string | null;
 }
 
+export interface RoleAssignment {
+  role: Role;
+  scope_rule: "all" | "selected" | "owned";
+  application_ids: string[];
+  derived: boolean;
+}
+
+/** Where a permission applies: every live Application, or the listed ones. */
+export interface PermissionScope {
+  all: boolean;
+  application_ids: string[];
+}
+
 export interface Me {
   oid: string;
   name: string;
   email: string | null;
-  roles: Role[];
-  active_role: Role;
+  roles: RoleAssignment[];
+  permissions: Partial<Record<Permission, PermissionScope>>;
   pages: PageKey[];
   home: PageKey | null;
-  gateway: boolean;
-  capabilities: string[];
-  scope: { all: boolean; application_ids: string[] };
+  admin_console: ConsoleTab[];
   applications: ScopeApp[];
   auth_mode: string;
   session_expires_at: string | null;
@@ -80,6 +122,11 @@ export interface Sentence {
   citations: Citation[];
   key?: string;
   icon?: string;
+}
+
+export interface AiLine {
+  lead: Sentence | null;
+  more: Array<Sentence & { label: string }>;
 }
 
 // ------------------------------------------------------------------ metrics
@@ -132,6 +179,7 @@ export interface AppHeader {
   owners: Owner[];
   onboarding_status: OnboardingStatus;
   onboarded_at: string | null;
+  onboarding_source: "github" | "manual" | null;
   repository: string | null;
   series_slot: number | null;
   row_version: number;
@@ -161,6 +209,8 @@ export interface SlaPolicy {
   changed_by: string | null;
   changed_at: string | null;
 }
+
+export type PriorityPolicy = Record<Severity, Priority>;
 
 export interface AnomalyItem {
   kind: AnomalyKind;
@@ -192,6 +242,7 @@ export interface OverviewApp extends AppHeader {
     to_do: number;
     done_in_period: number;
     remediation_rate: Rate;
+    remediation_time_per_owner: OwnerTime;
     critical: number;
     high: number;
     medium: number;
@@ -229,64 +280,67 @@ export interface RiskSeries {
 
 // ------------------------------------------------------------------ findings
 
-export interface FindingRow {
+/** One card of a To do | Done column (Findings groups and Application Detail, Spec 0014). */
+export interface LaneCard {
   id: number;
   key: string;
-  title: string;
   name: string;
-  explained: boolean;
-  application: { id: string; name: string };
-  owners: string[];
-  rule_id: string | null;
-  cve: string | null;
-  kind: Kind;
-  finding_type: string;
-  pipeline: Pipeline | null;
-  scanner: string;
+  title: string;
   severity: AnySeverity;
+  business_priority: Priority | null;
+  cve: string | null;
+  rule_id: string | null;
+  kind: Kind;
   state: FindingState;
   sla_state: SlaState;
   days_left: number | null;
   overdue_days: number;
-  first_seen_at: string;
-  response_started_at: string;
-  done_at: string | null;
   due_date: string | null;
+  explanation: { summary: string | null; risk: string | null; fix: string | null; source: string };
   location: string | null;
-  source_run: { id: number; label: string } | null;
-  processing: boolean;
-  business_priority: string | null;
-  expected_completion: string | null;
-  sla_adjusted: boolean;
-  row_version: number;
+  scanner: string;
+  run: { id: number; label: string } | null;
+  done_at: string | null;
 }
 
-/** A selected Finding and the row_version the user saw (bulk edit optimistic lock). */
-export interface BulkItem {
-  id: number;
-  row_version: number;
+export interface LanePage {
+  items: LaneCard[];
+  total: number;
+}
+
+export interface GroupPermissions {
+  package: boolean;
+  owners: boolean;
+  upload: boolean;
+  sla: boolean;
+  priority: boolean;
 }
 
 export interface GroupApp extends AppHeader {
   counts: AppCounts;
   anomalies: Array<{ pipeline: Pipeline; kind: AnomalyKind }>;
   sla_policy: SlaPolicy;
+  priority_policy: PriorityPolicy;
 }
 
 export interface FindingGroup {
   application: GroupApp;
   matched: number;
-  total: number;
-  items: FindingRow[];
+  todo: LanePage;
+  done: LanePage;
+  ai_line: AiLine;
+  permissions: GroupPermissions;
+  package_count: number;
 }
 
 export interface FindingGroups {
   filtered: boolean;
+  lanes: Lane[];
   total: number;
   applications_with_matches: number;
   groups: FindingGroup[];
   rest: FindingGroup[];
-  not_onboarded: Array<AppHeader & { counts: null; sla_policy: SlaPolicy }>;
+  not_onboarded: Array<AppHeader & { counts: null; sla_policy: SlaPolicy; permissions: GroupPermissions }>;
   data_updated_at: string;
 }
 
@@ -329,13 +383,15 @@ export interface FindingDetail {
   overdue_days: number;
   due_date: string | null;
   sla_policy: SlaPolicy;
+  business_priority: Priority | null;
+  priority_policy: PriorityPolicy;
   rule_id: string | null;
   cwe: string | null;
   cve: string | null;
   kind: Kind;
   finding_type: string;
   scanner: string;
-  pipeline: Pipeline | null;
+  pipeline: string | null;
   location: string | null;
   component: string | null;
   package: { name: string; version: string | null; fixed_version: string | null } | null;
@@ -360,20 +416,52 @@ export interface FindingDetail {
   evidence: { scanner: string; rule: string | null; location: string | null; masked: string | null; snippet: string | null; message: string | null };
   identity: { fingerprint: string; asset_scope_key: string; quality: string; rule: string; location: string };
   lifecycle: Array<{ kind: string; from_state: string | null; to_state: string; cycle_no: number; revision: number; at: string; run_id: number | null }>;
-  bindings: Array<{ series_id: number; pipeline: Pipeline; workflow: string; scanner: string; presence: string; last_present_at: string; cleared_at: string | null; watermark_at: string; retired: boolean }>;
+  bindings: Array<{
+    series_id: number;
+    pipeline: string | null;
+    workflow: string | null;
+    source: "github" | "manual";
+    test_type: TestType | null;
+    scanner: string;
+    presence: string;
+    last_present_at: string;
+    cleared_at: string | null;
+    watermark_at: string;
+    retired: boolean;
+  }>;
   related_runs: RunSummary[];
-  work: { business_priority: string | null; expected_completion: string | null; work_note: string | null; processing: boolean };
-  permissions: { set_priority: boolean; update_work_fields: boolean };
-  row_version: number;
+  /** The upload behind a manually reported Finding (Spec 0016). */
+  manual: { upload_id: number; run_id: number | null; run_label: string | null; test_type: TestType; tool_vendor: string | null; file: string | null; page: number | null } | null;
 }
 
-// ------------------------------------------------------------------ scan runs
+// ------------------------------------------------------------------ scan runs and manual uploads
+
+export interface ManualInfo {
+  upload_id: number;
+  status: "draft" | "confirmed" | "discarded" | "voided";
+  method: UploadMethod;
+  test_type: TestType;
+  tool_vendor: string | null;
+  test_completed_on: string;
+  version_ref: string | null;
+  notes: string | null;
+  uploaded_by: string;
+  uploaded_at: string;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  voided_by: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
+  row_version: number;
+}
 
 export interface RunSummary {
   id: number;
   label: string;
-  github_run_id: number;
-  pipeline: Pipeline | null;
+  source: "github" | "manual_upload";
+  manual_number: string | null;
+  github_run_id: number | null;
+  pipeline: string | null;
   workflow: string | null;
   completed_at: string | null;
   conclusion: string | null;
@@ -383,11 +471,12 @@ export interface RunSummary {
   results: number | null;
   raw: number | null;
   stages: StageState[];
-  status: PipelineStatus;
+  status: string;
   failed_stage: number | null;
   error: string | null;
   branch: string | null;
   sha: string | null;
+  manual: ManualInfo | null;
 }
 
 export type PipelineCell = RunSummary | { workflow: string; status: "none" } | null;
@@ -396,103 +485,149 @@ export interface RunGroups {
   rows: Array<{
     application: AppHeader;
     pipelines: Record<Pipeline, PipelineCell> | null;
+    manual_only: boolean;
+    manual: RunSummary | null;
     anomalies: Array<{ pipeline: Pipeline; kind: AnomalyKind }>;
+    permissions: { upload: boolean; remove: boolean };
   }>;
+  permissions: { upload: boolean; add_application: boolean };
   data_updated_at: string;
+}
+
+export interface RelatedFinding {
+  id: number;
+  key: string;
+  name: string;
+  severity: AnySeverity;
+  state: FindingState;
+  location: string | null;
+}
+
+export interface UploadFile {
+  id: number;
+  name: string;
+  size: number;
+  sha256: string;
+  content_type: string;
 }
 
 export interface RunDetail extends RunSummary {
   application: AppHeader;
-  repository: string;
-  html_url: string | null;
-  event: string | null;
-  actor: string | null;
-  started_at: string | null;
-  display_title: string | null;
-  dq_messages: Array<{ code: string; level: string; message: string; file: string | null }>;
-  artifacts: Array<{ name: string; size_bytes: number | null; status: string; sha256: string | null; parses: Array<{ file: string; parser: string; status: string; raw: number | null; parsed: number | null }> }>;
-  impact: { application: string; pipeline: Pipeline; state_not_updated: number; counted: boolean };
-  related_findings: Array<{ id: number; key: string; name: string; severity: AnySeverity; state: FindingState; location: string | null }>;
+  related_findings: RelatedFinding[];
   related_total: number;
-  gate_decisions: Array<{ decision: string; reason: string; actor: string; at: string }>;
-  permissions: { replay: boolean; gate: boolean };
+  permissions: { replay: boolean; gate: boolean; continue: boolean; void: boolean };
+  // GitHub runs
+  repository?: string;
+  html_url?: string | null;
+  event?: string | null;
+  actor?: string | null;
+  started_at?: string | null;
+  display_title?: string | null;
+  dq_messages?: Array<{ code: string; level: string; message: string; file: string | null }>;
+  artifacts?: Array<{ name: string; size_bytes: number | null; status: string; sha256: string | null; parses: Array<{ file: string; parser: string; status: string; raw: number | null; parsed: number | null }> }>;
+  impact?: { application: string; pipeline: Pipeline; state_not_updated: number; counted: boolean };
+  gate_decisions?: Array<{ decision: string; reason: string; actor: string; at: string }>;
+  // manual uploads
+  files?: UploadFile[];
+  series?: { key: string; test_type: TestType } | null;
+  draft_count?: number | null;
+  closed_findings?: Array<{ id: number; key: string }>;
+  withdrawn?: number;
+}
+
+export interface DraftItem {
+  seq: number;
+  title: string;
+  severity: AnySeverity;
+  cve: string | null;
+  cwe: string | null;
+  vendor_issue_id: string | null;
+  rule_id: string | null;
+  endpoint: string | null;
+  http_method: string | null;
+  parameter: string | null;
+  file_path: string | null;
+  symbol: string | null;
+  line: number | null;
+  location: string | null;
+  description: string | null;
+  recommendation: string | null;
+  evidence_page: number | null;
+  extracted_by: string;
+  edited: boolean;
+  included: boolean;
+}
+
+export interface ClosingFinding {
+  id: number;
+  key: string;
+  title: string;
+  severity: AnySeverity;
+}
+
+export interface ManualDraft {
+  id: number;
+  scan_run_id: number | null;
+  run_label: string | null;
+  application: { id: string; name: string };
+  method: UploadMethod;
+  test_type: TestType;
+  tool_vendor: string | null;
+  test_completed_on: string;
+  version_ref: string | null;
+  notes: string | null;
+  status: ManualInfo["status"];
+  parse_status: "parsed" | "unrecognised";
+  messages: Array<{ code: string; level: string; message: string; file?: string | null }>;
+  raw_count: number | null;
+  items: DraftItem[];
+  counts: { total: number; included: number };
+  files: UploadFile[];
+  closing_findings: ClosingFinding[];
+  can_confirm: boolean;
+  uploaded_by: string;
+  uploaded_at: string;
+  row_version: number;
+}
+
+/** A hand-entered / edited row as the API takes it (plain text; the server validates). */
+export interface ItemInput {
+  title: string;
+  severity: AnySeverity;
+  cve?: string | null;
+  cwe?: string | null;
+  vendor_issue_id?: string | null;
+  endpoint?: string | null;
+  http_method?: string | null;
+  parameter?: string | null;
+  file_path?: string | null;
+  symbol?: string | null;
+  line?: number | null;
+  description?: string | null;
+  recommendation?: string | null;
+  evidence_page?: number | null;
+  included?: boolean;
 }
 
 // ------------------------------------------------------------------ applications
 
-export interface AppRow extends AppHeader {
+export interface AppDetail extends AppHeader {
   metrics: AppCounts | null;
   pipelines: Record<Pipeline, { status: PipelineStatus; run_id: number | null; label: string | null; completed_at: string | null; workflow: string | null }> | null;
-  latest_scan_at: string | null;
-}
-
-export interface Opportunity {
-  key: string;
-  name: string;
-  cve: string | null;
-  severity: AnySeverity;
-  applications: number;
-  to_do: number;
-  segments: Segment[];
-  citations: Citation[];
-}
-
-export interface BoardSection {
-  application: AppHeader;
-  onboarded: boolean;
-  counts: { to_do: number; overdue: number; done_in_period: number } | null;
-  score: number;
-}
-
-export interface RemediationDashboard {
-  data_updated_at: string;
-  applied: { count: number; scope_total: number; names: string[] };
-  kpis: Kpis | null;
-  sections: BoardSection[];
-  board_severity_counts: SevCounts;
-  applications: AppRow[];
-  opportunities: Opportunity[];
-}
-
-export interface BoardCard {
-  id: number;
-  key: string;
-  name: string;
-  title: string;
-  severity: AnySeverity;
-  cve: string | null;
-  rule_id: string | null;
-  kind: Kind;
-  state: FindingState;
-  sla_state: SlaState;
-  days_left: number | null;
-  overdue_days: number;
-  processing: boolean;
-  due_date: string | null;
-  explanation: { summary: string | null; risk: string | null; fix: string | null; source: string };
-  location: string | null;
-  scanner: string;
-  run: { id: number; label: string } | null;
-  done_at: string | null;
-}
-
-export interface Board {
-  application: AppHeader;
-  ai: { lead: Sentence | null; more: Array<Sentence & { label: string }> } | null;
-  to_do: BoardCard[];
-  done: BoardCard[];
-  done_window: "period" | "60d" | null;
-}
-
-export interface AppDetail extends AppRow {
   description: string | null;
   notify_emails: string[];
+  requested_repository: string | null;
+  sources: { github: boolean; manual: boolean };
   sla_policy: SlaPolicy;
+  priority_policy: PriorityPolicy;
   workflows: Partial<Record<Pipeline, { id: number; name: string; cadence_hours: number | null; path: string | null }>>;
   kpis: Kpis | null;
-  history: Array<{ id: number; label: string; pipeline: Pipeline; workflow: string; completed_at: string | null; dq_status: string; conclusion: string | null; results: number | null; stages: StageState[] }>;
-  opportunities: Opportunity[];
-  permissions: { configure: boolean; package: boolean };
+  history: RunSummary[];
+  lanes: { todo: LanePage; done: LanePage } | null;
+  ai_line: AiLine | null;
+  package_count: number;
+  finding_counts: { total: number; to_do: number };
+  permissions: { configure: boolean; owners: boolean; package: boolean; upload: boolean; onboard: boolean };
 }
 
 export interface PackageResult {
@@ -501,6 +636,7 @@ export interface PackageResult {
   sha256: string;
   size_bytes: number;
   files: string[];
+  findings: string[];
   audit_event: string;
   download_url: string;
 }
@@ -512,7 +648,35 @@ export interface SlaPreview {
   due_soon: { before: number; after: number };
 }
 
-// ------------------------------------------------------------------ reports & audit
+/** Admin console › 应用 row (Spec 0015). */
+export interface ConsoleApp {
+  id: string;
+  name: string;
+  importance: Importance;
+  owners: Array<{ oid: string; name: string }>;
+  onboarding_status: OnboardingStatus;
+  onboarding_source: "github" | "manual" | null;
+  row_version: number;
+  permissions: { maintain_application: boolean; maintain_owners: boolean };
+}
+
+export interface ConsoleApps {
+  items: ConsoleApp[];
+  permissions: { add: boolean; restore: boolean };
+}
+
+export interface RemovedApp {
+  id: string;
+  name: string;
+  owners: Array<{ oid: string; name: string }>;
+  removed_at: string;
+  removed_by: string | null;
+  findings: number;
+  to_do: number;
+  row_version: number;
+}
+
+// ------------------------------------------------------------------ reports
 
 export interface ReportView {
   period: { start: string; end: string };
@@ -523,45 +687,29 @@ export interface ReportView {
   data_updated_at: string;
 }
 
-export interface AuditItem {
-  id: number;
-  key: string;
-  at: string;
-  actor: { oid: string; name: string; role: string };
-  role_label: string;
-  category: AuditCategory;
-  action: string;
-  summary: string;
-  application: { id: string; name: string } | null;
-  target: { type: string; id: string | null };
-  request_id: string | null;
-}
-
-export interface AuditView {
-  total: number;
-  items: AuditItem[];
-  actors: Array<{ oid: string; name: string }>;
-  by_day: Array<{ date: string; total: number; by_category: Partial<Record<AuditCategory, number>> }>;
-  by_category: Partial<Record<AuditCategory, number>>;
-  days: number;
-  data_updated_at: string;
-}
+// ------------------------------------------------------------------ Admin console
 
 /** Shown instead of the password itself (ADR 0029 D2). */
 export type PasswordStatus = "none" | "initial" | "initial_expired" | "user_set";
+export type ConfigurableRole = "admin" | "application_owner";
+export type Adjustments = Partial<Record<ConfigurableRole, Partial<Record<Permission, boolean>>>>;
+
+export interface GrantedRole {
+  role: "dashboard_admin" | "admin";
+  scope_rule: "all" | "selected";
+  application_ids: string[];
+}
 
 export interface GatewayUser {
   oid: string;
   name: string;
   email: string | null;
   source: string;
-  roles: Role[];
-  granted_roles: Role[];
-  owned_applications: string[];
-  pages: PageKey[] | null;
-  scope_all: boolean;
-  application_ids: string[];
-  access_row_version: number;
+  roles: GrantedRole[];
+  owned_application_ids: string[];
+  adjustments: Adjustments;
+  has_adjustments: boolean;
+  adjustable_roles: ConfigurableRole[];
   no_role: boolean;
   status: "active" | "disabled";
   disabled_at: string | null;
@@ -572,16 +720,27 @@ export interface GatewayUser {
   password_expires_at: string | null;
   credential_row_version: number;
   last_sign_in_at: string | null;
-  /** Account (e-mail, name, status) version. */
+  /** Person version: account, status, roles, ownership and adjustments all claim it. */
   row_version: number;
 }
 
 export interface Gateway {
   users: GatewayUser[];
-  applications: ScopeApp[];
+  applications: Array<ScopeApp & { owners: Array<{ oid: string; name: string }> }>;
   roles: Role[];
-  pages: PageKey[];
-  role_pages: Record<Role, PageKey[]>;
+  permissions: Permission[];
+  role_defaults: Record<ConfigurableRole, Permission[]>;
+  locked: Record<ConfigurableRole, Permission[]>;
+}
+
+export interface RoleRow {
+  role: Role;
+  permissions: Permission[];
+  locked: Permission[];
+  editable: boolean;
+  holders: number;
+  adjusted: number;
+  row_version: number;
 }
 
 export interface Person {

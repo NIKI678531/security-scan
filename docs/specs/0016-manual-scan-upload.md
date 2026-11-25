@@ -1,9 +1,9 @@
 # Spec 0016 — 手动上传扫描结果（含 PDF / Word 解析）与新增、删除应用
 
-* Status: Draft（2026-11-24，同日第二轮按 ADR 0033 修订：应用负责人默认可上传；2026-11-25 第三轮按 [ADR 0034](../adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) 修订：
+* Status: Done（2026-11-25 实施工单 1–5、8，工单 6 只有原件存证与模板框架、首个厂商模板等 D9，工单 7 等 D8；见「实施记录」；UAT 待签署。修订：2026-11-24，同日第二轮按 ADR 0033 修订：应用负责人默认可上传；2026-11-25 第三轮按 [ADR 0034](../adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) 修订：
   上传信息简化、手动检测序列 = 应用 + 测试类型、确认前列出将转为已完成的问题、SARIF / JSON 也进草稿、Word 报告、手动问题按位置定 Asset Scope、
   应用负责人默认可作废、新增 / 删除 / 恢复应用；2026-11-25 第四轮按 [ADR 0035](../adr/0035-drop-work-fields-and-audit-view-importance-sort-package-per-application.md) 修订：删除 `view_audit`，新增 / 删除应用只对管理员与平台管理员；
-  待批准；工单 6 阻塞于 PRD §14.2 D9，工单 7 阻塞于 D8）
+  工单 6 的首个厂商模板阻塞于 PRD §14.2 D9，工单 7 阻塞于 D8）
 * PRD: §1、§6.2、§6.3、§7（§7.10）、§8.3、§10.1、§11、§14.2 · ADR: [0032](../adr/0032-manual-scan-upload-and-pdf-parsing.md)（部分取代 ADR 0006、ADR 0025 D1）、
   [0034](../adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) D2、D8–D11（取代 ADR 0032 D2 / D3 / D5 / D7 / D8 / D10 的相应部分与 ADR 0033 D6 的作废默认）、
   0021、0031、0033 · CONTEXT 新词: 手动上传（Manual upload）、数据接入 / 扫描结果补充、待确认草稿（Pending draft）、确认入库（Confirm import）、
@@ -163,6 +163,23 @@
 | 7 | AI 抽取适配器（受 `SSCC_PDF_AI_EXTRACTION` 控制）+ threat-model 签字 | 6、D8 | 安全负责人签字 |
 | 8 | 整改包与问题详情对手动来源的展示；文件安全加固 | 1 | 验收 14、15 |
 | 9 | 权限负测、文档、UAT（必须覆盖「确认后将转为已完成的问题」） | 2–8 | 两组命令全绿；UAT 签署 |
+
+## 实施记录（2026-11-25）
+
+* 后端（commit a9992af）：手动 Scan Run 与序列（应用 + 测试类型）、SARIF / JSON / PDF / Word / 手工录入都先成草稿、
+  `closing-preview` 与 `closing_changed`、作废（撤下只由本次上传发现的问题并恢复被它关闭的问题）、新增 / 删除 / 恢复应用、
+  仅手动来源应用首次确认入库为「已接入（手动）」；`SSCC_PDF_AI_EXTRACTION` 只能为 `off`。
+* 本轮补充：问题详情返回 `manual`（测试类型、厂商、原始报告文件名与页码）并把手动上传列入相关运行；应用详情运行历史带上传信息；
+  只有 URL 的手动问题位置显示为「方法 + 地址」（原先 `location` 为空）；运行详情 `related_total` 只计范围内可见的问题；
+  运行的 `manual.row_version` 供作废使用。
+* 前端：`pages/findings/Upload.tsx`（三种方式、草稿核对、确认前列出将转为已完成的问题）、`lib/manualRows.ts`（规则与位置解析，单测）、
+  扫描运行「手动上传」列、手动上传记录、页头与行内「上传扫描结果」、「新增应用」与行「⋯ 删除应用」（`AppDialogs.tsx`）、运行详情手动版（文件下载、继续确认、作废）。
+* 有 GitHub 仓库的未接入应用（Registry 登记）上传后仍为「未接入」，由平台管理员完成接入（ADR 0025、ADR 0032 D10），其问题在接入前不进入任何列表。
+* 浏览器核对：给未接入应用手工录入一条并确认入库 → 运行详情；Client Portal 应用详情与手动问题详情（来源、原始报告与页码）。
+
+* 代码评审（high）后修正：草稿行只提交改动的字段（规则文本只替换它显示的那个标识，改标题或严重程度不会改变匹配的 Finding）；
+  草稿行按序号保持，保存一行不再清掉其他行正在输入的内容；手工录入确认失败时进入同一草稿重试，不再重复创建；
+  问题位置与手动身份一致，先用 endpoint 再用路径；运行详情先过滤可见问题再取前 50 条。
 
 ## 未决
 

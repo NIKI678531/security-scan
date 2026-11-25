@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { useOverview, useRiskSeries } from "../api/hooks";
-import type { AnomalyKind, Overview, OverviewApp, RiskSeries, Segment, Severity } from "../api/types";
+import type { AnomalyKind, Importance, Overview, OverviewApp, RiskSeries, Segment, Severity } from "../api/types";
 import { SEVERITIES } from "../api/types";
 import { useMeRequired } from "../auth/context";
 import { Icon, type IconName } from "../components/Icon";
@@ -17,6 +17,7 @@ import { useI18n, type MessageKey } from "../i18n";
 import { filterQuery, findingsDrillHref, readPageFilter, rememberSearch, writePageFilter, type PageFilterState } from "../lib/filters";
 import { fmtDateTime, fmtPct } from "../lib/format";
 import { useSevLabel } from "../lib/labels";
+import { can } from "../lib/permissions";
 import { useRefreshState } from "../lib/useRefreshState";
 import { LineSwatch, RiskLineChart, RiskTable } from "./overview/RiskTrend";
 import { seriesRows } from "./overview/series";
@@ -39,16 +40,16 @@ export default function OverviewPage() {
 
   useEffect(() => rememberSearch("overview", params.toString()), [params]);
   const setFilter = (next: PageFilterState) => setParams(writePageFilter("overview", next, new URLSearchParams(params)));
+  const findings = can(me, "view_findings");
   const actions = useMemo(
     () => ({
-      openApp: (id: string) => {
-        if (me.pages.includes("applications")) navigate(`/applications/${encodeURIComponent(id)}`);
-        else navigate(findingsDrillHref(filter, { app: id }));
+      from: "overview",
+      openApp: (id: string) => navigate(`/applications/${encodeURIComponent(id)}`),
+      drill: (seg: Extract<Segment, { t: "query" }>) => {
+        if (findings) navigate(seg.kind ? findingsDrillHref(filter, {}, { scan: seg.kind }) : findingsDrillHref(filter, {}, { q: seg.q }));
       },
-      drill: (seg: Extract<Segment, { t: "query" }>) =>
-        navigate(seg.kind ? findingsDrillHref(filter, {}, { scan: seg.kind }) : findingsDrillHref(filter, {}, { q: seg.q })),
     }),
-    [me.pages, navigate, filter],
+    [findings, navigate, filter],
   );
   const data = overview.data;
 
@@ -59,16 +60,23 @@ export default function OverviewPage() {
     else if (key === "done") navigate(findingsDrillHref(filter, { state: "done" }, { preset: "done" }));
     else navigate(findingsDrillHref(filter));
   };
+  // The list row opens Findings for the Application (or its detail without Findings); a count opens exactly those.
+  const openRow = (id: string) => (findings ? navigate(findingsDrillHref(filter, { apps: [id] }, {}, id)) : actions.openApp(id));
+  const drillRow = (id: string, key: "todo" | "done" | Severity) => {
+    if (!findings) return actions.openApp(id);
+    const band = key === "todo" || key === "done" ? { apps: [id], state: key === "done" ? ("done" as const) : ("to_do" as const) } : { apps: [id], sev: key, state: "to_do" as const };
+    navigate(findingsDrillHref(filter, band, {}, id));
+  };
 
   return (
     <NarrativeProvider value={actions}>
       <div className="page">
         <PageHead title={t("page.overview")} actions={<DataUpdated at={data?.data_updated_at} failedSince={refresh.failedSince} />} />
-        <PageFilters value={filter} onChange={setFilter} />
-        <KpiBand kpis={data?.kpis ?? null} label="KPI" drillable={() => true} onDrill={drill} />
+        <PageFilters multi scopePage="overview" value={filter} onChange={setFilter} />
+        <KpiBand kpis={data?.kpis ?? null} label="KPI" drillable={() => findings} onDrill={drill} />
         <div className="ov-grid">
           <RiskTrendCard filter={filter} highlight={hl} onHighlight={setHl} />
-          <AppListCard data={data} filter={filter} highlight={hl} onHighlight={setHl} onOpen={actions.openApp} />
+          <AppListCard data={data} filter={filter} highlight={hl} onHighlight={setHl} onOpen={openRow} onDrill={drillRow} />
         </div>
         <div className="insights">
           <AiCard data={data} onRegenerate={() => void overview.refetch()} />
@@ -168,7 +176,8 @@ function RiskTrendCard({ filter, highlight, onHighlight }: { filter: PageFilterS
 }
 
 type ListFilter = "all" | "critical" | "overdue" | "pending";
-type ListSort = "risk" | "todo" | "rate" | "name";
+type ListSort = "imp" | "risk" | "todo" | "rate" | "name";
+const IMPORTANCE_ORDER: string[] = ["critical", "high", "medium"];
 
 function RateMini({ rate }: { rate: number | null }) {
   return (
@@ -184,24 +193,52 @@ function RateMini({ rate }: { rate: number | null }) {
   );
 }
 
+/** A count in the list: opens exactly those Findings (round 9); 0 stays plain. */
+function DrillCell({ n, className, title, onDrill }: { n: number; className: string; title: string; onDrill: () => void }) {
+  return (
+    <td className={`val${className}`}>
+      {n ? (
+        <button
+          className="cell-btn"
+          type="button"
+          title={title}
+          aria-label={`${title} · ${n}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDrill();
+          }}
+        >
+          {n}
+        </button>
+      ) : (
+        n
+      )}
+    </td>
+  );
+}
+
+/** Applications (ADR 0035 D2): ordered by importance by default; the row opens Findings for the Application, a count
+ * opens exactly those Findings (severity → To do of that severity). */
 function AppListCard({
   data,
   filter,
   highlight,
   onHighlight,
   onOpen,
+  onDrill,
 }: {
   data: Overview | undefined;
   filter: PageFilterState;
   highlight: string | null;
   onHighlight: (id: string | null) => void;
   onOpen: (id: string) => void;
+  onDrill: (id: string, key: "todo" | "done" | Severity) => void;
 }) {
   const { t } = useI18n();
   const sevLabel = useSevLabel();
   const [q, setQ] = useState("");
   const [f, setF] = useState<ListFilter>("all");
-  const [sort, setSort] = useState<ListSort>("risk");
+  const [sort, setSort] = useState<ListSort>("imp");
   const needle = q.trim().toLowerCase();
   const rows = (data?.applications ?? [])
     .filter((a) => {
@@ -215,6 +252,7 @@ function AppListCard({
       if (!x.metrics && y.metrics) return 1;
       if (x.metrics && !y.metrics) return -1;
       if (!x.metrics || !y.metrics) return x.name.localeCompare(y.name);
+      if (sort === "imp") return IMPORTANCE_ORDER.indexOf(x.importance) - IMPORTANCE_ORDER.indexOf(y.importance) || y.score - x.score;
       if (sort === "todo") return y.metrics.to_do - x.metrics.to_do;
       if (sort === "rate") return (x.metrics.remediation_rate.rate ?? 2) - (y.metrics.remediation_rate.rate ?? 2);
       if (sort === "name") return x.name.localeCompare(y.name);
@@ -225,18 +263,22 @@ function AppListCard({
     <>
       <td className="app">
         <div className="app-cell">
-          <strong title={a.name}>
+          <strong title={t("al.impTip", { app: a.name, imp: t(`imp.${a.importance as Importance}`) })}>
             <LineSwatch slot={a.onboarding_status === "onboarded" ? a.series_slot : null} />
             {a.name}
           </strong>
-          {a.metrics ? null : (
+          {!a.metrics ? (
             <span>
               <span className="tag">
                 <Icon name="plug" />
                 {t("al.pending")}
               </span>
             </span>
-          )}
+          ) : a.onboarding_source === "manual" ? (
+            <span>
+              <span className="tag tag--manual">{t("al.manual")}</span>
+            </span>
+          ) : null}
         </div>
       </td>
       <td className="owner" title={a.owners.map((o) => o.name).join(", ")}>
@@ -270,7 +312,7 @@ function AppListCard({
           <label className="toolbar__group">
             <span className="toolbar__label">{t("al.sort")}</span>
             <select className="select select--inline" value={sort} onChange={(e) => setSort(e.target.value as ListSort)}>
-              {(["risk", "todo", "rate", "name"] as const).map((s) => (
+              {(["imp", "risk", "todo", "rate", "name"] as const).map((s) => (
                 <option key={s} value={s}>
                   {t(`al.s.${s}`)}
                 </option>
@@ -289,6 +331,7 @@ function AppListCard({
               <col />
               <col />
               <col />
+              <col className="c-time" />
               <col />
               <col />
               <col />
@@ -300,7 +343,7 @@ function AppListCard({
                 </th>
                 <th rowSpan={2}>{t("al.app")}</th>
                 <th rowSpan={2}>{t("al.owner")}</th>
-                <th className="band band--progress" colSpan={3}>
+                <th className="band band--progress" colSpan={4}>
                   {t("al.progress")}
                 </th>
                 <th className="band band--sev" colSpan={3}>
@@ -315,6 +358,7 @@ function AppListCard({
                 <th className="sub sub--progress" title={t("kpi.rateTitle")}>
                   {t("al.rate")}
                 </th>
+                <th className="sub sub--progress sub--wrap">{t("al.time")}</th>
                 {(["critical", "high", "medium"] as const).map((s) => (
                   <th key={s} className={`sub sub--${s}`}>
                     <Glyph sev={s} />
@@ -326,6 +370,8 @@ function AppListCard({
             <tbody>
               {rows.map((a, i) => {
                 const m = a.metrics;
+                const time = m?.remediation_time_per_owner;
+                const tip = (label: string) => t("al.drill", { app: a.name, k: label });
                 return (
                   <tr
                     key={a.id}
@@ -333,7 +379,7 @@ function AppListCard({
                     tabIndex={0}
                     onClick={() => onOpen(a.id)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
+                      if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                         e.preventDefault();
                         onOpen(a.id);
                       }
@@ -344,21 +390,33 @@ function AppListCard({
                   >
                     <td className="no">{i + 1}</td>
                     {cell(a)}
-                    {m ? (
+                    {m && time ? (
                       <>
-                        <td className={`val${m.to_do ? " is-todo" : ""}`}>{m.to_do}</td>
-                        <td className={`val${m.done_in_period ? " is-done" : ""}`}>{m.done_in_period}</td>
+                        <DrillCell n={m.to_do} className={m.to_do ? " is-todo" : ""} title={tip(t("al.todo"))} onDrill={() => onDrill(a.id, "todo")} />
+                        <DrillCell n={m.done_in_period} className={m.done_in_period ? " is-done" : ""} title={tip(t("al.done"))} onDrill={() => onDrill(a.id, "done")} />
                         <td className="val is-rate">
                           <RateMini rate={m.remediation_rate.rate} />
                         </td>
+                        <td className="val is-rate">
+                          <span
+                            className="num"
+                            title={time.owners ? t("kpi.timeTitle", { n: time.done, p: time.owners, d: time.total_days }) : t("kpi.noSample")}
+                          >
+                            {time.per_owner_days === null ? "—" : `${time.per_owner_days} ${t("kpi.days")}`}
+                          </span>
+                        </td>
                         {(["critical", "high", "medium"] as const).map((s) => (
-                          <td key={s} className={`val${m[s] ? ` is-${s}` : ""}${dim(s)}`}>
-                            {m[s]}
-                          </td>
+                          <DrillCell
+                            key={s}
+                            n={m[s]}
+                            className={`${m[s] ? ` is-${s}` : ""}${dim(s)}`}
+                            title={tip(sevLabel(s))}
+                            onDrill={() => onDrill(a.id, s)}
+                          />
                         ))}
                       </>
                     ) : (
-                      Array.from({ length: 6 }, (_, k) => (
+                      Array.from({ length: 7 }, (_, k) => (
                         <td key={k} className="val">
                           —
                         </td>

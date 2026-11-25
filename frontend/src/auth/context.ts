@@ -1,7 +1,7 @@
 // Session context shared by the app; the provider that fills it lives in ./AuthProvider.
 import { createContext, useContext } from "react";
 
-import type { AuthConfig, Me, Role } from "../api/types";
+import type { AuthConfig, Me } from "../api/types";
 
 export type Notice = "out" | "expired" | "disabled" | null;
 
@@ -12,7 +12,6 @@ export interface AuthValue {
   signedOut: boolean;
   /** Error text when the API cannot be reached at all. */
   unavailable: string | null;
-  switchRole: (role: Role) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
 }

@@ -1,7 +1,7 @@
 # Spec 0014 — 删除 Applications 页，整改看板并入安全问题列表，Priority 按应用设置
 
-* Status: Draft（2026-11-24 第二轮修订；2026-11-25 第三轮按 ADR 0034 修订：Priority 按「应用 × 严重级别」设置、删除选择条与批量更新、总览应用列表列清单；
-  2026-11-25 第四轮按 ADR 0035 修订：删除工作字段、整改包按应用下载（删除卡片勾选）、总览应用列表默认按重要程度排序；待批准；文件名沿用第一轮）
+* Status: Done（2026-11-25 实施，见「实施记录」；UAT 待签署。修订：2026-11-24 第二轮；2026-11-25 第三轮按 ADR 0034 修订：Priority 按「应用 × 严重级别」设置、删除选择条与批量更新、总览应用列表列清单；
+  2026-11-25 第四轮按 ADR 0035 修订：删除工作字段、整改包按应用下载（删除卡片勾选）、总览应用列表默认按重要程度排序；文件名沿用第一轮）
 * PRD: §5、§6.1、§6.2、§6.4、§6.5、§6.6、§10.3、§11 · ADR: [0030](../adr/0030-overview-hosts-remediation-board.md)（D1、D5、D7 仍有效）、
   [0033](../adr/0033-board-in-findings-and-per-person-permissions.md)（取代 ADR 0030 D2–D4、D6、D8、D9 与 ADR 0023 D1 的相应部分）、
   [0034](../adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) D3、D4、D8（取代 ADR 0033 D4 的选择条与批量更新、ADR 0031 D2 中 `set_priority` 的含义）、
@@ -142,6 +142,23 @@ Priority 只决定卡片 P 标签与排序：到期日、SLA 状态、KPI、报�
 | 4 | Priority 按应用与删除工作字段：迁移（`priority_policy`、删除逐条值与工作字段、迁移报告）、推导、`PUT /api/applications/priority-policy`、筛选卡对话框、P 标签与 Priority 排序、问题详情「整改状态」卡、删除 `PATCH` | 2、Spec 0015 工单 1 | 验收 10–13 |
 | 5 | 总览删除看板依赖、应用列表列、重要程度默认排序与钻取 | 2 | 验收 2–5、17 |
 | 6 | Application Detail 改造；退役旧端点；删除 `ApplicationsPage` 等；文档与 UAT | 1–5 | 验收 15、16；两组命令全绿 |
+
+## 实施记录（2026-11-25）
+
+* 工单 1–6 全部实施。后端（commit a9992af）：`findings/lanes.py`（两列、每列 5 条、`card_sort` 含 `priority`、lane 分页）、
+  `GET /api/findings/groups` 与 `/groups/{app}/lane/{todo|done}`、`PUT /api/applications/priority-policy`（全部成功或全部失败、每应用一条审计）、
+  按应用整改包 `POST /api/applications/{id}/remediation-package`（忽略筛选、拒绝 `finding_ids`、空包 422）、工作字段迁移与迁移报告、
+  `PATCH /api/findings/{id}` 405、退役端点 404。
+* 前端：`pages/findings/Lanes.tsx` / `Groups.tsx`（组头「下载整改包（n）」、只读「SLA 已调整」、AI 一句话、两列）、`FindingsPage`
+  （卡片排序、批量调整 Priority / SLA、`open` 参数展开钻取的分组）、总览应用列表（新列、默认按重要程度、计数可钻取、行打开该应用的安全问题）、
+  Application Detail（面包屑「安全问题 › 应用」、与分组相同的两列与整改包）、问题详情只读「整改状态」卡；删除 `ApplicationsPage` 与
+  `pages/applications/*`、`ProcTag`、`useFindingList`。
+* 浏览器核对（1600 宽，临时库 `sscc-review.db` + `sscc-seed --demo`，不改本机 `.env`）：验收 1–4、9、12、15 的页面表现；
+  「上传扫描结果」等宽版对话框按原型改为 920px。
+
+* 代码评审（high）后修正：快捷视图与带快捷视图时改筛选都在一次 URL 更新里同时写问题状态与快捷视图（原先两次更新互相覆盖）；
+  「集中问题 / 隐患」只在问题列表视图请求（只有 `view_scan_runs` 的人不再收到 404）；「负责人与重要程度」只改重要程度时不受负责人数量限制；
+  未知的运行结果数显示「—」而不是 0。
 
 ## 未决
 

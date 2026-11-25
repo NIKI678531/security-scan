@@ -1,10 +1,10 @@
 # Spec 0015 — 三个角色、可调整的功能权限、数据范围与管理后台
 
-* Status: Draft（2026-11-24；同日第二轮按 [ADR 0033](../adr/0033-board-in-findings-and-per-person-permissions.md) 修订：个人调整、应用负责人默认可上传；
+* Status: Done（2026-11-25 实施，见「实施记录」；UAT 待签署。修订：2026-11-24；同日第二轮按 [ADR 0033](../adr/0033-board-in-findings-and-per-person-permissions.md) 修订：个人调整、应用负责人默认可上传；
   2026-11-25 第三轮按 [ADR 0034](../adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) 修订：管理员与应用负责人分工与默认功能、删除汇报链、
   负责人在管理后台可勾选、`maintain_owners` 可下放、「应用」页签；
   2026-11-25 第四轮按 [ADR 0035](../adr/0035-drop-work-fields-and-audit-view-importance-sort-package-per-application.md) 修订：删除 `update_work_fields` 与 `view_audit`、
-  `maintain_application` / `maintain_owners` 不能授予应用负责人（应用负责人没有管理后台）、「负责人与重要程度」对话框；待批准）
+  `maintain_application` / `maintain_owners` 不能授予应用负责人（应用负责人没有管理后台）、「负责人与重要程度」对话框）
 * PRD: §2、§5.4、§6（各页「角色」行）、§8.3、§10.4、§11、§16.3、§16.6 · ADR: [0031](../adr/0031-three-roles-configurable-permissions-and-scope.md)（取代 ADR 0022 D1 / D4 / D5、
   ADR 0023 D3、ADR 0027 相应部分、ADR 0024 D13 的角色列表）、[0033](../adr/0033-board-in-findings-and-per-person-permissions.md) D6 / D7、
   [0034](../adr/0034-admin-owner-split-priority-by-application-and-simpler-upload.md) D1、D2、D5–D8（取代 ADR 0031 D2 部分默认值、D4 的 `owned` / `owned_and_reports`、D5、D7、D8、D11 的汇报链升级与 ADR 0033 D7 的 `maintain_owners` 锁定）、
@@ -173,6 +173,17 @@
 | 6 | 「应用」页签：`GET /api/applications?manage=true`、应用列表与「负责人与重要程度」对话框（`application.importance_changed`；新增 / 删除 / 恢复入口由 Spec 0016 工单 5 接入） | 2 | 验收 21、22 |
 | 7 | 逾期升级：负责人 → 数据范围覆盖该应用的管理员 | 1 | 验收 11 |
 | 8 | 文档、UAT、rbac-matrix 负测清单 | 2–7 | 验收 17；两组命令全绿；UAT 签署 |
+
+## 实施记录（2026-11-25）
+
+* 工单 1–7 实施（后端 commit a9992af：三角色迁移、`role_permission_sets` / `person_permission_overrides`、逐对 `can()`、
+  `/api/me` 新形状、`/api/gateway/users/{oid}/access` 与 `…/permissions`、`/api/gateway/roles`、逾期升级到覆盖该应用的管理员）。
+* 前端：`lib/permissions.ts`（`can` 只用于显示，服务端判定）、导航由 `/api/me.pages` 推导、管理后台入口由 `admin_console` 决定（没有页签则 404 页）；
+  管理后台三个页签 `pages/console/Access.tsx`（三行角色、管理员数据范围、负责的应用与其他负责人、个人调整列、当前可见应用、一次保存）、
+  `Roles.tsx`、`Apps.tsx`（负责人与重要程度、新增 / 删除、平台管理员恢复）；删除「预览变更」对话框与页面组合。
+* 「人员」的一次保存依次调用 `PUT …/access`（角色、范围、负责的应用）与 `PUT …/permissions`（个人调整），两次各自审计；
+  第二次失败时第一次已生效，页面刷新后显示真实状态并提示错误。
+* 浏览器核对：给一位应用负责人加管理员角色与一项个人调整并保存（toast、标签、角色表「1 人有个人调整」）；应用页签删除与恢复。
 
 ## 未决
 

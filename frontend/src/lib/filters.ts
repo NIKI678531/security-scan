@@ -1,6 +1,6 @@
-// Page filters (ADR 0024 D14): each business page owns its own time / Application / Owner / severity /
-// state band. The URL of the page is the source of truth; nothing is shared between pages, and a drill-down
-// only seeds the target page's URL once.
+// Page filters (ADR 0024 D14): each business page owns its own time / Application / Owner / severity / state
+// band. The URL of the page is the source of truth; nothing is shared between pages, and a drill-down only seeds
+// the target page's URL once. Overview and Findings pick several Applications (Spec 0014); Reports picks one.
 import type { QueryParams } from "../api/client";
 import type { PageKey } from "../api/types";
 
@@ -11,9 +11,9 @@ export interface PageFilterState {
   period: Period;
   from: string;
   to: string;
-  /** Single Application (Overview, Findings, Reports) or "all". */
+  /** Single Application (Reports) or "all". */
   app: string;
-  /** Applications page multi-select; empty = every Application in scope. */
+  /** Multi-select (Overview, Findings); empty = every Application in scope. */
   apps: string[];
   owner: string;
   sev: string;
@@ -23,8 +23,13 @@ export interface PageFilterState {
 const PERIODS: Period[] = ["month", "14d", "week", "custom"];
 const STATES: StateFilter[] = ["all", "to_do", "done"];
 
-export function filterDefaults(page: PageKey): PageFilterState {
-  return { period: "month", from: "", to: "", app: "all", apps: [], owner: "all", sev: "all", state: page === "findings" ? "to_do" : "all" };
+/** Pages whose Application filter is the multi-select (Spec 0014). */
+export function isMulti(page: PageKey): boolean {
+  return page === "overview" || page === "findings";
+}
+
+export function filterDefaults(_page: PageKey): PageFilterState {
+  return { period: "month", from: "", to: "", app: "all", apps: [], owner: "all", sev: "all", state: "all" };
 }
 
 export function readPageFilter(page: PageKey, search: URLSearchParams): PageFilterState {
@@ -36,8 +41,8 @@ export function readPageFilter(page: PageKey, search: URLSearchParams): PageFilt
     period: PERIODS.includes(period as Period) ? (period as Period) : d.period,
     from: search.get("from") ?? "",
     to: search.get("to") ?? "",
-    app: page === "applications" ? "all" : (apps[0] ?? "all"),
-    apps: page === "applications" ? apps : [],
+    app: isMulti(page) ? "all" : (apps[0] ?? "all"),
+    apps: isMulti(page) ? apps : [],
     owner: search.get("owner") ?? "all",
     sev: search.get("severity") ?? "all",
     state: STATES.includes(state as StateFilter) ? (state as StateFilter) : d.state,
@@ -53,7 +58,7 @@ export function writePageFilter(page: PageKey, f: PageFilterState, search = new 
     if (f.from) search.set("from", f.from);
     if (f.to) search.set("to", f.to);
   }
-  if (page === "applications") f.apps.forEach((id) => search.append("application_id", id));
+  if (isMulti(page)) f.apps.forEach((id) => search.append("application_id", id));
   else if (f.app !== "all") search.set("application_id", f.app);
   if (f.owner !== "all") search.set("owner", f.owner);
   if (f.sev !== "all") search.set("severity", f.sev);
@@ -67,7 +72,7 @@ export function filterQuery(page: PageKey, f: PageFilterState): QueryParams {
     period: f.period,
     from: f.period === "custom" ? f.from || undefined : undefined,
     to: f.period === "custom" ? f.to || undefined : undefined,
-    application_id: page === "applications" ? f.apps : f.app !== "all" ? [f.app] : undefined,
+    application_id: isMulti(page) ? f.apps : f.app !== "all" ? [f.app] : undefined,
     owner: f.owner !== "all" ? f.owner : undefined,
     severity: f.sev !== "all" ? f.sev : undefined,
     state: f.state,
@@ -95,6 +100,9 @@ export function pageHref(page: PageKey): string {
 
 // ------------------------------------------------------------------ Findings list filters
 
+export type CardSort = "urgency" | "due" | "found" | "severity" | "priority";
+export const CARD_SORTS: CardSort[] = ["urgency", "due", "found", "severity", "priority"];
+
 export interface ListFilterState {
   sla: string;
   q: string;
@@ -102,17 +110,17 @@ export interface ListFilterState {
   scan: string;
   wf: string;
   found: string;
-  sort: string;
-  dir: "asc" | "desc";
   groupSort: string;
+  cardSort: CardSort;
 }
 
 export function listDefaults(): ListFilterState {
-  return { sla: "all", q: "", preset: "all", scan: "all", wf: "all", found: "all", sort: "sev", dir: "asc", groupSort: "risk" };
+  return { sla: "all", q: "", preset: "all", scan: "all", wf: "all", found: "all", groupSort: "risk", cardSort: "urgency" };
 }
 
 export function readListFilter(search: URLSearchParams): ListFilterState {
   const d = listDefaults();
+  const cardSort = search.get("card_sort");
   return {
     sla: search.get("sla") ?? d.sla,
     q: search.get("q") ?? d.q,
@@ -120,9 +128,8 @@ export function readListFilter(search: URLSearchParams): ListFilterState {
     scan: search.get("scan") ?? d.scan,
     wf: search.get("wf") ?? d.wf,
     found: search.get("found") ?? d.found,
-    sort: search.get("sort") ?? d.sort,
-    dir: search.get("dir") === "desc" ? "desc" : "asc",
     groupSort: search.get("group_sort") ?? d.groupSort,
+    cardSort: CARD_SORTS.includes(cardSort as CardSort) ? (cardSort as CardSort) : d.cardSort,
   };
 }
 
@@ -135,9 +142,8 @@ export function writeListFilter(l: ListFilterState, search: URLSearchParams): UR
     ["scan", l.scan, d.scan],
     ["wf", l.wf, d.wf],
     ["found", l.found, d.found],
-    ["sort", l.sort, d.sort],
-    ["dir", l.dir, d.dir],
     ["group_sort", l.groupSort, d.groupSort],
+    ["card_sort", l.cardSort, d.cardSort],
   ];
   for (const [key, value, def] of pairs) {
     if (value && value !== def) search.set(key, value);
@@ -147,7 +153,16 @@ export function writeListFilter(l: ListFilterState, search: URLSearchParams): UR
 }
 
 export function listQuery(l: ListFilterState): QueryParams {
-  return { sla: l.sla, q: l.q || undefined, preset: l.preset, scan: l.scan, wf: l.wf, found: l.found, sort: l.sort, dir: l.dir, group_sort: l.groupSort };
+  return {
+    sla: l.sla,
+    q: l.q || undefined,
+    preset: l.preset,
+    scan: l.scan,
+    wf: l.wf,
+    found: l.found,
+    group_sort: l.groupSort,
+    card_sort: l.cardSort,
+  };
 }
 
 export function listActive(l: ListFilterState): boolean {
@@ -155,27 +170,29 @@ export function listActive(l: ListFilterState): boolean {
   return l.sla !== d.sla || l.q !== d.q || l.preset !== d.preset || l.scan !== d.scan || l.wf !== d.wf || l.found !== d.found;
 }
 
-/** Drill into Findings from another page: the source band (time / app / owner / severity) seeds Findings once. */
+/** Drill into Findings from another page: the source band (time / apps / owner / severity) seeds Findings once. */
 export function findingsDrillHref(
   source: PageFilterState,
   band: Partial<PageFilterState> = {},
   list: Partial<ListFilterState> = {},
+  open?: string,
 ): string {
   const target: PageFilterState = {
     ...filterDefaults("findings"),
     period: source.period,
     from: source.from,
     to: source.to,
-    app: source.apps.length === 1 ? (source.apps[0] ?? "all") : source.apps.length > 1 ? "all" : source.app,
+    apps: source.apps.length ? source.apps : source.app !== "all" ? [source.app] : [],
     owner: source.owner,
     sev: source.sev,
     ...band,
   };
   const search = writeListFilter({ ...listDefaults(), ...list }, writePageFilter("findings", target));
+  if (open) search.set("open", open);
   const qs = search.toString();
   return qs ? `/findings?${qs}` : "/findings";
 }
 
 export function clearedList(list: ListFilterState): ListFilterState {
-  return { ...listDefaults(), sort: list.sort, dir: list.dir, groupSort: list.groupSort };
+  return { ...listDefaults(), groupSort: list.groupSort, cardSort: list.cardSort };
 }

@@ -1,40 +1,79 @@
-// Findings dialogs: Owner editor (Dashboard Admin), bulk SLA (Dashboard Admin / IT Head / Security Admin) and
-// bulk planning fields. None of them can touch To do / Done.
+// Findings dialogs: Owners (maintain_owners; with importance in Admin console › 应用), bulk SLA and bulk Priority
+// (per Application × severity, ADR 0034 D3) and the per-Application remediation package (ADR 0035 D5). None of
+// them can touch To do / Done.
 import { useMemo, useState } from "react";
 
-import { ApiError } from "../../api/client";
-import { useBulkUpdate, useFindingGroups, usePeople, usePutOwners, usePutSla, useSlaPreview } from "../../api/hooks";
-import type { AppHeader, BulkItem, FindingGroup, Owner, Severity } from "../../api/types";
-import { SEVERITIES } from "../../api/types";
+import { ApiError, apiDownload } from "../../api/client";
+import {
+  useCreatePackage,
+  useFindingGroups,
+  useLane,
+  usePatchApp,
+  usePeople,
+  usePutOwners,
+  usePutPriority,
+  usePutSla,
+  useSlaPreview,
+} from "../../api/hooks";
+import type { AppHeader, FindingGroup, Importance, Owner, Priority, PriorityPolicy, Severity } from "../../api/types";
+import { IMPORTANCES, PRIORITIES, SEVERITIES } from "../../api/types";
 import { Icon } from "../../components/Icon";
 import { Modal } from "../../components/Overlays";
 import { useToast } from "../../components/toast";
 import { Avatar, SevBadge } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import { hkToday } from "../../lib/format";
-import { useSlaText } from "../../lib/labels";
+import { useSevLabel, useSlaText } from "../../lib/labels";
 
-export function OwnerModal({ app, onClose }: { app: AppHeader; onClose: () => void }) {
+const DEFAULT_PRIORITY: PriorityPolicy = { critical: "P0", high: "P1", medium: "P2", low: "P3" };
+
+export interface OwnerTarget {
+  id: string;
+  name: string;
+  owners: Owner[];
+  row_version: number;
+  importance: string;
+}
+
+/** Owners (1–2, maintain_owners). With ``importance`` (Admin console › 应用) the importance that orders the
+ * Overview list is edited too; each part without its permission is read-only (ADR 0035 D3). */
+export function OwnerModal({
+  app,
+  onClose,
+  importance,
+  canOwners = true,
+}: {
+  app: OwnerTarget;
+  onClose: () => void;
+  importance?: { canEdit: boolean };
+  canOwners?: boolean;
+}) {
   const { t } = useI18n();
   const toast = useToast();
   const [list, setList] = useState<Owner[]>(app.owners);
+  const [imp, setImp] = useState(app.importance);
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
   const full = list.length >= 2;
-  const people = usePeople(q.trim(), !full && q.trim().length > 0);
-  const save = usePutOwners(app.id);
+  const people = usePeople(q.trim(), canOwners && !full && q.trim().length > 0);
+  const saveOwners = usePutOwners(app.id);
+  const patch = usePatchApp(app.id);
   const before = app.owners.map((o) => o.oid);
   const after = list.map((o) => o.oid);
   const added = list.filter((o) => !before.includes(o.oid));
   const removed = app.owners.filter((o) => !after.includes(o.oid));
-  const changed = added.length > 0 || removed.length > 0;
+  const ownersChanged = added.length > 0 || removed.length > 0;
+  const impChanged = Boolean(importance) && imp !== app.importance;
   const results = (people.data ?? []).filter((p) => !after.includes(p.oid)).slice(0, 6);
+  const impLabel = (x: string) => t(`imp.${x as Importance}`);
 
   async function submit() {
     setError(null);
+    let version = app.row_version;
     try {
-      await save.mutateAsync({ row_version: app.row_version, owner_oids: after });
-      toast(t("own.saved"), app.name);
+      if (impChanged) version = (await patch.mutateAsync({ row_version: version, importance: imp })).row_version;
+      if (ownersChanged) await saveOwners.mutateAsync({ row_version: version, owner_oids: after });
+      toast(t(importance ? "own.savedImp" : "own.saved"), app.name);
       onClose();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setError(t("own.conflict"));
@@ -47,11 +86,12 @@ export function OwnerModal({ app, onClose }: { app: AppHeader; onClose: () => vo
 
   return (
     <Modal
-      title={t("own.title", { app: app.name })}
+      title={t(importance ? "own.titleImp" : "own.title", { app: app.name })}
       onClose={onClose}
       foot={
         <>
           <div className="own-diff" aria-live="polite">
+            {impChanged ? <span className="add">{`${t("ad.importance")}: ${impLabel(app.importance)} → ${impLabel(imp)}`}</span> : null}
             {added.map((o) => (
               <span className="add" key={o.oid}>
                 + {o.name}
@@ -66,12 +106,29 @@ export function OwnerModal({ app, onClose }: { app: AppHeader; onClose: () => vo
           <button className="btn" type="button" onClick={onClose}>
             {t("cancel")}
           </button>
-          <button className="btn btn--primary" type="button" disabled={!changed || list.length < 1 || list.length > 2 || save.isPending} onClick={() => void submit()}>
+          <button
+            className="btn btn--primary"
+            type="button"
+            disabled={!(ownersChanged || impChanged) || (ownersChanged && (list.length < 1 || list.length > 2)) || saveOwners.isPending || patch.isPending}
+            onClick={() => void submit()}
+          >
             {t("save")}
           </button>
         </>
       }
     >
+      {importance ? (
+        <div className="field">
+          <label htmlFor="ownImp">{t("ad.importance")}</label>
+          <select className="select" id="ownImp" value={imp} disabled={!importance.canEdit} onChange={(e) => setImp(e.target.value)}>
+            {IMPORTANCES.map((x) => (
+              <option key={x} value={x}>
+                {impLabel(x)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       <div className="field">
         <span className="field__label">{t("own.current")}</span>
         <div className="ochips">
@@ -79,9 +136,11 @@ export function OwnerModal({ app, onClose }: { app: AppHeader; onClose: () => vo
             <span className="ochip" key={o.oid}>
               <Avatar name={o.name} />
               {o.name}
-              <button className="ochip__x" type="button" aria-label={t("own.remove", { name: o.name })} onClick={() => setList((l) => l.filter((x) => x.oid !== o.oid))}>
-                <Icon name="close" />
-              </button>
+              {canOwners ? (
+                <button className="ochip__x" type="button" aria-label={t("own.remove", { name: o.name })} onClick={() => setList((l) => l.filter((x) => x.oid !== o.oid))}>
+                  <Icon name="close" />
+                </button>
+              ) : null}
             </span>
           ))}
         </div>
@@ -89,51 +148,112 @@ export function OwnerModal({ app, onClose }: { app: AppHeader; onClose: () => vo
           {error ?? (list.length ? "" : t("own.min"))}
         </span>
       </div>
-      <div className="field">
-        <label htmlFor="ownQ">{t("own.add")}</label>
-        <span className="search">
-          <Icon name="search" />
-          <input className="input" id="ownQ" autoComplete="off" disabled={full} placeholder={full ? t("own.max") : t("own.search")} value={full ? "" : q} onChange={(e) => setQ(e.target.value)} />
+      {canOwners ? (
+        <div className="field">
+          <label htmlFor="ownQ">{t("own.add")}</label>
+          <span className="search">
+            <Icon name="search" />
+            <input className="input" id="ownQ" autoComplete="off" disabled={full} placeholder={full ? t("own.max") : t("own.search")} value={full ? "" : q} onChange={(e) => setQ(e.target.value)} />
+          </span>
+          <div className="own-res">
+            {!full && q.trim() && !results.length && !people.isFetching ? <span className="muted">{t("own.none")}</span> : null}
+            {results.map((p) => (
+              <button
+                key={p.oid}
+                className="own-opt"
+                type="button"
+                onClick={() => {
+                  setList((l) => (l.length < 2 ? [...l, p] : l));
+                  setQ("");
+                }}
+              >
+                <Avatar name={p.name} />
+                <span className="cell-title">
+                  <strong>{p.name}</strong>
+                  <span>{p.email}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </Modal>
+  );
+}
+
+/** Applications of the bulk dialogs: every onboarded group the caller may change, the filter's ones ticked. */
+function useBulkGroups(): FindingGroup[] | null {
+  const everything = useFindingGroups({ state: "to_do" });
+  return everything.data ? [...everything.data.groups, ...everything.data.rest] : null;
+}
+
+function AppPicker({
+  apps,
+  sel,
+  setSel,
+  sets,
+  meta,
+}: {
+  apps: FindingGroup["application"][];
+  sel: Set<string>;
+  setSel: (s: Set<string>) => void;
+  sets: Record<string, string[]>;
+  meta: (a: FindingGroup["application"]) => string;
+}) {
+  const { t } = useI18n();
+  const pressed = (k: string) => k !== "none" && (sets[k]?.length ?? 0) > 0 && sets[k]?.length === sel.size && (sets[k] ?? []).every((id) => sel.has(id));
+  return (
+    <div className="field">
+      <div className="toolbar toolbar--split">
+        <span className="field__label">
+          {t("slab.apps")} · <span className="num">{t("slab.count", { n: sel.size })}</span>
         </span>
-        <div className="own-res">
-          {!full && q.trim() && !results.length && !people.isFetching ? <span className="muted">{t("own.none")}</span> : null}
-          {results.map((p) => (
-            <button
-              key={p.oid}
-              className="own-opt"
-              type="button"
-              onClick={() => {
-                setList((l) => (l.length < 2 ? [...l, p] : l));
-                setQ("");
-              }}
-            >
-              <Avatar name={p.name} />
-              <span className="cell-title">
-                <strong>{p.name}</strong>
-                <span>{p.email}</span>
-              </span>
-            </button>
-          ))}
+        <div className="toolbar__group" role="group" aria-label={t("slab.apps")}>
+          {Object.keys(sets).map((k) =>
+            k === "adjusted" && !sets[k]?.length ? null : (
+              <button key={k} className="chip" type="button" aria-pressed={pressed(k)} onClick={() => setSel(new Set(sets[k]))}>
+                {k === "none" ? t("slab.pick.none") : t(k === "match" ? "slab.pick.match" : k === "all" ? "slab.pick.all" : "slab.pick.adjusted", { n: sets[k]?.length ?? 0 })}
+              </button>
+            ),
+          )}
         </div>
       </div>
-    </Modal>
+      <div className="sla-apps">
+        {apps.map((a) => (
+          <label className="check-row" key={a.id}>
+            <input
+              className="checkbox"
+              type="checkbox"
+              checked={sel.has(a.id)}
+              onChange={(e) => {
+                const next = new Set(sel);
+                if (e.target.checked) next.add(a.id);
+                else next.delete(a.id);
+                setSel(next);
+              }}
+            />
+            <span className="scope-name">{a.name}</span>
+            <span className="scope-meta">{meta(a)}</span>
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }
 
 type Days = Record<Severity, number>;
 
-/** Opens with the Applications of the current Findings filter ticked; the list holds every onboarded one. */
 export function SlaBulkModal({ matchedIds, onClose }: { matchedIds: string[]; onClose: () => void }) {
-  const everything = useFindingGroups({ state: "to_do" });
-  if (!everything.data) return null;
-  return <SlaBulkForm groups={[...everything.data.groups, ...everything.data.rest]} matchedIds={matchedIds} onClose={onClose} />;
+  const groups = useBulkGroups();
+  if (!groups) return null;
+  return <SlaBulkForm groups={groups.filter((g) => g.permissions.sla)} matchedIds={matchedIds} onClose={onClose} />;
 }
 
 function SlaBulkForm({ groups, matchedIds, onClose }: { groups: FindingGroup[]; matchedIds: string[]; onClose: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const text = useSlaText();
-  const apps = groups.map((g) => g.application);
+  const apps = useMemo(() => groups.map((g) => g.application), [groups]);
   const sets = useMemo(
     () => ({
       match: apps.filter((a) => matchedIds.includes(a.id)).map((a) => a.id),
@@ -169,7 +289,6 @@ function SlaBulkForm({ groups, matchedIds, onClose }: { groups: FindingGroup[]; 
     chosen.length > 0 &&
     chosen.every((a) => JSON.stringify(a.sla_policy.days) === JSON.stringify(dayObj) && (a.sla_policy.clock_start ?? null) === (mode === "date" ? date : null));
   const todoBySev = SEVERITIES.map((s) => chosen.reduce((sum, a) => sum + a.counts[s], 0));
-  const pickPressed = (k: keyof typeof sets) => k !== "none" && sets[k].length > 0 && sets[k].length === sel.size && sets[k].every((id) => sel.has(id));
 
   async function submit() {
     setError(null);
@@ -217,43 +336,7 @@ function SlaBulkForm({ groups, matchedIds, onClose }: { groups: FindingGroup[]; 
         </>
       }
     >
-      <div className="field">
-        <div className="toolbar toolbar--split">
-          <span className="field__label">
-            {t("slab.apps")} · <span className="num">{t("slab.count", { n: chosen.length })}</span>
-          </span>
-          <div className="toolbar__group" role="group" aria-label={t("slab.apps")}>
-            {(["match", "all", "adjusted", "none"] as const).map((k) =>
-              k === "adjusted" && !sets.adjusted.length ? null : (
-                <button key={k} className="chip" type="button" aria-pressed={pickPressed(k)} onClick={() => setSel(new Set(sets[k]))}>
-                  {k === "none" ? t("slab.pick.none") : t(`slab.pick.${k}`, { n: sets[k].length })}
-                </button>
-              ),
-            )}
-          </div>
-        </div>
-        <div className="sla-apps">
-          {apps.map((a) => (
-            <label className="check-row" key={a.id}>
-              <input
-                className="checkbox"
-                type="checkbox"
-                checked={sel.has(a.id)}
-                onChange={(e) =>
-                  setSel((s) => {
-                    const next = new Set(s);
-                    if (e.target.checked) next.add(a.id);
-                    else next.delete(a.id);
-                    return next;
-                  })
-                }
-              />
-              <span className="scope-name">{a.name}</span>
-              <span className="scope-meta">{t("slab.meta", { sla: text(a.sla_policy), n: a.counts.to_do })}</span>
-            </label>
-          ))}
-        </div>
-      </div>
+      <AppPicker apps={apps} sel={sel} setSel={setSel} sets={sets} meta={(a) => t("slab.meta", { sla: text(a.sla_policy), n: a.counts.to_do })} />
       <div className="table-wrap">
         <table className="table table--sla">
           <thead>
@@ -323,27 +406,41 @@ function SlaBulkForm({ groups, matchedIds, onClose }: { groups: FindingGroup[]; 
   );
 }
 
-export function BatchModal({ items, onClose, onDone }: { items: BulkItem[]; onClose: () => void; onDone: () => void }) {
+/** 「批量调整 Priority」 (ADR 0034 D3): P0–P3 per severity for the ticked Applications; no reason, no confirmation.
+ * Priority only labels and orders To do cards: due dates, SLA, KPIs and reminders never read it. */
+export function PriorityBulkModal({ matchedIds, onClose }: { matchedIds: string[]; onClose: () => void }) {
+  const groups = useBulkGroups();
+  if (!groups) return null;
+  return <PriorityForm groups={groups.filter((g) => g.permissions.priority)} matchedIds={matchedIds} onClose={onClose} />;
+}
+
+function priorityText(policy: PriorityPolicy, sevLabel: (s: Severity) => string): string {
+  return SEVERITIES.map((s) => `${sevLabel(s)} ${policy[s]}`).join(" / ");
+}
+
+function PriorityForm({ groups, matchedIds, onClose }: { groups: FindingGroup[]; matchedIds: string[]; onClose: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
-  const bulk = useBulkUpdate();
-  const [prio, setPrio] = useState("");
-  const [eta, setEta] = useState("");
-  const [note, setNote] = useState("");
-  const [proc, setProc] = useState<"" | "on" | "off">("");
+  const sevLabel = useSevLabel();
+  const apps = useMemo(() => groups.map((g) => g.application), [groups]);
+  const sets = useMemo(
+    () => ({ match: apps.filter((a) => matchedIds.includes(a.id)).map((a) => a.id), all: apps.map((a) => a.id), none: [] as string[] }),
+    [apps, matchedIds],
+  );
+  const [sel, setSel] = useState<Set<string>>(new Set(sets.match));
+  const chosen = apps.filter((a) => sel.has(a.id));
+  const first = chosen[0];
+  const shared = first && chosen.every((a) => JSON.stringify(a.priority_policy) === JSON.stringify(first.priority_policy)) ? first.priority_policy : null;
+  const [values, setValues] = useState<PriorityPolicy>(shared ?? DEFAULT_PRIORITY);
   const [error, setError] = useState<string | null>(null);
+  const save = usePutPriority();
 
   async function submit() {
-    const body: { items: BulkItem[]; business_priority?: string; expected_completion?: string; work_note?: string; processing?: boolean } = { items };
-    if (prio) body.business_priority = prio;
-    if (eta) body.expected_completion = eta;
-    if (note.trim()) body.work_note = note.trim();
-    if (proc) body.processing = proc === "on";
-    if (Object.keys(body).length === 1) return onClose();
+    setError(null);
     try {
-      const r = await bulk.mutateAsync(body);
-      toast(t("toast.batch", { n: r.updated }), t("toast.batchSub"));
-      onDone();
+      await save.mutateAsync({ applications: chosen.map((a) => ({ id: a.id, row_version: a.row_version })), priorities: values });
+      toast(t("prb.saved", { n: chosen.length }));
+      onClose();
     } catch (e) {
       setError(e instanceof ApiError && e.status === 409 ? t("own.conflict") : e instanceof Error ? e.message : String(e));
     }
@@ -351,47 +448,138 @@ export function BatchModal({ items, onClose, onDone }: { items: BulkItem[]; onCl
 
   return (
     <Modal
-      title={t("batch.title")}
-      sub={t("batch.sub", { n: items.length })}
+      title={t("prb.open")}
+      onClose={onClose}
+      wide
+      foot={
+        <>
+          <button className="btn" type="button" onClick={onClose}>
+            {t("cancel")}
+          </button>
+          <button className="btn btn--primary" type="button" disabled={!chosen.length || save.isPending} onClick={() => void submit()}>
+            {t("slab.save", { n: chosen.length })}
+          </button>
+        </>
+      }
+    >
+      <AppPicker
+        apps={apps}
+        sel={sel}
+        setSel={setSel}
+        sets={sets}
+        meta={(a) => t("slab.meta", { sla: priorityText(a.priority_policy, sevLabel), n: a.counts.to_do })}
+      />
+      <div className="table-wrap">
+        <table className="table table--sla">
+          <thead>
+            <tr>
+              <th>{t("f.severity")}</th>
+              <th>{t("prb.default")}</th>
+              <th>{t("prb.col")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SEVERITIES.map((s) => (
+              <tr key={s}>
+                <th scope="row">
+                  <SevBadge sev={s} />
+                </th>
+                <td className="num muted">{DEFAULT_PRIORITY[s]}</td>
+                <td>
+                  <label className="sr-only" htmlFor={`prbS-${s}`}>
+                    {sevLabel(s)}
+                  </label>
+                  <select className="select select--inline" id={`prbS-${s}`} value={values[s]} onChange={(e) => setValues((v) => ({ ...v, [s]: e.target.value as Priority }))}>
+                    {PRIORITIES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {error ? (
+        <span className="field__error" role="alert">
+          {error}
+        </span>
+      ) : null}
+    </Modal>
+  );
+}
+
+const PKG_FILES = ["README.md", "findings.json", "findings.csv", "report-evidence/", "remediation-guide.md", "AI_PROMPT.md", "manifest.json"];
+
+/** One package per Application with every current To do Finding, whatever the page filters (ADR 0035 D5). */
+export function PackageModal({ app, count, onClose }: { app: Pick<AppHeader, "id" | "name">; count: number; onClose: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const create = useCreatePackage(app.id);
+  const list = useLane(app.id, "todo", { offset: 0, limit: 500 }, true);
+  const [error, setError] = useState<string | null>(null);
+
+  async function confirm() {
+    setError(null);
+    try {
+      const pkg = await create.mutateAsync();
+      await apiDownload(pkg.download_url, undefined, pkg.file_name);
+      toast(t("pkg.done"), t("pkg.doneSub", { id: pkg.audit_event }));
+      onClose();
+    } catch (e) {
+      setError(e instanceof ApiError && e.detail === "package_empty" ? t("pkg.none") : e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <Modal
+      title={t("pkg.title")}
+      sub={t("pkg.sub", { app: app.name, n: list.data?.total ?? count })}
       onClose={onClose}
       foot={
         <>
           <button className="btn" type="button" onClick={onClose}>
             {t("cancel")}
           </button>
-          <button className="btn btn--primary" type="button" disabled={bulk.isPending} onClick={() => void submit()}>
-            {t("save")}
+          <button className="btn btn--primary" type="button" disabled={create.isPending} onClick={() => void confirm()}>
+            <Icon name="download" />
+            {t("pkg.confirm")}
           </button>
         </>
       }
     >
+      <div className="lock-note">
+        <Icon name="lock" />
+        <span>{t("pkg.scope")}</span>
+      </div>
       <div className="field">
-        <label htmlFor="bPrio">{t("fd.priority")}</label>
-        <select className="select" id="bPrio" value={prio} onChange={(e) => setPrio(e.target.value)}>
-          <option value="">{t("batch.keep")}</option>
-          {["P0", "P1", "P2", "P3"].map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
+        <span className="field__label">{t("pkg.items")}</span>
+        <div className="pkg-list" aria-busy={list.isPending}>
+          {(list.data?.items ?? []).map((f) => (
+            <div className="pkg-item" key={f.id}>
+              <SevBadge sev={f.severity} />
+              <span className="mono faint">{f.key}</span>
+              <span className="truncate">{f.name}</span>
+            </div>
           ))}
-        </select>
+        </div>
       </div>
       <div className="field">
-        <label htmlFor="bEta">{t("fd.eta")}</label>
-        <input className="input" type="date" id="bEta" value={eta} onChange={(e) => setEta(e.target.value)} />
+        <span className="field__label">{t("pkg.files")}</span>
+        <ul className="files">
+          {PKG_FILES.map((x) => (
+            <li key={x}>
+              <Icon name={x.endsWith("/") ? "folder" : "file"} />
+              {x}
+            </li>
+          ))}
+        </ul>
       </div>
-      <div className="field">
-        <label htmlFor="bNote">{t("fd.note")}</label>
-        <textarea className="textarea" id="bNote" value={note} onChange={(e) => setNote(e.target.value)} />
-      </div>
-      <div className="field">
-        <label htmlFor="bProc">{t("fd.processing")}</label>
-        <select className="select" id="bProc" value={proc} onChange={(e) => setProc(e.target.value as "" | "on" | "off")}>
-          <option value="">{t("batch.keep")}</option>
-          <option value="on">{t("batch.procOn")}</option>
-          <option value="off">{t("batch.procOff")}</option>
-        </select>
-        <span className="muted">{t("fd.processingHint")}</span>
+      <div className="lock-note">
+        <Icon name="info" />
+        <span>{t("pkg.ai")}</span>
       </div>
       {error ? (
         <span className="field__error" role="alert">

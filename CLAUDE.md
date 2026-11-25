@@ -2,7 +2,7 @@
 
 内部安全整改工作台。它**不扫描**：从 GitHub Actions 拉取安全 workflow 的原始 SARIF / JSON，并接受人工上传
 GitHub 上没有的检测结果（ADR-0032），变成有责任人（Application Owners）、有期限、有证据、可审计的 Finding。
-目标功能边界（PRD 1.15，ADR-0030 / 0031 / 0032 / 0033 / 0034 / 0035，spec 0014–0016 待批准；代码仍是四页、四角色，实施前以现有代码为准）：
+功能边界（PRD 1.15，ADR-0030 / 0031 / 0032 / 0033 / 0034 / 0035，spec 0014–0016 已于 2026-11-25 实施）：
 三个页面 Overview / Findings / Reports（报告，没有审计页签）+ 管理后台（只对平台管理员与管理员），外加详情页（Run 详情 `/findings/runs/:id`、Application Detail `/applications/:id`）。
 Overview 不放整改看板、Run health 或 CI / CD / UAT Pipeline 状态；Findings 的问题列表按应用分组、组内「待整改 | 已完成」两列，
 含按应用下载的整改包（一个应用一个、含全部待整改问题，卡片不勾选）与按应用的「批量调整 Priority / SLA」（没有逐条批量更新，没有工作字段），

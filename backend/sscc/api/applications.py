@@ -20,7 +20,7 @@ from sscc.analytics.filters import DateRange, PageFilter
 from sscc.analytics.runs import MANUAL_DISCARDED, latest_runs, pipeline_status, run_label, run_time
 from sscc.api.deps import calendar, language, today
 from sscc.api.overview import kpi_block
-from sscc.api.scan_runs import run_summary
+from sscc.api.scan_runs import run_summary, uploads_by_run
 from sscc.applications import packages
 from sscc.applications import sla_policy as slap
 from sscc.audit import service as audit
@@ -557,6 +557,8 @@ def application_detail(
         )
     )
     facts = ds.facts_of(app_id)
+    total, to_do = _finding_counts(session, [app_id]).get(app_id, (0, 0))
+    uploads = uploads_by_run(session, history)
     pipes = {}
     for p in PIPELINES:
         run = latest.get((app.id, p))
@@ -583,10 +585,11 @@ def application_detail(
             for p, wf in app.workflows.items()
         },
         "kpis": kpi_block(facts, rng, cal, day, app.onboarded),
-        "history": [run_summary(r) for r in history],
+        "history": [run_summary(r, upload=uploads.get(r.id)) for r in history],
         "lanes": _detail_lanes(session, ds, app, lang, day, cal) if app.onboarded else None,
         "ai_line": insights.ai_application(app, facts, lang, day) if app.onboarded else None,
         "package_count": sum(1 for f in facts if f.is_todo),
+        "finding_counts": {"total": total, "to_do": to_do},
         "permissions": {
             "configure": can(principal, Cap.MAINTAIN_APPLICATION, app_id),
             "owners": can(principal, Cap.MAINTAIN_OWNERS, app_id),

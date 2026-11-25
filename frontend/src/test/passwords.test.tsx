@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client";
-import type { Gateway, GatewayUser } from "../api/types";
+import type { Gateway, GatewayUser, Permission } from "../api/types";
 import { AuthContext, type AuthValue } from "../auth/context";
 import { ChangePasswordModal } from "../components/ChangePasswordModal";
 import { I18nProvider } from "../i18n/Provider";
@@ -28,10 +28,14 @@ const hooks = vi.hoisted(() => ({
   add: { mutateAsync: vi.fn() },
   password: { mutateAsync: vi.fn() },
   change: { mutateAsync: vi.fn() },
+  access: { mutateAsync: vi.fn() },
+  permissions: { mutateAsync: vi.fn() },
 }));
 vi.mock("../api/hooks", () => ({
   useGateway: () => ({ ...hooks.gateway, isPending: false, isError: false, dataUpdatedAt: Date.now() }),
-  useGatewayAccess: () => mutation(),
+  useGatewayAccess: () => ({ ...mutation(), mutateAsync: hooks.access.mutateAsync }),
+  useGatewayPermissions: () => ({ ...mutation(), mutateAsync: hooks.permissions.mutateAsync }),
+  useRefreshAll: () => () => Promise.resolve(),
   useGatewayAccount: () => mutation(),
   useGatewayStatus: () => mutation(),
   useGatewayAdd: () => ({ ...mutation(), mutateAsync: hooks.add.mutateAsync }),
@@ -57,13 +61,11 @@ function gatewayUser(extra: Partial<GatewayUser> = {}): GatewayUser {
     name: "Kelvin Wong",
     email: "kelvin.wong@csopasset.com",
     source: "gateway",
-    roles: ["it_head"],
-    granted_roles: ["it_head"],
-    owned_applications: [],
-    pages: null,
-    scope_all: true,
-    application_ids: [],
-    access_row_version: 1,
+    roles: [{ role: "admin", scope_rule: "all", application_ids: [] }],
+    owned_application_ids: [],
+    adjustments: {},
+    has_adjustments: false,
+    adjustable_roles: ["admin"],
     no_role: false,
     status: "active",
     disabled_at: null,
@@ -84,6 +86,8 @@ beforeEach(() => {
   hooks.add.mutateAsync.mockReset();
   hooks.password.mutateAsync.mockReset();
   hooks.change.mutateAsync.mockReset();
+  hooks.access.mutateAsync.mockReset();
+  hooks.permissions.mutateAsync.mockReset();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -196,11 +200,70 @@ describe("change password (ADR 0029 D5)", () => {
   });
 });
 
-describe("Auth Gateway accounts (Spec 0013)", () => {
-  function gatewayData(users: GatewayUser[]): Gateway {
-    return { users, applications: [], roles: ["dashboard_admin", "it_head", "security_admin", "application_owner"], pages: ["overview", "findings", "applications", "reports"], role_pages: { dashboard_admin: [], it_head: [], security_admin: [], application_owner: [] } };
-  }
+const OWNER_DEFAULTS: Permission[] = ["view_overview", "view_findings", "view_scan_runs", "view_reports", "download_remediation_package", "upload_scan_results", "void_manual_upload"];
 
+function gatewayData(users: GatewayUser[]): Gateway {
+  return {
+    users,
+    applications: [
+      { id: "datafabric2", name: "Datafabric2", onboarding_status: "onboarded", onboarded_at: "2026-03-04", owners: [{ oid: "oid-a", name: "Amy Li" }] },
+      { id: "oms", name: "OMS", onboarding_status: "onboarded", onboarded_at: "2026-03-04", owners: [{ oid: "oid-a", name: "Amy Li" }, { oid: "oid-b", name: "Ben Ho" }] },
+    ],
+    roles: ["dashboard_admin", "admin", "application_owner"],
+    permissions: [...OWNER_DEFAULTS, "set_priority", "set_application_sla", "replay", "decide_security_gate", "maintain_application", "maintain_owners", "manage_access"],
+    role_defaults: {
+      admin: [...OWNER_DEFAULTS, "set_priority", "set_application_sla", "maintain_application", "maintain_owners"],
+      application_owner: OWNER_DEFAULTS,
+    },
+    locked: { admin: ["manage_access"], application_owner: ["manage_access", "maintain_application", "maintain_owners"] },
+  };
+}
+
+describe("Admin console › people (Spec 0015)", () => {
+  it("saves roles and owned Applications in one go, then the personal adjustments", async () => {
+    const user = userEvent.setup();
+    hooks.gateway.data = gatewayData([gatewayUser()]);
+    hooks.access.mutateAsync.mockResolvedValue(gatewayUser({ row_version: 3 }));
+    hooks.permissions.mutateAsync.mockResolvedValue(gatewayUser({ row_version: 4 }));
+    wrap(<GatewayPage />, auth(me("dashboard_admin")));
+    const save = screen.getByRole("button", { name: "保存" });
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /^应用负责人/ }));
+    await user.click(screen.getByRole("checkbox", { name: /Datafabric2/ }));
+    await user.click(screen.getByRole("checkbox", { name: "管理员（全部应用） · 下载整改包" }));
+    expect(screen.getAllByText("个人调整").length).toBeGreaterThan(0);
+    await user.click(save);
+    await waitFor(() => expect(hooks.permissions.mutateAsync).toHaveBeenCalled());
+    expect(hooks.access.mutateAsync).toHaveBeenCalledWith({
+      row_version: 2,
+      roles: [{ role: "admin", scope_rule: "all", application_ids: [] }],
+      owned_application_ids: ["datafabric2"],
+    });
+    expect(hooks.permissions.mutateAsync).toHaveBeenCalledWith({
+      row_version: 3,
+      adjustments: [{ role: "admin", permission: "download_remediation_package", granted: false }],
+    });
+  });
+
+  it("names the Application whose two Owners are taken instead of saving", async () => {
+    const user = userEvent.setup();
+    hooks.gateway.data = gatewayData([gatewayUser()]);
+    wrap(<GatewayPage />, auth(me("dashboard_admin")));
+    await user.click(screen.getByRole("checkbox", { name: /^应用负责人/ }));
+    await user.click(screen.getByRole("checkbox", { name: /OMS/ }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("OMS 已有 2 位负责人（Amy Li、Ben Ho），请先移除一位");
+    expect(hooks.access.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("locks the Admin-console permissions in the adjustment table", async () => {
+    hooks.gateway.data = gatewayData([gatewayUser()]);
+    wrap(<GatewayPage />, auth(me("dashboard_admin")));
+    expect(screen.getByRole("checkbox", { name: "管理员（全部应用） · 权限管理（人员、角色、数据范围、角色功能）" })).toBeDisabled();
+  });
+});
+
+describe("Auth Gateway accounts (Spec 0013)", () => {
   it("shows status, never a password, and offers no reset of one's own password", () => {
     hooks.gateway.data = gatewayData([
       gatewayUser({ oid: "oid-dashboard_admin", name: "Niki Li", email: "niki.li@csopasset.com" }),

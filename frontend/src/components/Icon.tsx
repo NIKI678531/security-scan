@@ -44,7 +44,12 @@ export type IconName =
   | "logout"
   | "userplus"
   | "key"
-  | "copy";
+  | "copy"
+  | "upload"
+  | "plus"
+  | "trash"
+  | "more"
+  | "prio";
 
 const PATHS: Record<IconName, JSX.Element> = {
   "menu": <><path d="M4 7h16M4 12h16M4 17h16" /></>,
@@ -86,6 +91,11 @@ const PATHS: Record<IconName, JSX.Element> = {
   "globe": <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
   "pencil": <><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3Z" /><path d="m14 7 3 3" /></>,
   "eye": <><path d="M2.5 12C3.5 9.5 7 5 12 5s8.5 4.5 9.5 7c-1 2.5-4.5 7-9.5 7s-8.5-4.5-9.5-7Z" /><circle cx="12" cy="12" r="3" /></>,
+  "upload": <><path d="M12 16V4m0 0-4 4m4-4 4 4M5 19.5h14" /></>,
+  "plus": <><path d="M12 5v14M5 12h14" /></>,
+  "trash": <><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5" /></>,
+  "more": <><circle cx="5.5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="18.5" cy="12" r="1.2" /></>,
+  "prio": <><path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5" /></>,
   "logout": <><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" /><path d="M10 16.5 5.5 12 10 7.5M5.5 12H15" /></>,
   "userplus": <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M19 8v6M16 11h6" /></>,
   "key": <><circle cx="7.5" cy="15.5" r="4" /><path d="m10.4 12.6 9.1-9.1M16 7l2.5 2.5M13.4 9.6l2 2" /></>,
